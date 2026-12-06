@@ -65,5 +65,9 @@ class CarryForwardTest {
         assertEquals(2000000L, Ledger.broughtForward(list, YearMonth.of(2026, 10), openings))
         assertEquals(1500000L + 300000L, Ledger.broughtForward(list, YearMonth.of(2026, 11), openings))
         assertEquals(1700000L, Ledger.broughtForward(list, YearMonth.of(2026, 12), openings))
+        // The Transactions tab's balance: the same money, at the end of a given day.
+        assertEquals(1500000L, Ledger.balanceAt(list, LocalDate.of(2026, 10, 31), openings))
+        assertEquals(1700000L, Ledger.balanceAt(list, LocalDate.of(2026, 11, 30), openings))
+        assertEquals(Ledger.broughtForward(list, YearMonth.of(2026, 12), openings), Ledger.balanceAt(list, LocalDate.of(2026, 11, 30), openings))
     }
 }

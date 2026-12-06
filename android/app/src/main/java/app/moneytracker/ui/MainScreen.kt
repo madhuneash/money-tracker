@@ -165,7 +165,8 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
           Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "tab") { t ->
                 when (t) {
-                    Tab.HOME -> TransactionsScreen(session.entries, onOpen = { open = it }, onImport = { tab = Tab.ACCOUNTS }, itemized = session.itemized)
+                    Tab.HOME -> TransactionsScreen(session.entries, onOpen = { open = it }, onImport = { tab = Tab.ACCOUNTS }, itemized = session.itemized,
+                        openings = session.openings)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
                         ask = ask, onOpen = { open = it }, openings = session.openings)

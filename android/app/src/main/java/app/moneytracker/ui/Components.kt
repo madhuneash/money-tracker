@@ -95,14 +95,15 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
     }
 }
 
-/** Credits (money in), debits (money out) and the net of the two, side by side. */
+/** Credits (money in) and debits (money out) in the period, and the balance in the accounts at its end. */
 @Composable
-fun SummaryStrip(t: Totals) {
+fun SummaryStrip(t: Totals, balance: Long) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(Palette.Surface).height(IntrinsicSize.Min)) {
         Cell("CREDITS", Icons.Rounded.Download, t.income, Palette.Green, Modifier.weight(1f))
         VerticalDivider(color = Palette.Line)
         Cell("DEBITS", Icons.Rounded.Upload, -t.outcome, Palette.Red, Modifier.weight(1f))
-        Cell("NET", Icons.Rounded.AccountBalanceWallet, t.total, Palette.Text, Modifier.weight(1f).background(Palette.CardHigh))
+        Cell("BALANCE", Icons.Rounded.AccountBalanceWallet, balance, if (balance < 0) Palette.Red else Palette.Text,
+            Modifier.weight(1f).background(Palette.CardHigh))
     }
 }
 

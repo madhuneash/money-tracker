@@ -97,6 +97,15 @@ object Ledger {
             // Money already in an account when its statements begin, from that statement's month on.
             openings.filter { !java.time.YearMonth.from(it.date).isAfter(month) }.sumOf { it.pence }
 
+    /**
+     * The money in the accounts at the end of [day]: every account's opening balance (from its statement's
+     * month on) plus what came in less what went out, up to that day. The same as the Stats tab's carried
+     * forward at a month's end.
+     */
+    fun balanceAt(entries: List<Entry>, day: LocalDate, openings: List<Opening> = emptyList()): Long =
+        totals(entries.filter { !it.date.isAfter(day) }).total +
+            openings.filter { !java.time.YearMonth.from(it.date).isAfter(java.time.YearMonth.from(day)) }.sumOf { it.pence }
+
     fun within(entries: List<Entry>, from: LocalDate, to: LocalDate) =
         entries.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
 

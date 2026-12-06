@@ -12,8 +12,8 @@ android {
         applicationId = "app.moneytracker"
         minSdk = 28 // Android 9: BiometricPrompt and hardware-backed keys
         targetSdk = 37
-        versionCode = 21
-        versionName = "1.7.4"
+        versionCode = 22
+        versionName = "1.7.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

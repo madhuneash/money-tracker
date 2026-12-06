@@ -33,7 +33,8 @@ private val DAY_HEAD = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 private val DM = DateTimeFormatter.ofPattern("dd/MM", Locale.UK)
 
 @Composable
-fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: () -> Unit, itemized: Set<String> = emptySet()) {
+fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: () -> Unit, itemized: Set<String> = emptySet(),
+                       openings: List<app.moneytracker.core.Opening> = emptyList()) {
     var period by rememberSaveable(saver = PeriodSaver) { mutableStateOf(Period(Mode.DAY, Ledger.lastActiveDay(entries, LocalDate.now()))) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -58,7 +59,10 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
         PeriodHeader(period, step)
         Pills(Mode.entries, period.mode, { it.label },
             { period = period.copy(mode = it) })
-        SummaryStrip(Ledger.totals(inPeriod))
+        // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
+        val balanceDay = minOf(period.to, maxOf(LocalDate.now(), entries.maxOfOrNull { it.date } ?: LocalDate.now()))
+        val balance = remember(entries, openings, balanceDay) { Ledger.balanceAt(entries, balanceDay, openings) }
+        SummaryStrip(Ledger.totals(inPeriod), balance)
 
         AnimatedContent(period, transitionSpec = {
             val sign = if (initialState.mode != targetState.mode) 0 else direction
