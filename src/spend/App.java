@@ -37,9 +37,20 @@ public final class App {
             else System.out.println(Describe.of(Files.readString(Path.of(args[1]))));
             return;
         }
+        if (args.length > 0 && args[0].equals("statement-check")) {
+            if (args.length != 2 && args.length != 3) System.out.println("Usage: statement-check <statement.pdf> [report.txt]");
+            else {
+                try {
+                    Statements.check(Path.of(args[1]), args.length == 3 ? Path.of(args[2]) : null);
+                } catch (IllegalArgumentException e) {
+                    System.out.println(e.getMessage());
+                }
+            }
+            return;
+        }
         if (args.length > 0 && args[0].equals("pdf-layout")) {
-            if (args.length != 2) System.out.println("Usage: pdf-layout <statement.pdf>");
-            else PdfText.printLayout(Path.of(args[1]));
+            if (args.length != 2 && args.length != 3) System.out.println("Usage: pdf-layout <statement.pdf> [layout.txt]");
+            else PdfText.printLayout(Path.of(args[1]), args.length == 3 ? Path.of(args[2]) : null);
             return;
         }
         int port = Settings.number("port", 8420);
@@ -50,21 +61,22 @@ public final class App {
             return;
         }
         Path dataFile = Settings.dataFile();
-        Store store = new Store(dataFile);
+        Map<Country, Store> stores = openAll(dataFile);
+        Store store = stores.get(Country.UK);
         if (args.length > 0 && args[0].equals("personal-agent")) {
             // Just the read-only tools for a personal agent, without the dashboard.
             if (PersonalAgent.token(dataFile.toAbsolutePath().getParent()) == null) {
                 System.out.println("Personal agent access is not set up (data\\personal-agent-token.txt is missing). See docs/ASSISTANT.md.");
                 return;
             }
-            PersonalAgent.startWhenReady(store, dataFile.toAbsolutePath().getParent());
+            PersonalAgent.startWhenReady(stores, dataFile.toAbsolutePath().getParent());
             System.out.println("Waiting for WSL; Ctrl+C to stop.");
             Thread.currentThread().join();
             return;
         }
-        store.retryBills(); // waiting bills benefit from any improvement in matching
-        start(store, port);
-        PersonalAgent.startWhenReady(store, dataFile.toAbsolutePath().getParent()); // only if set up
+        for (Store each : stores.values()) each.retryBills(); // waiting bills benefit from any improvement in matching
+        start(stores, port);
+        PersonalAgent.startWhenReady(stores, dataFile.toAbsolutePath().getParent()); // only if set up
         // Product names are looked up quietly. Set lookup=off (settings file or -D) to send nothing.
         if (!"off".equals(Settings.get("lookup", "on"))) Thread.ofVirtual().start(() -> lookUpProducts(store));
         System.out.println("Money tracker running at http://localhost:" + port + "  (Ctrl+C to stop)");
@@ -127,7 +139,18 @@ public final class App {
 
     static volatile Asker model = Assistant::run;
 
+    /** Every country's database: the UK one at the data file, the others beside it. */
+    static Map<Country, Store> openAll(Path ukFile) throws IOException {
+        Map<Country, Store> stores = new EnumMap<>(Country.class);
+        for (Country c : Country.values()) stores.put(c, new Store(c.dataFile(ukFile), c));
+        return stores;
+    }
+
     static HttpServer start(Store store, int port) throws IOException {
+        return start(Map.of(store.country, store), port);
+    }
+
+    static HttpServer start(Map<Country, Store> stores, int port) throws IOException {
         // Drop clients that stall, so they cannot tie up the workers. Read once, before the first server.
         System.setProperty("sun.net.httpserver.maxReqTime", "30");
         System.setProperty("sun.net.httpserver.maxRspTime", "90"); // a question waits up to 60s for the model
@@ -136,12 +159,14 @@ public final class App {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/", x -> {
             try {
-                handle(store, x);
+                handle(stores, x);
             } catch (NumberFormatException e) {
                 // Java's own wording ("For input string") means nothing to a person.
                 send(x, 400, "application/json", Json.write(Map.of("error", "Enter a valid number.")));
             } catch (java.time.DateTimeException e) {
                 send(x, 400, "application/json", Json.write(Map.of("error", friendlyDate(e))));
+            } catch (PdfText.NeedsPassword e) {
+                send(x, 400, "application/json", Json.write(Map.of("error", e.getMessage(), "password", true)));
             } catch (IllegalArgumentException e) {
                 send(x, 400, "application/json", Json.write(Map.of("error", String.valueOf(e.getMessage()))));
             } catch (Exception e) {
@@ -155,7 +180,7 @@ public final class App {
         return server;
     }
 
-    private static void handle(Store store, HttpExchange x) throws IOException {
+    private static void handle(Map<Country, Store> stores, HttpExchange x) throws IOException {
         // Rejecting other host names stops a web page elsewhere from reaching the data through DNS tricks.
         String host = x.getRequestHeaders().getFirst("Host");
         if (host == null || !host.matches("(localhost|127\\.0\\.0\\.1)(:\\d+)?")) {
@@ -164,6 +189,9 @@ public final class App {
         }
         String path = x.getRequestURI().getPath();
         Map<String, String> query = query(x.getRequestURI().getRawQuery());
+        // Each country's money is a separate database; the page says which one it is showing.
+        Store store = stores.get(Country.of(query.get("country")));
+        if (store == null) throw new IllegalArgumentException("That country is not set up.");
 
         // HEAD is answered like GET, without the body (see send).
         if (x.getRequestMethod().equals("GET") || x.getRequestMethod().equals("HEAD")) {
@@ -184,6 +212,10 @@ public final class App {
             } else if (path.equals("/api/bill/payments")) {
                 send(x, 200, "application/json", Json.write(Map.of("payments", store.paymentsFor(
                         query.getOrDefault("date", ""), Long.parseLong(query.getOrDefault("total", "0"))))));
+            } else if (path.equals("/api/countries")) {
+                send(x, 200, "application/json", Json.write(Map.of("countries", stores.keySet().stream()
+                        .map(c -> Store.map("code", c.code, "label", c.label, "currency", c.currency, "symbol", c.symbol))
+                        .toList())));
             } else if (path.equals("/api/summary")) {
                 send(x, 200, "application/json", Json.write(store.summary(query.get("month"))));
             } else send(x, 404, "text/plain", "Not found");
@@ -197,6 +229,27 @@ public final class App {
         }
         byte[] bytes = x.getRequestBody().readNBytes(MAX_BODY + 1);
         if (bytes.length > MAX_BODY) throw new IllegalArgumentException("File is too large.");
+        if (path.equals("/api/statement")) {
+            // Read in memory only. The bank decides the country, whichever one the page is showing. Only the
+            // transactions are kept: the file, its password, and the name, address and account number printed
+            // on it are dropped as soon as they are read.
+            String password = x.getRequestHeaders().getFirst("X-Pdf-Password");
+            if (password != null) password = URLDecoder.decode(password, StandardCharsets.UTF_8);
+            try {
+                Statements.Read read = Statements.read(bytes, password);
+                Store target = stores.get(read.country());
+                if (target == null) throw new IllegalArgumentException(read.country().label + " is not set up.");
+                if (read.opening() != null && !read.rows().isEmpty())
+                    target.opening(read.account(), read.rows().stream().map(Csv.Row::date).min(Comparator.naturalOrder()).orElseThrow(),
+                            read.opening());
+                send(x, 200, "application/json", Json.write(Map.of(
+                        "added", target.add(read.account(), read.rows(), "statement", query.get("file")),
+                        "read", read.rows().size(), "account", read.account(), "country", read.country().code)));
+            } finally {
+                Arrays.fill(bytes, (byte) 0);
+            }
+            return;
+        }
         String body = new String(bytes, StandardCharsets.UTF_8);
 
         Object result = Map.of("ok", true);
@@ -234,25 +287,6 @@ public final class App {
             bill.putAll(store.saveBill(bill));
             bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total")));
             send(x, 200, "application/json", Json.write(bill));
-            return;
-        }
-        if (path.equals("/api/statement")) {
-            String text = PdfText.text(bytes);
-            String account;
-            List<Csv.Row> rows;
-            if (MonzoStatement.matches(text)) {
-                account = "Monzo";
-                rows = MonzoStatement.parse(text);
-            } else if (HsbcCurrent.matches(text)) {
-                account = "HSBC debit";
-                rows = HsbcCurrent.parse(PdfText.textWithPaidIn(bytes));
-            } else {
-                account = "HSBC Rewards credit card";
-                rows = HsbcCard.parse(text);
-            }
-            result = Map.of("added", store.add(account, rows, "statement", query.get("file")),
-                    "read", rows.size(), "account", account);
-            send(x, 200, "application/json", Json.write(result));
             return;
         }
         switch (path) {

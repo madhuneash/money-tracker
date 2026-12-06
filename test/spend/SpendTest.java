@@ -50,6 +50,7 @@ public final class SpendTest {
 
         eq(-500L, Csv.parse("01/11/2026,SHOP,5.00\n", true).get(0).pence(), "flipped sign");
         eq(-725L, Csv.parse("Date,Description,Paid out,Paid in\n2026-11-01,X,7.25,\n", false).get(0).pence(), "split columns");
+        countries(dir);
 
         eq("Eating out", Categories.categorise("UBER EATS", -1, Map.of()), "Uber Eats");
         eq("Transport", Categories.categorise("UBER TRIP", -1, Map.of()), "Uber");
@@ -106,6 +107,17 @@ public final class SpendTest {
         }
         eq("99 Nov 99 Xxxxxxxxxx Xxxxxx 99.99", PdfText.mask(PdfText.text(pdf, "user-test")).strip(),
                 "protected PDF read and masked");
+        byte[] locked = Files.readAllBytes(pdf);
+        for (String tried : new String[] {null, "", "not-it"}) {
+            try {
+                PdfText.text(locked, tried);
+                eq("asked for a password", "read", "protected upload with password " + tried);
+            } catch (PdfText.NeedsPassword e) {
+                eq(tried != null && !tried.isEmpty(), e.getMessage().startsWith("That password did not"),
+                        "protected upload with password " + tried + ": asks, or says it was wrong");
+            }
+        }
+        eq(true, PdfText.text(locked, "user-test").contains("Secretshop"), "protected upload opened with its password");
 
         String statement = """
                 Previous Balance 100.00
@@ -1398,7 +1410,8 @@ public final class SpendTest {
 
         // Phone link: pairing, tokens, and a question answered with a stand-in model.
         Path linkDir = Files.createTempDirectory("link");
-        PhoneLink link = new PhoneLink(linkDir);
+        Map<Country, Store> linkStores = App.openAll(linkDir.resolve("link.db"));
+        PhoneLink link = new PhoneLink(linkDir, linkStores);
         PhoneLink.model = prompt -> "{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"categories\":[\"Groceries\"],\"direction\":\"spent\"}";
         var linkServer = link.start(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
         try {
@@ -1431,6 +1444,24 @@ public final class SpendTest {
                     HttpResponse.BodyHandlers.ofString());
             eq(200, linkAnswer.statusCode(), "question answered");
             eq(true, linkAnswer.body().contains("\"categories\":[\"Groceries\"]"), "filter returned");
+            // Each country syncs into its own database; the reply says which countries the laptop keeps apart.
+            String payment = "{\"id\":\"%s\",\"date\":\"2026-11-03\",\"account\":\"%s\",\"description\":\"%s\","
+                    + "\"pence\":-35000,\"category\":\"Uncategorised\",\"manual\":false,\"source\":\"statement\"}";
+            HttpResponse<String> inSync = linkClient.send(HttpRequest.newBuilder(URI.create(base + "/sync")).header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"country\":\"in\",\"transactions\":["
+                            + payment.formatted("aaaaaaaaaaaaaaaaaaaaaaa1", "HDFC savings", "UPI-ZOMATO") + "]}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            eq(200, inSync.statusCode(), "India sync");
+            eq(true, inSync.body().contains("\"countries\":[\"uk\",\"in\"]"), "laptop says it keeps UK and India apart");
+            HttpResponse<String> ukSync = linkClient.send(HttpRequest.newBuilder(URI.create(base + "/sync")).header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"transactions\":["
+                            + payment.formatted("aaaaaaaaaaaaaaaaaaaaaaa2", "Monzo", "TESCO STORES") + "]}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            eq(200, ukSync.statusCode(), "sync from a phone that sends no country");
+            eq(List.of("UPI-ZOMATO"), linkStores.get(Country.INDIA).allLines().stream().map(l -> l.get("description")).toList(),
+                    "India payment went to India only");
+            eq(List.of("TESCO STORES"), linkStores.get(Country.UK).allLines().stream().map(l -> l.get("description")).toList(),
+                    "no country means the UK");
             eq(true, PhoneLink.allowed(InetAddress.getByName("192.168.1.20")), "home network allowed");
             eq(true, PhoneLink.allowed(InetAddress.getByName("100.101.102.103")), "Tailscale allowed");
             eq(false, PhoneLink.allowed(InetAddress.getByName("8.8.8.8")), "internet refused");
@@ -1477,5 +1508,136 @@ public final class SpendTest {
 
     private static int status(HttpClient http, HttpRequest.Builder request) throws Exception {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode();
+    }
+
+    /** The HDFC and CUB readers refuse a statement whose rows do not add up. Made-up statements only. */
+    private static void indiaStatements() throws Exception {
+        String hdfc = Files.readString(Path.of("test/fixtures/hdfc-statement.txt"));
+        String cub = Files.readString(Path.of("test/fixtures/cub-statement.txt"));
+        eq(true, HdfcStatement.matches(hdfc) && !CubStatement.matches(hdfc), "an HDFC statement is known as HDFC");
+        eq(true, CubStatement.matches(cub) && !HdfcStatement.matches(cub), "a CUB statement is known as CUB");
+        List<Csv.Row> rows = HdfcStatement.parse(hdfc);
+        eq(6, rows.size(), "HDFC rows, across the page break");
+        eq("NEFT CR-MADEUP EMPLOYER LTD-SALARY NOV", rows.get(0).description(), "HDFC wrapped narration is joined, reference dropped");
+        eq(false, rows.stream().anyMatch(r -> r.description().contains("@")), "HDFC UPI IDs are dropped");
+        eq(-1000000L, rows.get(4).pence(), "HDFC money out, known from the balance");
+        refused(() -> HdfcStatement.parse(hdfc.replace("1,000.00 4 2 13,690.50", "1,000.00 4 2 13,690.60")), "summary",
+                "HDFC statement whose totals disagree with its summary");
+        refused(() -> HdfcStatement.parse(hdfc.replace("10,000.00 37,309.50", "10,000.00 37,309.00")), "does not follow",
+                "HDFC statement with a broken running balance");
+        refused(() -> HdfcStatement.parse(hdfc.substring(0, hdfc.indexOf("STATEMENT SUMMARY"))), "summary",
+                "HDFC statement with no summary");
+        rows = CubStatement.parse(cub);
+        eq(5, rows.size(), "CUB rows");
+        eq(6000000L, rows.get(0).pence(), "CUB money in on the first row");
+        eq(-11800L, rows.get(2).pence(), "CUB money out");
+        eq(false, rows.stream().anyMatch(r -> r.description().endsWith("12345")), "CUB branch codes are dropped");
+        refused(() -> CubStatement.parse(cub.replace("TOTAL 9,933.75", "TOTAL 9,934.75")), "TOTAL",
+                "CUB statement whose rows disagree with its TOTAL line");
+        refused(() -> CubStatement.parse(cub.replace("118.00 1,07,566.25", "118.00 1,07,567.25")), "does not follow",
+                "CUB statement with a broken running balance");
+        eq("Income", Categories.categorise(Country.INDIA, "INTEREST PAID TILL 30-NOV-2026", 21200, Map.of()),
+                "bank interest paid to you is income");
+        eq(100000L, HdfcStatement.read(hdfc).opening(), "HDFC opening balance, from its summary");
+        eq(5000000L, CubStatement.read(cub).opening(), "CUB opening balance, from its first row");
+    }
+
+    /** Brought forward starts from the money already in an account when its statements begin. */
+    private static void openings(Path dir) throws Exception {
+        Store s = new Store(dir.resolve("openings-in.db"), Country.INDIA);
+        s.add("HDFC savings", HdfcStatement.parse(Files.readString(Path.of("test/fixtures/hdfc-statement.txt"))), "statement", "");
+        eq(4652150L, s.broughtForward("2026-12"), "no opening yet: only what came and went");
+        s.opening("HDFC savings", LocalDate.of(2026, 11, 1), 100000);
+        s.opening("HDFC savings", LocalDate.of(2026, 12, 1), 999999);
+        eq(0L, s.broughtForward("2026-10"), "nothing before the first statement");
+        eq(100000L, s.broughtForward("2026-11"), "the opening balance is brought into the first month");
+        eq(4752150L, s.broughtForward("2026-12"), "the closing balance, plus the transfer between own accounts left out");
+        s.mergeOpenings(List.of(Map.of("account", "HDFC savings", "date", "2026-09-01", "pence", 50000),
+                Map.of("account", "CUB savings", "date", "bad", "pence", 1), "odd"));
+        eq(List.of(Map.of("account", "HDFC savings", "date", "2026-09-01", "pence", 50000L)),
+                s.openings(), "an earlier opening from the phone wins; odd ones are skipped");
+    }
+
+    private static void refused(java.util.concurrent.Callable<?> read, String says, String what) {
+        try {
+            read.call();
+            eq("refused", "imported", what);
+        } catch (Exception e) {
+            eq(true, e.getMessage() != null && e.getMessage().startsWith("Statement not imported") && e.getMessage().contains(says),
+                    what + " is refused (" + e.getMessage() + ")");
+        }
+    }
+
+    /** UK and India are separate databases with their own currency and rules. Made-up data only. */
+    private static void countries(Path dir) throws Exception {
+        eq("£1,234.50", Country.UK.money(123450), "pounds");
+        eq("₹1,23,456.78", Country.INDIA.money(12345678), "rupees in lakh grouping");
+        eq("₹12,34,56,789.00", Country.INDIA.money(123456789_00L), "rupees in crore grouping");
+        eq("₹999.00", Country.INDIA.money(99900), "rupees under a thousand");
+        eq("-₹1,500.00", Country.INDIA.money(-150000), "money out in rupees");
+        eq(Country.UK, Country.of(null), "no country is the UK");
+        eq(Country.INDIA, Country.of(" IN "), "country code ignores case and spaces");
+        try {
+            Country.of("fr");
+            eq("refused", "accepted", "unknown country");
+        } catch (IllegalArgumentException e) {
+            eq(true, e.getMessage().contains("uk or in"), "unknown country is refused");
+        }
+        eq(dir.resolve("spend.db"), Country.UK.dataFile(dir.resolve("spend.db")), "UK data stays where it was");
+        eq(dir.resolve("spend-in.db"), Country.INDIA.dataFile(dir.resolve("spend.db")), "India data sits beside it");
+
+        indiaStatements();
+        openings(dir);
+
+        // An Indian bank export: account details first, a separator, Dr/Cr and two-digit years, a summary after.
+        String export = """
+                MADE UP BANK LTD
+                Account No :,XXXXXXXX1234
+                Statement From :,01/10/26,To :,31/10/26
+
+                Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
+                ********,********,********,********,********,********,********
+                01/10/26,UPI-SWIGGY-SWIGGY@MADEUP-ORDER,0000123,01/10/26,450.00,,"10,550.00"
+                02/10/26,NEFT CR-MADEUP EMPLOYER-SALARY OCT,0000124,02/10/26,,"85,000.00","95,550.00"
+                03/10/26,ATW-512345XXXXXX6789-MADEUP ATM,0000125,03/10/26,"2,000.00",,"93,550.00"
+                05/10/26,TANGEDCO ELECTRICITY BILL,0000126,05/10/26,"1,240.50",,"92,309.50"
+
+                STATEMENT SUMMARY :-
+                Opening Balance,Dr Count,Cr Count,Debits,Credits,Closing Bal
+                "11,000.00",3,1,"3,690.50","85,000.00","92,309.50"
+                """;
+        List<Csv.Row> rows = Csv.parse(export, false);
+        eq(4, rows.size(), "Indian export: only the transactions are read");
+        eq(LocalDate.of(2026, 10, 1), rows.get(0).date(), "two-digit year");
+        eq(-45000L, rows.get(0).pence(), "withdrawal is money out, in paise");
+        eq(8500000L, rows.get(1).pence(), "deposit is money in");
+        eq(-124050L, Csv.parse("Txn Date\tDescription\tAmount (INR)\n05-10-2026\tX\t1,240.50 Dr\n", false).get(0).pence(),
+                "tab separated, with Dr");
+        eq(5000L, Csv.parse("Date,Particulars,Amount\n05/10/2026,X,₹50.00 Cr\n", false).get(0).pence(), "rupee sign and Cr");
+
+        eq("Eating out", Categories.categorise(Country.INDIA, "UPI-SWIGGY-ORDER", -1, Map.of()), "Swiggy");
+        eq("Groceries", Categories.categorise(Country.INDIA, "UPI-SWIGGY INSTAMART", -1, Map.of()), "Instamart is groceries");
+        eq("Bills", Categories.categorise(Country.INDIA, "TANGEDCO ELECTRICITY BILL", -1, Map.of()), "electricity");
+        eq("Cash", Categories.categorise(Country.INDIA, "ATW-[number]-MADEUP ATM", -1, Map.of()), "ATM withdrawal");
+        eq("Income", Categories.categorise(Country.INDIA, "NEFT CR-MADEUP EMPLOYER-SALARY OCT", 1, Map.of()), "salary");
+        eq("Shopping", Categories.categorise(Country.INDIA, "UPI-FLIPKART", -1, Map.of()), "Flipkart");
+
+        Map<Country, Store> stores = App.openAll(dir.resolve("countries.db"));
+        Store uk = stores.get(Country.UK), india = stores.get(Country.INDIA);
+        india.add("Made up savings", rows);
+        uk.add("Monzo", Csv.parse("01/10/2026,TESCO,-10.00\n", false));
+        eq(true, Files.exists(dir.resolve("countries-in.db")), "India has its own file");
+        eq(1, uk.allLines().size(), "UK sees only UK payments");
+        eq(4, india.allLines().size(), "India sees only Indian payments");
+        eq(false, india.categories().contains(Store.SENT_TO_INDIA), "no Sent to India in India");
+        eq(true, uk.categories().contains(Store.SENT_TO_INDIA), "UK keeps Sent to India");
+
+        PersonalAgent agent = new PersonalAgent(stores, "t".repeat(40));
+        Map<?, ?> inr = agent.answer("spending_total", Map.of("country", "in", "from", "2026-10-01", "to", "2026-10-31"));
+        eq("INR", inr.get("currency"), "agent answers India in rupees");
+        eq("₹3,690.50", inr.get("total"), "India spending total");
+        Map<?, ?> gbp = agent.answer("spending_total", Map.of("from", "2026-10-01", "to", "2026-10-31"));
+        eq("GBP", gbp.get("currency"), "agent defaults to the UK");
+        eq("£10.00", gbp.get("total"), "UK spending total");
     }
 }

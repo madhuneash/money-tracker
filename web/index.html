@@ -130,6 +130,11 @@
   .toolbar input[type=search] { flex:1 1 220px; }
   .steps { margin:0 0 12px; padding-left:20px; color:var(--muted); font-size:13px; }
   ul#statementResults { padding-left:18px; }
+  dialog { max-width:440px; width:calc(100% - 32px); border:1px solid var(--line); border-radius:14px; background:var(--surface);
+    color:var(--text); padding:20px; box-shadow:0 12px 40px rgba(0,0,0,.35); }
+  dialog::backdrop { background:rgba(8,12,24,.55); }
+  dialog h2 { margin:0; }
+  dialog input { width:100%; }
   .month-nav { display:flex; align-items:center; gap:6px; }
   .month-nav button { padding:6px 11px; }
   .icon-btn { background:none; border:1px solid var(--line); }
@@ -176,6 +181,9 @@
     <header class="topbar">
       <h1 id="pageTitle">Overview</h1>
       <div class="row" id="details">
+        <select id="country" aria-label="Country" title="Each country's money is kept separately">
+          <option value="uk">🇬🇧 UK · £</option><option value="in">🇮🇳 India · ₹</option>
+        </select>
         <div class="month-nav">
           <button id="prevMonth" class="icon-btn" aria-label="Previous month">‹</button>
           <select id="month" aria-label="Month"></select>
@@ -416,7 +424,8 @@
       <div class="panel" data-panel="import" hidden>
         <section>
           <h2>Statement PDFs <span class="muted" style="font-weight:400">· recommended</span></h2>
-          <p class="hint">HSBC credit card, HSBC current account or Monzo. A statement is imported only if its rows agree with its printed totals. Known transactions are skipped.</p>
+          <p class="hint">HSBC credit card, HSBC current account, Monzo, HDFC or City Union Bank. A statement is imported only if its rows agree with its printed totals. Known transactions are skipped. Each statement goes to its bank's country, whichever country is showing.</p>
+          <p class="hint" id="keptNote">🔒 Password-protected statements are fine: you will be asked for the password. Only the transactions (date, description and amount) are kept. The file, its password, and the name, address and account number printed on it are never saved: they are discarded as soon as the transactions are read.</p>
           <div class="row">
             <input type="file" id="statements" accept=".pdf,application/pdf" multiple aria-label="Statement PDFs">
             <button id="importStatements" class="primary">Import</button>
@@ -427,10 +436,10 @@
           <section>
             <h2>Bank CSV</h2>
             <div class="stack">
-              <select id="account" aria-label="Account">
-                <option>HSBC Rewards credit card</option><option>Monzo</option><option>HSBC debit</option>
-              </select>
-              <div><input type="file" id="file" accept=".csv,text/csv" aria-label="CSV file"></div>
+              <input id="account" list="accountNames" aria-label="Account" placeholder="Account name" value="HSBC Rewards credit card">
+              <datalist id="accountNames"></datalist>
+              <div><input type="file" id="file" accept=".csv,.tsv,.txt,text/csv" aria-label="CSV file"></div>
+              <p class="hint">Most banks' CSV downloads work, including Indian banks' (Narration, Withdrawal and Deposit columns). Goes into the country showing above.</p>
               <label><input type="checkbox" id="flip"> Purchases are positive numbers in this file</label>
               <div><button id="import" class="primary">Import CSV</button></div>
             </div>
@@ -458,10 +467,25 @@
   </div>
 </div>
 <datalist id="categoryList"></datalist>
+<dialog id="passwordDialog" aria-labelledby="passwordTitle">
+  <form method="dialog" class="stack">
+    <h2 id="passwordTitle">Statement password</h2>
+    <p id="passwordFile" class="muted"></p>
+    <input id="pdfPassword" type="password" autocomplete="off" aria-label="Statement password">
+    <p class="hint">Used once, in memory, to open this file. Only its transactions are kept; the file, this password and the personal details printed on the statement are discarded straight after.</p>
+    <div class="row"><button value="ok" class="primary">Open</button><button value="cancel" formnovalidate>Skip this file</button></div>
+  </form>
+</dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
-const money = p => (p / 100).toLocaleString('en-GB', { style: 'currency', currency: 'GBP' });
+// Each country is its own set of data, in its own currency. Chosen at the top; remembered in this browser.
+const COUNTRIES = { uk: { locale: 'en-GB', currency: 'GBP', symbol: '£', accounts: ['HSBC Rewards credit card', 'HSBC debit', 'Monzo'] },
+  in: { locale: 'en-IN', currency: 'INR', symbol: '₹', accounts: ['HDFC savings', 'CUB savings'] } };
+let country = 'uk';
+try { if (COUNTRIES[localStorage.getItem('country')]) country = localStorage.getItem('country'); } catch { }
+const sym = () => COUNTRIES[country].symbol;
+const money = p => (p / 100).toLocaleString(COUNTRIES[country].locale, { style: 'currency', currency: COUNTRIES[country].currency });
 // A share of a whole (0 to 100) as a percentage; small but real amounts show as <1% rather than 0%.
 const percent = share => share <= 0 ? '0%' : share < 0.5 ? '<1%' : Math.round(share) + '%';
 
@@ -491,10 +515,33 @@ function row(table, cells) {
 const num = (text, cls = '') => ({ text, cls: 'num ' + cls });
 
 async function call(url, options = {}) {
-  const r = await fetch(url, { ...options, headers: { 'X-Spend': '1' } });
+  if (url.startsWith('/api/')) url += (url.includes('?') ? '&' : '?') + 'country=' + country;
+  const r = await fetch(url, { ...options, headers: { ...(options.headers || {}), 'X-Spend': '1' } });
   const data = await r.json().catch(() => ({ error: 'Request failed.' }));
-  if (!r.ok) throw new Error(data.error);
+  if (!r.ok) throw Object.assign(new Error(data.error), { data });
   return data;
+}
+/** Asks for a statement's password. Resolves to the password, or null to skip the file. */
+function askPassword(file, again) {
+  const d = $('passwordDialog');
+  $('passwordFile').textContent = file.name + (again ? ': that password did not open it. Try again.' : ' is password-protected.');
+  $('pdfPassword').value = '';
+  d.returnValue = '';
+  return new Promise(done => {
+    d.onclose = () => {
+      const typed = $('pdfPassword').value;
+      $('pdfPassword').value = '';
+      done(d.returnValue === 'ok' && typed ? typed : null);
+    };
+    d.showModal();
+  });
+}
+/** Placeholders and suggestions follow the country showing. */
+function showCountry() {
+  $('country').value = country;
+  document.querySelectorAll('input[placeholder]').forEach(i => i.placeholder = i.placeholder.replace(/^[£₹]/, sym()));
+  $('accountNames').replaceChildren(...COUNTRIES[country].accounts.map(a => { const o = el('option'); o.value = a; return o; }));
+  if (!COUNTRIES[country].accounts.includes($('account').value)) $('account').value = COUNTRIES[country].accounts[0];
 }
 const post = (url, body) => call(url, { method: 'POST', body: JSON.stringify(body) });
 // Messages appear at the bottom of the screen, wherever you are on the page.
@@ -632,15 +679,20 @@ function renderTop(d) {
   const rate = d.income > 0 ? 100 * net / d.income : null;
   // Money is not lost at the end of a month: what was left carries on until spent, saved or sent.
   const carried = d.broughtForward + net - d.saved;
-  $('kpis').replaceChildren(
-    kpi('↪', 'Brought forward', money(d.broughtForward), 'left from earlier months', 'var(--blue)'),
+  // Money sent to India is a UK idea: the India data has no such line.
+  const uk = country === 'uk';
+  $('kpis').replaceChildren(...[
+    kpi('↪', 'Brought forward', money(d.broughtForward), uk ? 'left from earlier months'
+      : 'opening balances + what was left from earlier months', 'var(--blue)'),
     kpi('💰', 'Total income', money(d.income), change(d.income, d.previousIncome), 'var(--green)'),
-    kpi('🧾', 'UK expenses', money(d.total), change(d.total, d.previousTotal), 'var(--red)'),
-    kpi('✈', 'Sent to India', money(india), 'not part of UK expenses', 'var(--amber)'),
+    kpi('🧾', uk ? 'UK expenses' : 'Expenses', money(d.total), change(d.total, d.previousTotal), 'var(--red)'),
+    uk && kpi('✈', 'Sent to India', money(india), 'not part of UK expenses', 'var(--amber)'),
     kpi('🐷', 'Moved to savings', money(d.saved), 'payments in the Savings category', 'var(--amber)'),
-    kpi('↩', 'Carried forward', money(carried), 'brought forward + income − expenses − India − savings', carried < 0 ? 'var(--red)' : 'var(--green)'),
+    kpi('↩', 'Carried forward', money(carried), uk ? 'brought forward + income − expenses − India − savings'
+      : 'brought forward + income − expenses − savings', carried < 0 ? 'var(--red)' : 'var(--green)'),
     kpi('🏦', 'Left this month', money(net), 'last month ' + money(before), 'var(--blue)'),
-    kpi('％', 'Savings rate', rate === null ? '–' : rate.toFixed(1) + '%', 'after expenses and India', 'var(--amber)'));
+    kpi('％', 'Savings rate', rate === null ? '–' : rate.toFixed(1) + '%', uk ? 'after expenses and India' : 'after expenses', 'var(--amber)')
+  ].filter(Boolean));
 
   const income = $('income');
   income.replaceChildren();
@@ -818,7 +870,7 @@ function showSingle(r) {
   const value = r.amounts[0] || 0;
   // Most likely purchase: not yet named, and a price at or below the card's value.
   const fits = c => !c.label && value && (c.perks ? c.paid === value : c.paid <= value && c.paid >= value * 0.5);
-  const pick = el('select'), amount = field('number', 'Value on card £', value ? (value / 100).toFixed(2) : '');
+  const pick = el('select'), amount = field('number', 'Value on card ' + sym(), value ? (value / 100).toFixed(2) : '');
   const name = field('text', 'Name', r.shop ? r.shop + ' gift card' : '');
   pick.setAttribute('aria-label', 'Which purchase');
   for (const c of free) pick.append(new Option(`${c.date} · paid ${money(c.paid)} · ${c.label || c.description}`, c.id));
@@ -866,7 +918,7 @@ function showHistory(entries) {
   const table = el('table'), rows = [];
   for (const e of entries) {
     const name = field('text', 'Name', (e.shop || 'Unknown shop') + ' gift card');
-    const amount = field('number', 'Value on card £', e.pence ? (e.pence / 100).toFixed(2) : '');
+    const amount = field('number', 'Value on card ' + sym(), e.pence ? (e.pence / 100).toFixed(2) : '');
     const tick = el('input');
     tick.type = 'checkbox';
     tick.setAttribute('aria-label', 'Save this card');
@@ -958,7 +1010,7 @@ function renderGifts(d) {
       + (c.assumed ? ' (value assumed)' : '')));
 
     const details = el('div', undefined, 'row');
-    const face = field('number', 'Value on card £', (c.face / 100).toFixed(2)), label = field('text', 'Name, e.g. Argos card', c.label);
+    const face = field('number', 'Value on card ' + sym(), (c.face / 100).toFixed(2)), label = field('text', 'Name, e.g. Argos card', c.label);
     const keep = el('button', 'Save card');
     keep.onclick = () => gift('/api/giftcard', { id: c.id, face: Math.round(face.value * 100), label: label.value });
     details.append(el('span', (c.points ? 'WOW points' : 'Paid ' + money(c.paid)) + ' · value'), face, label, keep);
@@ -980,7 +1032,7 @@ function renderGifts(d) {
     if (c.left > 0) {
       const use = el('div', undefined, 'row');
       const date = field('date', 'Date of purchase'), shop = field('text', 'What and where, e.g. Kettle, Argos'),
-        value = field('number', '£ paid with this card'), category = el('select'), add = el('button', 'Record purchase');
+        value = field('number', sym() + ' paid with this card'), category = el('select'), add = el('button', 'Record purchase');
       category.setAttribute('aria-label', 'Category');
       const usual = usualCategory(c);
       options(category, categories, categories.includes(usual) ? usual : categories[0]);
@@ -1018,14 +1070,15 @@ function renderHistory(d) {
     ? 'up to ' + upTo + ', the latest day all accounts are imported to'
       + (s.ahead ? ' (' + money(s.ahead) + ' income after it waits for ' + s.behind.join(', ') + ')' : '')
     : 'import statements to see this';
-  $('historyTotals').replaceChildren(
+  const uk = country === 'uk', expense = uk ? 'UK expense' : 'expense';
+  $('historyTotals').replaceChildren(...[
     kpi('💰', 'Total income', money(income), months.length + ' months', 'var(--green)'),
-    kpi('🧾', 'Total UK expense', money(total), 'without money sent to India', 'var(--red)'),
-    kpi('✈', 'Total sent to India', money(india), 'category "Sent to India"', 'var(--amber)'),
-    kpi('🏦', 'Current savings', money(s.total), savingsNote, 'var(--blue)'));
-  $('historyTotals').lastChild.title = `Income ${money(s.income)} − UK expense ${money(s.spent)} − sent to India ${money(s.india)}`
+    kpi('🧾', 'Total ' + expense, money(total), uk ? 'without money sent to India' : 'all accounts', 'var(--red)'),
+    uk && kpi('✈', 'Total sent to India', money(india), 'category "Sent to India"', 'var(--amber)'),
+    kpi('🏦', 'Current savings', money(s.total), savingsNote, 'var(--blue)')].filter(Boolean));
+  $('historyTotals').lastChild.title = `Income ${money(s.income)} − ${expense} ${money(s.spent)}` + (uk ? ` − sent to India ${money(s.india)}` : '')
     + (s.onCards ? ` − gift card money not yet used ${money(s.onCards)}` : '') + ` = ${money(s.total)}`;
-  $('historyNote').textContent = 'Monthly average UK expense ' + money(average) + ' (this month not counted)'
+  $('historyNote').textContent = 'Monthly average ' + expense + ' ' + money(average) + ' (this month not counted)'
     + (highest ? ' · highest ' + money(highest.spent) + ' in ' + name(highest.month, { month: 'long', year: 'numeric' }) : '');
 
   const largest = Math.max(1, ...months.map(m => m.spent));
@@ -1073,7 +1126,7 @@ function showBill(bill, out) {
   const addLine = (item = { name: '', quantity: 1, pence: 0 }) => {
     const line = el('div', undefined, 'row');
     const name = field('text', 'Item', item.name), quantity = field('number', 'How many', item.quantity),
-      price = field('number', '£ total', item.pence ? (item.pence / 100).toFixed(2) : ''), drop = el('button', '✕');
+      price = field('number', sym() + ' total', item.pence ? (item.pence / 100).toFixed(2) : ''), drop = el('button', '✕');
     quantity.step = '1';
     quantity.min = '1';
     const entry = { name, quantity, price, saved: item.saved || 0 };
@@ -1215,7 +1268,7 @@ function renderExtras(d) {
       const addLine = (item = { name: '', quantity: 1, pence: 0 }) => {
         const line = el('div', undefined, 'row');
         const name = field('text', 'Item', item.name), quantity = field('number', 'How many', item.quantity),
-          price = field('number', '£ total, if known', item.pence ? (item.pence / 100).toFixed(2) : '');
+          price = field('number', sym() + ' total, if known', item.pence ? (item.pence / 100).toFixed(2) : '');
         quantity.step = '1';
         quantity.min = '1';
         line.append(name, quantity, price);
@@ -1403,11 +1456,12 @@ async function load(month = $('month').value) {
   $('prevMonth').disabled = $('month').selectedIndex >= $('month').options.length - 1;
   $('nextMonth').disabled = $('month').selectedIndex <= 0;
 
-  const accounts = ['HSBC Rewards credit card', 'HSBC debit', 'Monzo', 'Gift card'];
+  // The accounts this country's data has, in the order they first appear.
+  const accounts = [...new Set(d.overview.flatMap(m => Object.keys(m.accounts)))];
   const overview = $('overview');
   overview.replaceChildren();
   const head = el('tr');
-  for (const h of ['Month', 'UK expense', ...accounts, 'Credits', 'Sent to India', 'Transfers left out'])
+  for (const h of ['Month', country === 'uk' ? 'UK expense' : 'Expense', ...accounts, 'Credits', ...(country === 'uk' ? ['Sent to India'] : []), 'Transfers left out'])
     head.append(el('th', h, h === 'Month' ? '' : 'num'));
   overview.append(head);
   for (const m of d.overview) {
@@ -1417,7 +1471,7 @@ async function load(month = $('month').value) {
     };
     row(overview, [pick, num(money(m.spent)),
       ...accounts.map(a => num(a in m.accounts ? money(m.accounts[a]) : '–', 'muted')),
-      num(money(m.income)), num(money(m.india)), num(money(m.moved), 'muted')]);
+      num(money(m.income)), ...(country === 'uk' ? [num(money(m.india))] : []), num(money(m.moved), 'muted')]);
   }
   $('monthTitle').textContent = new Date(d.month + '-01T12:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   renderHistory(d);
@@ -1464,7 +1518,7 @@ async function load(month = $('month').value) {
     };
     choice('Transfer', () => 'Transfer');
     if (t.pence < 0) choice('Gift card', () => 'Gift cards');
-    if (t.pence < 0) choice('India', () => 'Sent to India');
+    if (t.pence < 0 && country === 'uk') choice('India', () => 'Sent to India');
     // Money in can be income; money out can be an expense under a category of your choosing.
     if (t.pence > 0) choice('Income', () => 'Income');
     else {
@@ -1706,11 +1760,24 @@ $('importStatements').onclick =async () => {
   $('importStatements').disabled = true;
   let added = 0, failed = 0;
   for (const file of $('statements').files) {
-    try {
-      const r = await call('/api/statement?file=' + encodeURIComponent(file.name), { method: 'POST', body: file });
-      added += r.added;
-      results.append(el('li', `${file.name} (${r.account}): read ${r.read} rows, added ${r.added} new.`, 'good'));
-    } catch (e) { failed++; results.append(el('li', `${file.name}: ${e.message}`, 'over')); }
+    let password = null;
+    for (;;) {
+      try {
+        const headers = password === null ? {} : { 'X-Pdf-Password': encodeURIComponent(password) };
+        const r = await call('/api/statement?file=' + encodeURIComponent(file.name), { method: 'POST', body: file, headers });
+        added += r.added;
+        const where = r.country !== country ? ` (${r.country === 'in' ? 'India' : 'UK'})` : '';
+        results.append(el('li', `${file.name} (${r.account}${where}): read ${r.read} rows, added ${r.added} new.`, 'good'));
+      } catch (e) {
+        if (e.data && e.data.password) {
+          password = await askPassword(file, password !== null);
+          if (password !== null) continue;
+          results.append(el('li', `${file.name}: skipped, no password given.`, 'muted'));
+        } else { failed++; results.append(el('li', `${file.name}: ${e.message}`, 'over')); }
+      }
+      break;
+    }
+    password = null;
   }
   toast(`Added ${added} new transactions` + (failed ? `; ${failed} files could not be imported.` : '.'), failed > 0);
   $('statements').value = '';
@@ -1746,6 +1813,13 @@ $('budget').onclick =async () => {
     await load();
   } catch (e) { fail(e); }
 };
+$('country').onchange = () => {
+  country = COUNTRIES[$('country').value] ? $('country').value : 'uk';
+  remember('country', country);
+  showCountry();
+  load('').catch(fail);
+};
+showCountry();
 load().catch(fail);
 </script>
 </body>

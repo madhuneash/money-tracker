@@ -47,7 +47,7 @@ final class HsbcCard {
             date = null;
         }
         if (date != null) throw unreadable("a row has no amount");
-        if (rows.isEmpty()) throw unreadable("no transactions found. Only HSBC credit card statements are supported");
+        if (rows.isEmpty()) throw unreadable("no transactions found. Supported statements: HSBC credit card, HSBC current account, Monzo, HDFC and CUB");
 
         // Proof that nothing was missed or misread.
         long previous = balance(text, "Previous Balance"), current = balance(text, "New Balance");

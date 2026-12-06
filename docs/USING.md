@@ -18,27 +18,49 @@ A good first session:
 
 ## 1. Import your bank statements
 
-### Statement PDFs (HSBC credit card, HSBC current account, Monzo)
+### UK and India
+
+Money in each country is kept separately, in its own currency: choose **UK · £** or **India · ₹** at
+the top of the dashboard, or at the top of the phone app. Totals, budgets, categories and the assistant
+tools work on one country at a time, and never add pounds to rupees. Indian payments get their own
+category rules (UPI payees, Swiggy, Zomato, BigBasket, electricity boards, recharges and so on).
+
+Money sent to India stays a UK category (**Sent to India**). Money arriving in your Indian account is
+income in the India view; the two are not matched.
+
+### Statement PDFs (HSBC credit card, HSBC current account, Monzo, HDFC, City Union Bank)
+
+HSBC and Monzo statements go to the UK view. HDFC and City Union Bank (CUB) savings account statements
+go to the India view. Download HDFC statements from NetBanking (Accounts → Account statement → PDF)
+and CUB statements from its internet banking or mPassbook; both may ask for a password when opened.
 
 1. Download the statement PDF from your bank's website or app.
 2. In the dashboard open **Import → Import statement PDFs**, choose one or more PDFs and press
-   **Import**. The account is recognised from the PDF.
+   **Import**. The account and its country are recognised from the PDF.
 3. A statement is imported only if its rows add up to its printed balances or totals. If they don't,
    nothing is imported and you are told why.
 
-Password-protected PDFs and other banks' PDF layouts are not supported yet. Other banks work through
-CSV (below), and a new layout can be added ([how](CONFIGURATION.md#adding-another-banks-statement-pdf)).
+**Password-protected statements:** you are asked for the password when you import one. It is used once,
+in memory, to open that file. Only the transactions (date, description and amount) are kept. The file,
+its password, and the name, address and account number printed on the statement are never saved; they
+are discarded as soon as the transactions are read. Long numbers in descriptions are replaced by
+`[number]`.
+
+Other banks work through CSV (below), and a new PDF layout can be added ([how](CONTRIBUTING-BANKS.md)).
 
 ### CSV exports (any bank)
 
 1. Download a CSV of transactions from your bank's app or website.
-2. Under **Import**, choose the account (or type a new name), choose the file and press **Import**.
+2. Choose the country at the top, then under **Import** choose the account (or type a new name), choose
+   the file and press **Import**.
 3. If a card's file lists purchases as positive numbers, tick the box for that before importing.
 
-Columns are found by their headings: `Date`, a description (`Description`, `Name`, `Merchant` or
-`Details`) and `Amount`, or separate `Money in` and `Money out` (also `Paid in`/`Paid out`,
-`Credit`/`Debit`). A file with no heading row is read as date, description, amount. Dates can be
-written as 1/11/2026, 2026-11-01, 1 Nov 2026 or 1-Nov-2026. Money out should be negative.
+Columns are found by their headings, below any account details the bank prints first: a date, a
+description (`Description`, `Narration`, `Particulars` and others) and `Amount`, or separate money in
+and out columns (`Paid in`/`Paid out`, `Deposit Amt.`/`Withdrawal Amt.`, `Credit`/`Debit`). Amounts
+may end in Dr or Cr. A file with no heading row is read as date, description, amount. Dates can have
+two- or four-digit years. Your bank's own headings can be added in the settings file
+([how](CONTRIBUTING-BANKS.md#1-try-a-csv-first-no-code)).
 
 ### Things to know
 
@@ -175,6 +197,10 @@ or open it read-only). See [HOW-IT-WORKS.md](HOW-IT-WORKS.md#database) for the t
 ```powershell
 # Print the shape of a statement PDF, with letters and digits replaced (for adding a layout)
 java -jar spend.jar pdf-layout "C:\path\to\statement.pdf"
+
+# Read a statement without importing it: each row's date, amount, category and masked description,
+# then the totals (optionally saved to a file). Asks for the password if the PDF has one.
+java -jar spend.jar statement-check "C:\path\to\statement.pdf" report.txt
 
 # Print the structure of an unknown JSON or CSV export, without its values
 java -jar spend.jar describe "C:\path\to\export.json"

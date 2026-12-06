@@ -59,6 +59,9 @@ data class Stretch(val number: Int, val from: LocalDate, val to: LocalDate, val 
 
 data class MonthBlock(val month: YearMonth, val totals: Totals, val stretches: List<Stretch>)
 
+/** An account's balance before its earliest imported statement that prints one (statement starting [date]). */
+data class Opening(val account: String, val date: LocalDate, val pence: Long)
+
 object Ledger {
     fun isSpending(e: Entry) = e.category !in Categories.NOT_SPENDING
 
@@ -85,8 +88,10 @@ object Ledger {
      * What was left from every month before [month]: income less spending, India and savings. Money is
      * not lost at a month's end; a salary on the 28th is still there to spend the next month.
      */
-    fun broughtForward(entries: List<Entry>, month: java.time.YearMonth): Long =
-        totals(entries.filter { it.date.isBefore(month.atDay(1)) }).total
+    fun broughtForward(entries: List<Entry>, month: java.time.YearMonth, openings: List<Opening> = emptyList()): Long =
+        totals(entries.filter { it.date.isBefore(month.atDay(1)) }).total +
+            // Money already in an account when its statements begin, from that statement's month on.
+            openings.filter { !java.time.YearMonth.from(it.date).isAfter(month) }.sumOf { it.pence }
 
     fun within(entries: List<Entry>, from: LocalDate, to: LocalDate) =
         entries.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }

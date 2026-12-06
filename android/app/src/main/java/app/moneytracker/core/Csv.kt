@@ -15,6 +15,10 @@ data class Row(val date: LocalDate, val description: String, val pence: Long, va
 class Unreadable(message: String) : IllegalArgumentException(message)
 
 object Money {
+    /** The country on screen; amounts are shown in its currency. Set when the country is switched. */
+    @Volatile var country: Country = Country.UK
+    val symbol: String get() = country.symbol
+
     /** A share (0 to 1) as a percentage; small but real amounts show as <1% rather than 0%. */
     fun percent(share: Double): String = when {
         share <= 0.0 -> "0%"
@@ -26,15 +30,25 @@ object Money {
 
     /** "£1,234.50" to 123450. Rejects forms such as 1e999999999, which are very expensive to convert. */
     fun pence(s: String): Long {
-        val clean = s.replace("£", "").replace(",", "").trim()
+        val clean = s.replace("£", "").replace("₹", "").replaceFirst(Regex("(?i)^\\s*(inr|rs\\.?)"), "").replace(",", "").trim()
         if (clean.isEmpty()) return 0
         if (!AMOUNT.matches(clean)) throw NumberFormatException("Not an amount")
         return BigDecimal(clean).movePointRight(2).longValueExact()
     }
 
+    /** An amount money in or out may end in Dr (out) or Cr (in), as Indian statements write them. */
+    fun signed(s: String): Long {
+        val t = s.trim()
+        val lower = t.lowercase(Locale.ROOT)
+        return when {
+            lower.endsWith("dr") -> -Math.abs(pence(t.dropLast(2)))
+            lower.endsWith("cr") -> Math.abs(pence(t.dropLast(2)))
+            else -> pence(t)
+        }
+    }
+
     fun format(pence: Long, sign: Boolean = false): String {
-        val abs = Math.abs(pence)
-        val text = "£" + String.format(Locale.UK, "%,d.%02d", abs / 100, abs % 100)
+        val text = country.format(pence)
         return when {
             pence < 0 -> "-$text"
             sign && pence > 0 -> "+$text"
@@ -49,13 +63,33 @@ fun mask(s: String): String = s.replace(Regex("\\d(?:[ -]?\\d){5,}"), "[number]"
 fun sha(s: String, bytes: Int = 12): String =
     MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(bytes).joinToString("") { "%02x".format(it) }
 
-/** Reads bank CSV exports: files with a header row (Monzo) and headerless date,description,amount (HSBC). */
+/**
+ * Reads bank CSV exports, the same way as the laptop: files with a header row (Monzo, most Indian banks)
+ * and headerless date,description,amount (HSBC). Lines above the header and a summary below the last
+ * transaction are skipped.
+ */
 object Csv {
-    private val DATES = listOf("d/M/uuuu", "uuuu-MM-dd", "d MMM uuuu", "d-MMM-uuuu").map {
+    private val DATES = listOf("d/M/uuuu", "uuuu-MM-dd", "d MMM uuuu", "d-MMM-uuuu",
+        "d-M-uuuu", "d.M.uuuu", "d/M/uu", "d-M-uu", "d MMM uu", "d-MMM-uu").map {
         DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(it).toFormatter(Locale.US)
     }
 
+    private val DATE = listOf("date", "transaction date", "txn date", "tran date", "value date", "value dt")
+    private val DESCRIPTION = listOf("name", "description", "merchant", "details", "narration", "particulars",
+        "transaction details", "remarks", "transaction remarks")
+    private val AMOUNT = listOf("amount", "transaction amount")
+    private val OUT = listOf("money out", "paid out", "debit", "withdrawal amt", "withdrawal amount", "withdrawal", "withdrawals", "debit amount", "dr")
+    private val IN = listOf("money in", "paid in", "credit", "deposit amt", "deposit amount", "deposit", "deposits", "credit amount", "cr")
+
+    /** "Withdrawal Amt. (INR)" and "withdrawal amt" are the same heading. */
+    fun heading(s: String): String = s.lowercase(Locale.ROOT).replace(Regex("\\(.*?\\)"), " ").replace(".", " ").replace("*", " ")
+        .replace(Regex("\\s+"), " ").trim()
+
     fun records(text: String): List<List<String>> {
+        // Some banks export tab-separated text; the first line with either tells which.
+        val first = text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        val separator = if (first.count { it == '\t' } > first.count { it == ',' }) '\t' else ','
+
         val out = mutableListOf<List<String>>()
         var row = mutableListOf<String>()
         val cell = StringBuilder()
@@ -69,7 +103,7 @@ object Csv {
                 else quoted = false
             } else when (c) {
                 '"' -> quoted = true
-                ',' -> { row.add(cell.toString()); cell.setLength(0) }
+                separator -> { row.add(cell.toString()); cell.setLength(0) }
                 '\n' -> { row.add(cell.toString()); cell.setLength(0); out.add(row); row = mutableListOf() }
                 '\r' -> {}
                 else -> cell.append(c)
@@ -88,24 +122,32 @@ object Csv {
 
         var date = 0; var desc = 1; var amount = 2; var id = -1; var out = -1; var inn = -1; var first = 0
         if (date(records[0][0]) == null) {
-            val h = records[0].map { it.trim().lowercase(Locale.UK) }
-            date = column(h, "date", "transaction date")
-            desc = column(h, "name", "description", "merchant", "details")
-            amount = column(h, "amount")
-            out = column(h, "money out", "paid out", "debit")
-            inn = column(h, "money in", "paid in", "credit")
-            id = column(h, "transaction id")
-            first = 1
-            if (date < 0 || desc < 0 || (amount < 0 && out < 0))
-                throw Unreadable("Could not find date, description and amount columns.")
+            // The header is the first of the opening lines that names a date, a description and an amount.
+            var header = -1
+            for (n in 0 until minOf(records.size, 40)) {
+                val h = records[n].map { heading(it) }
+                date = column(h, DATE); desc = column(h, DESCRIPTION); amount = column(h, AMOUNT)
+                out = column(h, OUT); inn = column(h, IN); id = column(h, listOf("transaction id"))
+                if (date >= 0 && desc >= 0 && (amount >= 0 || out >= 0)) { header = n; break }
+            }
+            if (header < 0) throw Unreadable("Could not find date, description and amount columns.")
+            first = header + 1
         }
+        // A summary may follow the last transaction: from there on, no line starts with a date.
+        var end = records.size
+        while (end > first && date(cell(records[end - 1], date)) == null) end--
         val rows = mutableListOf<Row>()
-        for (n in first until records.size) {
+        for (n in first until end) {
             val r = records[n]
-            val d = date(cell(r, date)) ?: throw Unreadable("Row ${n + 1}: unrecognised date.")
+            val d = date(cell(r, date))
+            if (d == null) {
+                // A separator line (such as ****) between the header and the first transaction.
+                if (rows.isEmpty() && cell(r, date).matches(Regex("[*=\\-\\s]*"))) continue
+                throw Unreadable("Row ${n + 1}: unrecognised date.")
+            }
             val pence = try {
-                if (amount >= 0) Money.pence(cell(r, amount))
-                else Math.abs(Money.pence(cell(r, inn))) - Math.abs(Money.pence(cell(r, out)))
+                if (amount >= 0) Money.signed(cell(r, amount))
+                else Math.abs(Money.signed(cell(r, inn))) - Math.abs(Money.signed(cell(r, out)))
             } catch (e: NumberFormatException) {
                 throw Unreadable("Row ${n + 1}: unrecognised amount.")
             } catch (e: ArithmeticException) {
@@ -117,7 +159,7 @@ object Csv {
         return rows
     }
 
-    private fun column(header: List<String>, vararg names: String): Int =
+    private fun column(header: List<String>, names: List<String>): Int =
         names.map { header.indexOf(it) }.firstOrNull { it >= 0 } ?: -1
 
     private fun cell(row: List<String>, i: Int) = if (i >= 0 && i < row.size) row[i].trim() else ""

@@ -18,7 +18,8 @@ optional. The app reads it when it starts, so restart the app after a change.
 | Setting | Default | What it does |
 |---|---|---|
 | `port` | `8420` | Dashboard port: `http://localhost:<port>` |
-| `data` | `data/spend.db` | The database. Its folder also holds keys, tokens and the backup |
+| `data` | `data/spend.db` | The UK database. India's is beside it (`spend-in.db`). Its folder also holds keys, tokens and the backups |
+| `csv.date`, `csv.description`, `csv.amount`, `csv.out`, `csv.in` | (none) | Extra CSV column headings your bank uses, separated by commas ([how](CONTRIBUTING-BANKS.md#1-try-a-csv-first-no-code)) |
 | `lookup` | `on` | `off` stops grocery product names being looked up on Open Food Facts, so nothing is sent online |
 | `llm.url` | `http://127.0.0.1:8000` | Your local model server ([ASSISTANT.md](ASSISTANT.md)). Must be `127.0.0.1` or `localhost` |
 | `llm.model` | `local-model` | Model name sent to that server |
@@ -71,13 +72,13 @@ rule("Groceries", "tesco|lidl|waitrose|iceland|sainsbury|asda|aldi|morrisons|co-
 - `\\b` means "end of word", so `bp\\b` matches "BP" but not "BPX".
 - **Keep both apps the same.** A payment imported on the phone and on the laptop must get the same
   category, or sync shows differences. `ContractTest` and the phone's `SharedFixtureTest` check this on
-  `test/fixtures/shared.csv`. After a deliberate change, refresh the expected results:
+  `test/fixtures/shared.csv` (UK rules) and `test/fixtures/shared-india.csv` (India rules). After a deliberate change, refresh the expected results:
 
 ```powershell
 java -cp "build/classes;build/test;lib/sqlite-jdbc-3.54.1.0.jar;lib/pdfbox-app-3.0.8.jar" spend.ContractTest --write
 ```
 
-  Then check the difference in `test/fixtures/shared-expected.txt`.
+  Then check the difference in `test/fixtures/shared-expected.txt` and `shared-india-expected.txt`.
 
 **Special categories** have extra behaviour and are named in a few places:
 
@@ -95,27 +96,10 @@ your database already has payments in the old category, rename it in the dashboa
 **Gift card shops** are the `Gift cards` rule in `Categories`. PerksAtWork's special handling (full
 price, points cards, purchase history screenshots) is in `Store.java` (`isPerks`) and `Extras.java`.
 
-### Adding another bank's statement PDF
+### Adding another bank
 
-1. Print the layout of one of your statements, with its letters and digits replaced:
-
-```powershell
-.\start.ps1 pdf-layout "C:\path\to\statement.pdf"
-```
-
-2. Copy `src/spend/MonzoStatement.java` to a new class. Write `matches(text)` (a phrase only that bank
-   prints) and `parse(text)` (which returns `Csv.Row`s). Check the rows against the statement's printed
-   totals, and refuse the statement if they don't add up.
-3. Add it to the `/api/statement` handler in `App.java`, before the others.
-4. Add a test with an **invented** statement text in `test/spend/SpendTest.java`.
-5. For the phone, add the same reader to `core/Statements.kt`.
-
-If you share a layout for others, share only the `pdf-layout` output, after reading it yourself.
-
-### Bank CSV columns
-
-`src/spend/Csv.java` finds columns by their headings (`column(h, "date", "transaction date")` and so
-on). Add your bank's heading words there, and the same in the phone's `core/Csv.kt`.
+See [CONTRIBUTING-BANKS.md](CONTRIBUTING-BANKS.md): CSV headings through the settings file (no code),
+a statement PDF reader, or another country.
 
 ### Bill matching
 

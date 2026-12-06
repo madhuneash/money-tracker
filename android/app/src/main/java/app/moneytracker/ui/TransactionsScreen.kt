@@ -183,8 +183,8 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
     }
 }
 
-/** Whole pounds, to fit a calendar square. */
-private fun short(pence: Long): String = (if (pence < 0) "-" else "") + "£" + String.format(Locale.UK, "%,d", Math.abs(pence) / 100)
+/** Whole pounds or rupees, to fit a calendar square. */
+private fun short(pence: Long): String = app.moneytracker.core.Money.country.short(pence)
 
 val PeriodSaver = androidx.compose.runtime.saveable.Saver<MutableState<Period>, String>(
     save = { "${it.value.mode}|${it.value.anchor}" },

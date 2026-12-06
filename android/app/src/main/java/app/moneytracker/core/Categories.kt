@@ -23,10 +23,19 @@ object Categories {
         INCOME, TRANSFER, OTHER)
 
     private val BUILT_IN = linkedMapOf<String, Regex>()
+    /** Indian payees and statement wording (UPI, NEFT, ATM codes), for the India database. */
+    private val IN_INDIA = linkedMapOf<String, Regex>()
 
     private fun rule(category: String, words: String) {
         BUILT_IN[category] = Regex("\\b($words)", RegexOption.IGNORE_CASE)
     }
+
+    private fun india(category: String, words: String) {
+        IN_INDIA[category] = Regex("\\b($words)", RegexOption.IGNORE_CASE)
+    }
+
+    /** The categories a country's database starts with: India has no "Sent to India". */
+    fun all(country: Country): List<String> = if (country == Country.UK) ALL else ALL - INDIA
 
     init {
         // Order matters: "amazon prime" and "uber eats" must win over "amazon" and "uber".
@@ -45,13 +54,28 @@ object Categories {
         rule("Health", "boots\\b|superdrug|pharmacy|dentist|optician|specsavers")
         rule("Entertainment", "cinema|odeon|vue\\b|cineworld|steam\\b|playstation|xbox|ticketmaster")
         rule("Cash", "atm\\b|cash withdrawal|cashpoint")
+
+        // The same as the laptop. Order matters here too: interest paid to you is income, charges are fees.
+        india(INCOME, "salary|int\\.? ?pd|credit interest|interest credit|interest paid|cashback")
+        india(TRANSFER, "credit card payment|cc payment|card bill pay|self transfer|own account|sweep")
+        india("Fees & interest", "charges?\\b|chrg|chgs|annual fee|late fee|penal|interest|gst\\b|sms alert")
+        india("Subscriptions", "netflix|hotstar|jiocinema|jio cinema|spotify|prime video|amazon prime|youtube|zee5|sonyliv|google one|icloud")
+        india("Eating out", "swiggy(?! ?instamart)|zomato|domino|mcdonald|kfc\\b|starbucks|cafe\\b|restaurant|bakery|pizza|eatfit")
+        india("Groceries", "bigbasket|big basket|blinkit|zepto|instamart|dmart|d mart|jiomart|reliance fresh|reliance smart|more retail|spencer|nilgiris|supermarket|kirana")
+        india("Electronics & home", "croma|reliance digital|vijay sales|ikea|pepperfry|urban ?company")
+        india("Shopping", "amazon|amzn|flipkart|myntra|ajio|meesho|nykaa|tata ?cliq|lifestyle|westside|trends")
+        india("Transport", "ola\\b|olacabs|uber|rapido|irctc|redbus|metro|fastag|petrol|fuel|hpcl|bpcl|indian ?oil|iocl|parking")
+        india("Bills", "electricity|eb bill|tneb|tangedco|bescom|msedcl|bses|tata power|airtel|jio\\b|vodafone|vi prepaid|bsnl|broadband|fibernet|recharge|lpg|indane|bharat gas|water tax|property tax|lic\\b|insurance|premium|rent\\b|maintenance|emi\\b|loan")
+        india("Health", "apollo|pharmeasy|1mg|medplus|netmeds|pharmacy|medical|hospital|clinic|diagnostic|lab\\b")
+        india("Entertainment", "bookmyshow|pvr|inox|cinema|steam\\b|playstation")
+        india("Cash", "atm\\b|atw-|nwd-|cash wdl|cash withdrawal|cwdr")
     }
 
-    fun categorise(description: String, pence: Long, userRules: Map<String, String>): String {
+    fun categorise(description: String, pence: Long, userRules: Map<String, String>, country: Country = Country.UK): String {
         val d = description.lowercase(Locale.UK)
         // Longest of your keywords wins, so a specific rule beats a general one.
         userRules.keys.filter { d.contains(it) }.maxByOrNull { it.length }?.let { return userRules.getValue(it) }
-        for ((category, pattern) in BUILT_IN) if (pattern.containsMatchIn(d)) return category
+        for ((category, pattern) in if (country == Country.INDIA) IN_INDIA else BUILT_IN) if (pattern.containsMatchIn(d)) return category
         return if (pence > 0) INCOME else OTHER
     }
 

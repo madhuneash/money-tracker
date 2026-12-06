@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
 import app.moneytracker.core.Ledger
 import app.moneytracker.core.Money
@@ -28,7 +29,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-val ACCOUNTS = listOf("HSBC Rewards credit card", "HSBC debit", "Monzo")
+/** Account names offered for each country; any other name can come from a statement or the laptop. */
+fun accountsFor(country: Country): List<String> =
+    if (country == Country.INDIA) listOf("HDFC savings", "CUB savings") else listOf("HSBC Rewards credit card", "HSBC debit", "Monzo")
 private val D = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
 
 @Composable
@@ -45,7 +48,9 @@ fun AccountsScreen(
         item {
             SectionCard {
                 Text("Import", style = MaterialTheme.typography.titleMedium)
-                Text("Statements are read on this phone and then forgotten: only the transactions are kept. Nothing is uploaded.",
+                Text("Statements are read on this phone and then forgotten: only the transactions (date, description and amount) are kept. " +
+                    "Password-protected statements ask for their password. The file, its password, and the name, address and account " +
+                    "number printed on it are never saved. Nothing is uploaded.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
@@ -66,14 +71,15 @@ fun AccountsScreen(
                 Text("Bills: read on this phone and not kept (a camera photo is deleted as soon as it is read). " +
                     "A bill is saved to its payment when the shop, total and date fit.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
-                Text("HSBC credit card, HSBC current account and Monzo PDFs. A statement is imported only if its rows agree with its printed totals.",
+                Text("HSBC credit card, HSBC current account, Monzo, HDFC and City Union Bank PDFs. A statement is imported only if its rows agree with its printed totals.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
                 for (r in results) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
                     Icon(if (r.error == null) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null,
                         tint = if (r.error == null) Palette.Green else Palette.Red, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(r.error?.let { "${r.name}: $it" } ?: "${r.name} (${r.account}): read ${r.read}, added ${r.added} new.",
+                    val where = if (r.country != null && r.country != Money.country) ", ${r.country.label}" else ""
+                    Text(r.error?.let { "${r.name}: $it" } ?: "${r.name} (${r.account}$where): read ${r.read}, added ${r.added} new.",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 BillOutcomes(bills)
@@ -81,7 +87,7 @@ fun AccountsScreen(
         }
         item { PendingBills(pending, onOpenBill) }
         item { Text("YOUR ACCOUNTS", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp)) }
-        val accounts = (ACCOUNTS + entries.map { it.account }).distinct()
+        val accounts = (accountsFor(Money.country) + entries.map { it.account }).distinct()
         items(accounts) { a ->
             val mine = entries.filter { it.account == a }
             val last = mine.filter { !it.typedIn }.maxOfOrNull { it.date }
@@ -123,7 +129,7 @@ fun AccountsScreen(
     if (csvFor) AlertDialog(onDismissRequest = { csvFor = false }, title = { Text("Which account is this CSV from?") },
         text = {
             Column {
-                for (a in ACCOUNTS) Text(a, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                for (a in accountsFor(Money.country)) Text(a, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .clickable { csvFor = false; onPickCsv(a) }.padding(vertical = 12.dp, horizontal = 8.dp))
             }
         }, confirmButton = {}, dismissButton = { TextButton(onClick = { csvFor = false }) { Text("Cancel") } })

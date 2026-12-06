@@ -14,8 +14,10 @@ final class Budgets {
     private static final String MONTH = "\\d{4}-(0[1-9]|1[0-2])";
 
     private final Database db;
+    private final Country country;
 
-    Budgets(Database db) {
+    Budgets(Database db, Country country) {
+        this.country = country;
         this.db = db;
     }
 
@@ -150,13 +152,13 @@ final class Budgets {
         boolean running = (first == null || first.compareTo(now.toString()) <= 0) && (last == null || last.compareTo(now.toString()) >= 0);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("category", category);
-        out.put("per_month", Store.pounds(pence));
+        out.put("per_month", country.money(pence));
         out.put("from", first == null ? "no start" : first);
         out.put("to", last == null ? "no end" : last);
         out.put("repeats_monthly", last == null || !last.equals(first));
         if (running) {
-            out.put("spent_this_month", Store.pounds(spent));
-            out.put(spent > pence ? "over_by" : "left_this_month", Store.pounds(Math.abs(pence - spent)));
+            out.put("spent_this_month", country.money(spent));
+            out.put(spent > pence ? "over_by" : "left_this_month", country.money(Math.abs(pence - spent)));
         }
         return out;
     }
@@ -173,18 +175,18 @@ final class Budgets {
             String name = (String) b.get("name");
             long pence = (Long) b.get("pence"), spent = spent(name, now);
             if (spent > pence)
-                out.add(name + " is over budget this month: " + Store.pounds(spent) + " spent against " + Store.pounds(pence)
-                        + ", over by " + Store.pounds(spent - pence) + ".");
+                out.add(name + " is over budget this month: " + country.money(spent) + " spent against " + country.money(pence)
+                        + ", over by " + country.money(spent - pence) + ".");
             else if (spent * 10 >= pence * 9)
-                out.add(name + " has used " + Math.round(100.0 * spent / pence) + "% of its " + Store.pounds(pence)
-                        + " budget this month; " + Store.pounds(pence - spent) + " left.");
+                out.add(name + " has used " + Math.round(100.0 * spent / pence) + "% of its " + country.money(pence)
+                        + " budget this month; " + country.money(pence - spent) + " left.");
         }
         for (var b : db.rows("SELECT c.name, b.* FROM budgets b JOIN categories c ON c.id = b.category_id "
                 + "WHERE b.pence > 0 AND b.recurring = 1 AND b.last_month IS NOT NULL AND b.last_month <> b.first_month "
                 + "AND b.last_month BETWEEN ? AND ? ORDER BY c.name", now.minusMonths(1).toString(), now.plusMonths(1).toString())) {
             String name = (String) b.get("name"), last = (String) b.get("last_month");
             String when = last.equals(m) ? "ends this month" : last.compareTo(m) < 0 ? "ended last month" : "ends next month";
-            out.add(name + "'s " + Store.pounds((Long) b.get("pence")) + " monthly budget " + when + " (" + last
+            out.add(name + "'s " + country.money((Long) b.get("pence")) + " monthly budget " + when + " (" + last
                     + "). Ask the owner whether to extend it.");
         }
         return out;

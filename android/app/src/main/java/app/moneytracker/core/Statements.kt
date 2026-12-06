@@ -11,10 +11,16 @@ object Statements {
     /** Follows an amount printed in the "Paid in" column (see PdfReader). */
     const val PAID_IN = "‡"
 
-    data class Read(val account: String, val rows: List<Row>)
+    /**
+     * What a statement held: only its transactions, and the account and country they belong to.
+     * [opening]: the balance before the first row, when the statement prints its balances.
+     */
+    data class Read(val account: String, val rows: List<Row>, val country: Country = Country.UK, val opening: Long? = null)
 
     /** Works out the bank from the text. [withPaidIn] gives the text with paid-in amounts marked. */
     fun read(text: String, withPaidIn: () -> String): Read = when {
+        Hdfc.matches(text) -> Hdfc.read(text).let { Read("HDFC savings", it.rows, Country.INDIA, it.opening) }
+        Cub.matches(text) -> Cub.read(text).let { Read("CUB savings", it.rows, Country.INDIA, it.opening) }
         Monzo.matches(text) -> Read("Monzo", Monzo.parse(text))
         HsbcCurrent.matches(text) -> Read("HSBC debit", HsbcCurrent.parse(withPaidIn()))
         else -> Read("HSBC Rewards credit card", HsbcCard.parse(text))
@@ -58,7 +64,7 @@ object HsbcCard {
             date = null
         }
         if (date != null) throw unreadable("a row has no amount")
-        if (rows.isEmpty()) throw unreadable("no transactions found. Only HSBC credit card, HSBC current account and Monzo statements are supported")
+        if (rows.isEmpty()) throw unreadable("no transactions found. Supported statements: HSBC credit card, HSBC current account, Monzo, HDFC and CUB")
 
         val previous = balance(text, "Previous Balance")
         val current = balance(text, "New Balance")

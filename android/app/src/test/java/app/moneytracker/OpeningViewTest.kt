@@ -55,4 +55,15 @@ class CarryForwardTest {
         assertEquals(68000L, brought + nov.total) // carried into December
         assertEquals(50000L, Ledger.totals(list).saved)
     }
+
+    /** Money already in an account when its statements begin counts from that statement's month on. */
+    @Test fun openingBalancesStartTheCount() {
+        val list = listOf(e("2026-10-03", -500000, "Bills"), e("2026-11-04", -100000, "Groceries"))
+        val openings = listOf(app.moneytracker.core.Opening("HDFC savings", LocalDate.of(2026, 10, 3), 2000000),
+            app.moneytracker.core.Opening("CUB savings", LocalDate.of(2026, 11, 20), 300000))
+        assertEquals(0L, Ledger.broughtForward(list, YearMonth.of(2026, 9), openings))
+        assertEquals(2000000L, Ledger.broughtForward(list, YearMonth.of(2026, 10), openings))
+        assertEquals(1500000L + 300000L, Ledger.broughtForward(list, YearMonth.of(2026, 11), openings))
+        assertEquals(1700000L, Ledger.broughtForward(list, YearMonth.of(2026, 12), openings))
+    }
 }

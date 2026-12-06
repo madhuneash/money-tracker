@@ -45,8 +45,8 @@ final class PhoneLink {
 
     private final Path dir;
     private final Path tokens;
-    /** The laptop's data, for syncing; null in tests that only pair and ask. */
-    private final Store store;
+    /** The laptop's data for each country, for syncing; empty in tests that only pair and ask. */
+    private final Map<Country, Store> stores;
     private final SecureRandom random = new SecureRandom();
     private String code;
     private long codeExpires;
@@ -57,17 +57,21 @@ final class PhoneLink {
     static volatile App.Asker model = Assistant::run;
 
     PhoneLink(Path dir) {
-        this(dir, null);
+        this(dir, Map.of());
     }
 
     PhoneLink(Path dir, Store store) {
-        this.store = store;
+        this(dir, store == null ? Map.of() : Map.of(store.country, store));
+    }
+
+    PhoneLink(Path dir, Map<Country, Store> stores) {
+        this.stores = stores;
         this.dir = dir;
         this.tokens = dir.resolve("phone-tokens.txt");
     }
 
     static void main(Path dir, Path dataFile, boolean forget) throws Exception {
-        PhoneLink link = new PhoneLink(dir, forget ? null : new Store(dataFile));
+        PhoneLink link = new PhoneLink(dir, forget ? Map.of() : App.openAll(dataFile));
         if (forget) {
             Files.deleteIfExists(link.tokens);
             System.out.println("Paired phones forgotten. Pair again from the phone to use the link.");
@@ -152,16 +156,24 @@ final class PhoneLink {
             case "/hello" -> send(x, 200, Map.of("ok", true));
             case "/ask" -> send(x, 200, Map.of("query", ask(body)));
             case "/sync" -> {
+                // Each country syncs with its own database. A phone older than 1.7 sends no country: the UK.
+                Store store = stores.get(Country.of(body.get("country") instanceof String c ? c : null));
                 if (store == null) throw new IllegalArgumentException("Syncing is not available.");
                 List<?> none = List.of();
-                send(x, 200, store.syncWithPhone(
+                Map<String, Object> reply = new LinkedHashMap<>(store.syncWithPhone(
                         body.get("transactions") instanceof List<?> t ? t : none,
                         body.get("rules") instanceof Map<?, ?> r ? r : Map.of(),
                         body.get("budgets") instanceof Map<?, ?> b ? b : Map.of(),
                         body.get("deleted") instanceof List<?> d ? d : none,
                         body.get("items") instanceof List<?> i ? i : none,
                         body.get("budgetList") instanceof List<?> l ? l : none));
-                System.out.println("Synced with the phone.");
+                // Opening balances from statements read on either side; the earlier one wins.
+                store.mergeOpenings(body.get("openings") instanceof List<?> o ? o : none);
+                reply.put("openings", store.openings());
+                // Tells the phone which countries this laptop keeps apart, so it syncs each of them.
+                reply.put("countries", stores.keySet().stream().map(c -> c.code).toList());
+                send(x, 200, reply);
+                System.out.println("Synced " + store.country.label + " with the phone.");
             }
             default -> send(x, 404, Map.of("error", "Not found."));
         }

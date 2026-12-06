@@ -87,7 +87,8 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 phone-link
    code**.
 
 After pairing, the phone syncs each time you unlock it while the link is running, or when you press
-**Sync now**. What syncs, and which side wins a conflict, is in
+**Sync now**. UK and India sync separately, each with the same country on the laptop (a laptop older
+than version 1.7 keeps one country only, so with it only the UK syncs). What syncs, and which side wins a conflict, is in
 [HOW-IT-WORKS.md](HOW-IT-WORKS.md#phone-and-laptop-sync). Questions typed on the phone go through the
 link too: only the question and category names are sent, and the phone works out the answer itself.
 

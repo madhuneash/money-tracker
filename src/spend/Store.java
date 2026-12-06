@@ -42,17 +42,27 @@ public final class Store {
     private final Extras extras;
     private final Purchases purchases;
     private final Budgets budgets;
+    /** Whose money this database holds; its currency and built-in rules follow from it. */
+    final Country country;
+
+    public Store(Path file) throws IOException {
+        this(file, Country.UK);
+    }
 
     /**
      * @param file the database. Data from an older version (the first SQLite layout, or a .json file
      *             of the same name) is moved in once; a copy of the old data is kept.
      */
-    public Store(Path file) throws IOException {
+    public Store(Path file, Country country) throws IOException {
+        this.country = country;
         db = new Database(file);
         // Added after the main layout; creating them if missing needs no migration.
         db.run("CREATE TABLE IF NOT EXISTS balances (name TEXT PRIMARY KEY COLLATE NOCASE, "
                 + "kind TEXT NOT NULL CHECK (kind IN ('asset', 'liability')), pence INTEGER NOT NULL, "
                 + "updated TEXT NOT NULL)");
+        // The balance each account had before its earliest imported statement (only banks that print it).
+        db.run("CREATE TABLE IF NOT EXISTS openings (account TEXT PRIMARY KEY COLLATE NOCASE, "
+                + "date TEXT NOT NULL, pence INTEGER NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY COLLATE NOCASE, "
                 + "target INTEGER NOT NULL, saved INTEGER NOT NULL, due TEXT)");
         db.run("CREATE TABLE IF NOT EXISTS gift_cards (transaction_id TEXT PRIMARY KEY, "
@@ -64,12 +74,12 @@ public final class Store {
         Purchases.createTables(db);
         Extras.createTables(db);
         Budgets.addColumns(db);
-        budgets = new Budgets(db);
+        budgets = new Budgets(db, country);
         extras = new Extras(this, db);
         purchases = new Purchases(this, db);
         if (db.version() == Database.VERSION) {
             separateCategories();
-            mergeIndiaNames();
+            if (country == Country.UK) mergeIndiaNames();
             returnPerksToGiftCards();
             refresh();
             return;
@@ -439,6 +449,35 @@ public final class Store {
                 n, target, saved, date));
     }
 
+    /**
+     * Remembers an account's balance before a statement that starts on [date]. An earlier statement
+     * replaces a later one's, so brought forward always starts from the oldest money known.
+     */
+    synchronized void opening(String account, LocalDate date, long pence) throws IOException {
+        String a = label(account);
+        if (Math.abs(pence) > LARGEST) throw new IllegalArgumentException("That balance is too large.");
+        change(() -> db.run("INSERT INTO openings (account, date, pence) VALUES (?, ?, ?) ON CONFLICT (account) "
+                + "DO UPDATE SET date = excluded.date, pence = excluded.pence WHERE excluded.date < openings.date",
+                a, date.toString(), pence));
+    }
+
+    synchronized List<Map<String, Object>> openings() {
+        return db.rows("SELECT account, date, pence FROM openings ORDER BY account");
+    }
+
+    /** The phone's opening balances; the earlier one wins for each account. Odd entries are skipped. */
+    synchronized void mergeOpenings(List<?> list) throws IOException {
+        if (list.size() > 100) throw new IllegalArgumentException("Too much to sync at once.");
+        for (Object o : list)
+            if (o instanceof Map<?, ?> m && m.get("account") instanceof String a && m.get("date") instanceof String d
+                    && m.get("pence") instanceof Number p)
+                try {
+                    opening(a, LocalDate.parse(d), p.longValue());
+                } catch (IllegalArgumentException | java.time.DateTimeException e) {
+                    // Skipped: not something this laptop would have stored.
+                }
+    }
+
     public synchronized void removeBalance(String name) throws IOException {
         change(() -> {
             if (db.run("DELETE FROM balances WHERE name = ?", label(name)) == 0)
@@ -530,9 +569,11 @@ public final class Store {
 
     private void separateCategories() {
         // Money sent to India is tracked on its own, apart from UK spending.
-        db.run("INSERT OR IGNORE INTO categories (name, kind, built_in) VALUES (?, 'transfer', 0)", SENT_TO_INDIA);
-        db.run("UPDATE categories SET kind = 'transfer', parent_id = NULL WHERE name = ?", SENT_TO_INDIA);
-        db.run("DELETE FROM budgets WHERE category_id IN (SELECT id FROM categories WHERE name = ?)", SENT_TO_INDIA);
+        if (country == Country.UK) {
+            db.run("INSERT OR IGNORE INTO categories (name, kind, built_in) VALUES (?, 'transfer', 0)", SENT_TO_INDIA);
+            db.run("UPDATE categories SET kind = 'transfer', parent_id = NULL WHERE name = ?", SENT_TO_INDIA);
+            db.run("DELETE FROM budgets WHERE category_id IN (SELECT id FROM categories WHERE name = ?)", SENT_TO_INDIA);
+        }
         // Savings works like India: kept apart from spending, and taken off what is carried to next month.
         db.run("INSERT OR IGNORE INTO categories (name, kind, built_in) VALUES (?, 'transfer', 0)", SAVINGS);
         db.run("UPDATE categories SET kind = 'transfer', parent_id = NULL WHERE name = ?", SAVINGS);
@@ -736,7 +777,7 @@ public final class Store {
             Map<String, Object> card = card(id);
             long face = (Long) card.get("face"), paid = (Long) card.get("paid"), left = (Long) card.get("left");
             if (value > left)
-                throw new IllegalArgumentException("Only " + pounds(left) + " is left on this card.");
+                throw new IllegalArgumentException("Only " + money(left) + " is left on this card.");
             if (day.compareTo((String) card.get("date")) < 0)
                 throw new IllegalArgumentException("That is before the card was bought.");
             long categoryId = named(category);
@@ -979,7 +1020,7 @@ public final class Store {
             t.manual = "user".equals(r.get("categorised_by"));
             stored.put(t.id, t.category + "|" + r.get("categorised_by"));
             if (!t.manual) {
-                t.category = Categories.categorise(t.description, t.pence, rules);
+                t.category = Categories.categorise(country, t.description, t.pence, rules);
                 String d = t.description.toLowerCase(Locale.UK);
                 byRule.put(t.id, rules.keySet().stream().anyMatch(d::contains) ? "rule" : "prediction");
             }
@@ -1179,11 +1220,13 @@ public final class Store {
     /**
      * What was left over from every month before [month]: income less UK spending, money sent to India
      * and money moved into savings. A salary paid on the 28th is still there to spend next month.
-     * It starts from the first imported month, so it is money left since then, not a bank balance.
+     * It starts from the first imported month, plus the opening balance of each account whose statements
+     * print one, from that statement's month on (money already in the account when the records begin).
      */
     synchronized long broughtForward(String month) {
         return db.number("SELECT SUM(pence) FROM spend_lines WHERE month < ? "
-                + "AND (kind IN ('income', 'spend') OR category IN (?, ?))", month, SENT_TO_INDIA, SAVINGS);
+                + "AND (kind IN ('income', 'spend') OR category IN (?, ?))", month, SENT_TO_INDIA, SAVINGS)
+                + db.number("SELECT SUM(pence) FROM openings WHERE substr(date, 1, 7) <= ?", month);
     }
 
     /** Every bank line with its category, for the read-only personal agent tools. */
@@ -1380,8 +1423,8 @@ public final class Store {
                 + "WHERE s.month = ? AND (s.category = c.name OR s.parent = c.name)) AS spent "
                 + "FROM budgets b JOIN categories c ON c.id = b.category_id WHERE " + Budgets.activeIn("b"), month, month, month)) {
             long over = amount(r.get("spent")) - (Long) r.get("budget");
-            if (over > 0) fact(out, r.get("name") + " is over budget: " + pounds(amount(r.get("spent")))
-                    + " against " + pounds((Long) r.get("budget")) + ".", over);
+            if (over > 0) fact(out, r.get("name") + " is over budget: " + money(amount(r.get("spent")))
+                    + " against " + money((Long) r.get("budget")) + ".", over);
         }
 
         if (earlier > 0)
@@ -1392,18 +1435,18 @@ public final class Store {
                 long now = (Long) r.get("now"), usual = (Long) r.get("before") / earlier, extra = now - usual;
                 // Only differences worth acting on: at least 20 pounds and a fifth more than usual.
                 if (extra >= 2000 && extra * 5 >= usual)
-                    fact(out, r.get("category") + " was " + pounds(now) + ", above your recent monthly average of "
-                            + pounds(usual) + ".", extra);
+                    fact(out, r.get("category") + " was " + money(now) + ", above your recent monthly average of "
+                            + money(usual) + ".", extra);
             }
 
         long fees = db.number("SELECT -SUM(pence) FROM spend_lines WHERE month = ? AND category = 'Fees & interest'", month);
-        if (fees > 0) fact(out, "You paid " + pounds(fees) + " in fees and interest.", fees);
+        if (fees > 0) fact(out, "You paid " + money(fees) + " in fees and interest.", fees);
 
         for (var r : db.rows("SELECT merchant, COUNT(*) AS times, -SUM(pence) AS total FROM spend_lines "
                 + "WHERE month = ? AND kind = 'spend' AND pence < 0 GROUP BY merchant HAVING times >= 5 "
                 + "AND total >= 3000 ORDER BY total DESC LIMIT 4", month))
             fact(out, "You paid " + r.get("merchant") + " " + r.get("times") + " times, "
-                    + pounds((Long) r.get("total")) + " in all.", null);
+                    + money((Long) r.get("total")) + " in all.", null);
 
         for (Object o : recurring()) {
             Map<?, ?> r = (Map<?, ?>) o;
@@ -1412,11 +1455,11 @@ public final class Store {
             String category = (String) db.value("SELECT category FROM spend_lines WHERE description = ? "
                     + "ORDER BY date DESC LIMIT 1", r.get("name"));
             if (pence > previous)
-                fact(out, "Regular payment " + r.get("name") + " rose from " + pounds(previous) + " to "
-                        + pounds(pence) + ".", pence - previous);
+                fact(out, "Regular payment " + r.get("name") + " rose from " + money(previous) + " to "
+                        + money(pence) + ".", pence - previous);
             else if ("Subscriptions".equals(category))
-                fact(out, "Subscription " + r.get("name") + " costs " + pounds(pence) + " a month, "
-                        + pounds(pence * 12) + " a year.", null);
+                fact(out, "Subscription " + r.get("name") + " costs " + money(pence) + " a month, "
+                        + money(pence * 12) + " a year.", null);
         }
         return out.size() > 12 ? out.subList(0, 12) : out;
     }
@@ -1425,8 +1468,9 @@ public final class Store {
         out.add(map("id", out.size() + 1, "text", text, "extra", extra));
     }
 
-    static String pounds(long pence) {
-        return String.format(Locale.UK, "£%,.2f", pence / 100.0);
+    /** An amount in this database's currency, e.g. £12.50 or ₹1,250.00. */
+    String money(long pence) {
+        return country.money(pence);
     }
 
     /** Same payee, similar amount, roughly monthly, at least three times. */

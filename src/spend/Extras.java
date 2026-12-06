@@ -175,7 +175,7 @@ final class Extras {
             listed += line.pence();
         }
         if (!asRead && paid > 0 && listed > paid)
-            throw new IllegalArgumentException("The items add up to more than the " + Store.pounds(paid) + " paid.");
+            throw new IllegalArgumentException("The items add up to more than the " + store.money(paid) + " paid.");
 
         String receipt = "manual|" + id;
         db.run("DELETE FROM receipts WHERE id = ?", receipt);

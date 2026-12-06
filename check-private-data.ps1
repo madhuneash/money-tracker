@@ -116,3 +116,4 @@ if ($findings.Count) {
     exit 1
 }
 Write-Host 'No personal or private data found.' -ForegroundColor Green
+exit 0

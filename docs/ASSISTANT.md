@@ -61,6 +61,11 @@ can offer it tools to answer questions about your money and to manage budgets. T
 | `list_budgets` | Budgets and their months |
 | `add_budget`, `update_budget`, `extend_budget`, `remove_budget` | Change budgets, and only budgets. Adding one asks whether it repeats (12 months) |
 
+Every tool takes a `country`: `uk` (the default, in pounds) or `in` (India, in rupees). Each country's
+money is separate, and every answer says which country and currency it is in, so the assistant never
+adds the two together. Ask "how much did I spend on groceries in India last month?" and it passes
+`country: in`.
+
 Every answer also includes budget warnings (over budget, or a budget ending soon) so the assistant can
 remind you.
 

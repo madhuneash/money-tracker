@@ -64,7 +64,7 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                     Spacer(Modifier.width(6.dp)); Text(date.format(PICKED))
                 }
             }
-            Field(if (income) "Amount credited (£)" else "Amount debited (£)") {
+            Field(if (income) "Amount credited (${Money.symbol})" else "Amount debited (${Money.symbol})") {
                 Text(expression.ifEmpty { "0" }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 if (value != null && expression.any { it in "+-×" }) Text("= " + Money.format(value), color = Palette.AccentLight, style = MaterialTheme.typography.bodySmall)
             }
@@ -181,7 +181,7 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
     var similar by remember { mutableStateOf(true) }
     var newName by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(entry.note) }
-    ModalBottomSheet(onDismissRequest = { if (note != entry.note) onNote(note); onDismiss() }, containerColor = Palette.Surface) {
+    TypingSheet(onDismiss = { if (note != entry.note) onNote(note); onDismiss() }) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CategoryBadge(entry.category)

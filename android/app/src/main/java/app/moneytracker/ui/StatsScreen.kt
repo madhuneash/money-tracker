@@ -44,6 +44,7 @@ private enum class StatsTab(val label: String) { STATS("Stats"), BUDGET("Budget"
 fun StatsScreen(
     entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
     onSetBudget: (String, Long) -> Unit, ask: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
+    openings: List<app.moneytracker.core.Opening> = emptyList(),
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
     var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
@@ -65,22 +66,11 @@ fun StatsScreen(
         if (tab == StatsTab.ASK) { ask(); return@Column }
         PeriodHeader(Period(Mode.CALENDAR, ym.atDay(1)), step)
         val totals = Ledger.totals(inMonth)
-        Row(Modifier.fillMaxWidth().background(Palette.Surface).padding(vertical = 12.dp)) {
-            Text("⬇ CREDITS  ${Money.format(totals.income)}", color = Palette.Muted, style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Text("⬆ DEBITS  ${Money.format(-totals.outcome)}", color = Palette.Text, style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
-        // Money left at the end of each month carries on, until it is spent, saved or sent to India.
-        val brought = remember(entries, month) { Ledger.broughtForward(entries, ym) }
+        // Money left at the end of each month carries on, until it is spent, saved or sent to India. It
+        // starts from the money already in accounts whose statements print their balance.
+        val brought = remember(entries, month, openings) { Ledger.broughtForward(entries, ym, openings) }
         val carried = brought + totals.total
-        Row(Modifier.fillMaxWidth().background(Palette.Surface).padding(bottom = 12.dp)) {
-            Text("↪ BROUGHT FORWARD  ${Money.format(brought)}", color = Palette.Muted, style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Text("↩ CARRIED FORWARD  ${Money.format(carried)}", color = if (carried < 0) Palette.Red else Palette.Green,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
+        MonthFlow(brought, totals, carried)
         if (totals.india > 0 || totals.saved > 0) Text(
             listOfNotNull(totals.india.takeIf { it > 0 }?.let { "Sent to India ${Money.format(it)}" },
                 totals.saved.takeIf { it > 0 }?.let { "Moved to savings ${Money.format(it)}" }).joinToString(" · "),
@@ -99,7 +89,7 @@ fun StatsScreen(
         }
         Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
             when (tab) {
-                StatsTab.STATS -> Breakdown(inMonth, ym, onOpen)
+                StatsTab.STATS -> Breakdown(inMonth, ym, onOpen, available = brought + totals.income)
                 StatsTab.BUDGET -> Budgets(entries, ym, budgets, categories, onSetBudget)
                 StatsTab.ASK -> {}
             }
@@ -108,7 +98,7 @@ fun StatsScreen(
 }
 
 @Composable
-private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit) {
+private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0) {
     val shares = remember(inMonth) { Ledger.byCategory(inMonth) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     // Closed again when the month changes.
@@ -117,7 +107,7 @@ private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) ->
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             if (shares.isEmpty()) Empty(Icons.Rounded.DonutLarge, "No spending this month", "Swipe sideways to see another month.")
-            else Ring(shares, total, month)
+            else Ring(shares, total, month, available)
         }
         if (shares.isNotEmpty()) item {
             Pills(listOf(true, false), ascending, { if (it) "Ascending" else "Descending" }, { ascending = it },
@@ -169,7 +159,7 @@ private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) ->
 
 /** The glowing ring from the design, drawn in segments that sweep in. */
 @Composable
-private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth) {
+private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, available: Long = 0) {
     val sweep = remember(shares) { Animatable(0f) }
     LaunchedEffect(shares) { sweep.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
     val density = LocalDensity.current
@@ -210,6 +200,9 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Spend this ${month.month.getDisplayName(TextStyle.FULL, Locale.UK)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             AnimatedMoney(-total, Palette.Text, 26)
+            // The month flows on from the last: what came in this month plus what was brought forward.
+            if (available > 0) Text("of ${Money.format(available)} available", color = Palette.Muted,
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -265,7 +258,7 @@ fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (L
         text = {
             Column {
                 OutlinedTextField(text, { text = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, singleLine = true,
-                    prefix = { Text("£") }, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                    prefix = { Text(app.moneytracker.core.Money.symbol) }, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
                 Text("0 or empty removes it.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         },
@@ -274,3 +267,40 @@ fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (L
 }
 
 @Suppress("unused") private val today: LocalDate get() = LocalDate.now()
+
+/**
+ * One month as part of a continuous flow: what was brought forward, plus money in, less money out (spending,
+ * savings and money sent to India), is what is carried into the next month, which starts from it.
+ */
+@Composable
+private fun MonthFlow(brought: Long, totals: Totals, carried: Long) {
+    val out = totals.outcome + totals.india + totals.saved
+    val available = brought + totals.income
+    Column(Modifier.fillMaxWidth().background(Palette.Surface).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            FlowCell("↪ BROUGHT FORWARD", Money.format(brought), if (brought < 0) Palette.Red else Palette.Text)
+            FlowCell("⬇ IN", "+" + Money.format(totals.income), Palette.Green)
+            FlowCell("⬆ OUT", Money.format(-out), Palette.Red)
+            FlowCell("↩ CARRIED FORWARD", Money.format(carried), if (carried < 0) Palette.Red else Palette.Green)
+        }
+        // How much of the money there was this month went out, and how much is carried on.
+        if (available > 0) {
+            val spent = (out.toDouble() / available).coerceIn(0.0, 1.0).toFloat()
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(Palette.Green.copy(alpha = 0.35f))) {
+                if (spent > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(spent).background(Palette.Red))
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("${Money.percent(spent.toDouble())} of ${Money.format(available)} went out · the rest carries into next month",
+                color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.FlowCell(label: String, amount: String, color: Color) {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, color = Palette.Muted, fontSize = 9.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
+        Text(amount, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}

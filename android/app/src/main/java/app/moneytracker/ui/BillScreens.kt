@@ -71,7 +71,7 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
     val items = remember { mutableStateListOf(*bill.draft.items.toTypedArray()) }
     var chosen by remember { mutableStateOf(candidates.firstOrNull { -it.pence == bill.draft.total }?.id) }
     val sum = items.sumOf { it.pence }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.Surface) {
+    TypingSheet(onDismiss = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
             Text("${bill.draft.shop.ifBlank { "Bill" }} · ${bill.draft.date.ifBlank { "no date read" }}", style = MaterialTheme.typography.titleMedium)
             Text(bill.note, color = Palette.Amber, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
@@ -106,7 +106,7 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
 
 @Composable
 private fun ItemEditor(item: BillItem, onChange: (BillItem) -> Unit, onRemove: () -> Unit) {
-    var price by remember(item) { mutableStateOf(if (item.pence > 0) Money.format(item.pence).removePrefix("£") else "") }
+    var price by remember(item) { mutableStateOf(if (item.pence > 0) Money.format(item.pence).removePrefix(Money.symbol) else "") }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
         OutlinedTextField(item.name, { onChange(item.copy(name = it.take(60))) }, singleLine = true, placeholder = { Text("Item") },
             modifier = Modifier.weight(1f), textStyle = MaterialTheme.typography.bodySmall)
@@ -118,7 +118,7 @@ private fun ItemEditor(item: BillItem, onChange: (BillItem) -> Unit, onRemove: (
         OutlinedTextField(price, { s ->
             price = s.filter { it.isDigit() || it == '.' }.take(8)
             runCatching { Money.pence(price.ifBlank { "0" }) }.getOrNull()?.let { onChange(item.copy(pence = it)) }
-        }, singleLine = true, prefix = { Text("£") }, modifier = Modifier.width(96.dp), textStyle = MaterialTheme.typography.bodySmall,
+        }, singleLine = true, prefix = { Text(app.moneytracker.core.Money.symbol) }, modifier = Modifier.width(96.dp), textStyle = MaterialTheme.typography.bodySmall,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove line", tint = Palette.Muted) }
     }

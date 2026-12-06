@@ -17,6 +17,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.moneytracker.Session
+import app.moneytracker.core.Country
+import app.moneytracker.data.Repository
 import app.moneytracker.core.Money
 import app.moneytracker.ui.*
 import kotlinx.coroutines.Dispatchers
@@ -29,9 +31,9 @@ private const val PORT = "laptop.port"
 private const val PIN = "laptop.pin"
 private const val TOKEN = "laptop.token"
 
-/** The pairing details live inside the encrypted database. */
+/** The pairing details live inside the encrypted UK database, which is open whenever the app is. */
 private fun Session.link(): LaptopLink? {
-    val r = repo ?: return null
+    val r = main ?: return null
     val host = r.setting(HOST) ?: return null
     return LaptopLink(host, r.setting(PORT)?.toIntOrNull() ?: 8443, r.setting(PIN), r.setting(TOKEN))
 }
@@ -42,9 +44,24 @@ private fun Session.link(): LaptopLink? {
  */
 suspend fun syncWithLaptop(session: Session, quiet: Boolean): String? {
     val link = session.link() ?: return if (quiet) null else "Pair your laptop first."
-    val repo = session.repo ?: return null
+    if (session.repo == null) return null
     return try {
-        val done = withContext(Dispatchers.IO) { repo.mergeFromLaptop(link.sync(repo.syncPayload())).also { repo.retryBills() } }
+        // Each country syncs with the same country on the laptop. The UK goes first; its reply says which
+        // other countries the laptop keeps apart (a laptop older than 1.7 keeps only one, so only the UK syncs).
+        val apart = mutableSetOf(Country.UK.code)
+        var done = Repository.Synced(0, 0, 0, 0)
+        for (c in Country.entries) {
+            if (c.code !in apart) continue
+            val one = withContext(Dispatchers.IO) {
+                session.withRepo(c) { r ->
+                    val reply = link.sync(r.syncPayload())
+                    reply.optJSONArray("countries")?.let { a -> for (i in 0 until a.length()) apart += a.optString(i) }
+                    r.mergeFromLaptop(reply).also { r.retryBills() }
+                }
+            }
+            done = Repository.Synced(done.added + one.added, done.changed + one.changed,
+                done.sentAdded + one.sentAdded, done.conflicts + one.conflicts)
+        }
         session.reload()
         val parts = listOfNotNull(
             done.added.takeIf { it > 0 }?.let { "$it from the laptop" },
@@ -62,8 +79,8 @@ suspend fun syncWithLaptop(session: Session, quiet: Boolean): String? {
 @Composable
 fun LaptopCard(session: Session) {
     val scope = rememberCoroutineScope()
-    var paired by remember { mutableStateOf(session.repo?.setting(TOKEN) != null) }
-    var host by remember { mutableStateOf(session.repo?.setting(HOST) ?: "") }
+    var paired by remember { mutableStateOf(session.main?.setting(TOKEN) != null) }
+    var host by remember { mutableStateOf(session.main?.setting(HOST) ?: "") }
     var seen by remember { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
@@ -101,13 +118,13 @@ fun LaptopCard(session: Session) {
         Spacer(Modifier.height(10.dp))
         if (paired) {
             Text("Syncs by itself when you unlock the app and the laptop's phone link is running. " +
-                session.repo?.setting("laptop.lastSync")?.let { "Last sync: ${it.replace('T', ' ')}." }.orEmpty(),
+                session.main?.setting("laptop.lastSync")?.let { "Last sync: ${it.replace('T', ' ')}." }.orEmpty(),
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { run { status = syncWithLaptop(session, quiet = false) ?: "" } }, enabled = !busy) { Text("Sync now") }
                 OutlinedButton(onClick = { run { withContext(Dispatchers.IO) { session.link()!!.hello() }; status = "The laptop answered." } }, enabled = !busy) { Text("Test") }
                 TextButton(onClick = {
-                    session.repo?.let { r -> listOf(HOST, PORT, PIN, TOKEN).forEach { r.setSetting(it, null) } }
+                    session.main?.let { r -> listOf(HOST, PORT, PIN, TOKEN).forEach { r.setSetting(it, null) } }
                     paired = false; seen = null; code = ""; status = "Forgotten on this phone. On the laptop, run phone-link --forget too."
                 }) { Text("Unpair", color = Palette.Red) }
             }
@@ -145,7 +162,7 @@ fun LaptopCard(session: Session) {
                         val pin = seen!!
                         run {
                             val token = withContext(Dispatchers.IO) { LaptopLink(host, 8443, pin, null).pair(code) }
-                            session.repo!!.apply { setSetting(HOST, host); setSetting(PORT, "8443"); setSetting(PIN, pin); setSetting(TOKEN, token) }
+                            session.main!!.apply { setSetting(HOST, host); setSetting(PORT, "8443"); setSetting(PIN, pin); setSetting(TOKEN, token) }
                             paired = true; status = "Paired."
                         }
                     }, enabled = code.length == 8 && !busy, modifier = Modifier.padding(top = 8.dp)) { Text("Pair") }

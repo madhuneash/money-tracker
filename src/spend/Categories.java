@@ -15,9 +15,15 @@ public final class Categories {
             INCOME, TRANSFER, OTHER);
 
     private static final Map<String, Pattern> BUILT_IN = new LinkedHashMap<>();
+    /** Indian payees and statement wording (UPI, NEFT, ATM codes), for the India database. */
+    private static final Map<String, Pattern> INDIA = new LinkedHashMap<>();
 
     private static void rule(String category, String words) {
         BUILT_IN.put(category, Pattern.compile("\\b(" + words + ")", Pattern.CASE_INSENSITIVE));
+    }
+
+    private static void india(String category, String words) {
+        INDIA.put(category, Pattern.compile("\\b(" + words + ")", Pattern.CASE_INSENSITIVE));
     }
 
     static {
@@ -37,9 +43,28 @@ public final class Categories {
         rule("Health", "boots\\b|superdrug|pharmacy|dentist|optician|specsavers");
         rule("Entertainment", "cinema|odeon|vue\\b|cineworld|steam\\b|playstation|xbox|ticketmaster");
         rule("Cash", "atm\\b|cash withdrawal|cashpoint");
+
+        // Order matters here too: interest paid to you is income, charges are fees.
+        india(INCOME, "salary|int\\.? ?pd|credit interest|interest credit|interest paid|cashback");
+        india(TRANSFER, "credit card payment|cc payment|card bill pay|self transfer|own account|sweep");
+        india("Fees & interest", "charges?\\b|chrg|chgs|annual fee|late fee|penal|interest|gst\\b|sms alert");
+        india("Subscriptions", "netflix|hotstar|jiocinema|jio cinema|spotify|prime video|amazon prime|youtube|zee5|sonyliv|google one|icloud");
+        india("Eating out", "swiggy(?! ?instamart)|zomato|domino|mcdonald|kfc\\b|starbucks|cafe\\b|restaurant|bakery|pizza|eatfit");
+        india("Groceries", "bigbasket|big basket|blinkit|zepto|instamart|dmart|d mart|jiomart|reliance fresh|reliance smart|more retail|spencer|nilgiris|supermarket|kirana");
+        india("Electronics & home", "croma|reliance digital|vijay sales|ikea|pepperfry|urban ?company");
+        india("Shopping", "amazon|amzn|flipkart|myntra|ajio|meesho|nykaa|tata ?cliq|lifestyle|westside|trends");
+        india("Transport", "ola\\b|olacabs|uber|rapido|irctc|redbus|metro|fastag|petrol|fuel|hpcl|bpcl|indian ?oil|iocl|parking");
+        india("Bills", "electricity|eb bill|tneb|tangedco|bescom|msedcl|bses|tata power|airtel|jio\\b|vodafone|vi prepaid|bsnl|broadband|fibernet|recharge|lpg|indane|bharat gas|water tax|property tax|lic\\b|insurance|premium|rent\\b|maintenance|emi\\b|loan");
+        india("Health", "apollo|pharmeasy|1mg|medplus|netmeds|pharmacy|medical|hospital|clinic|diagnostic|lab\\b");
+        india("Entertainment", "bookmyshow|pvr|inox|cinema|steam\\b|playstation");
+        india("Cash", "atm\\b|atw-|nwd-|cash wdl|cash withdrawal|cwdr");
     }
 
     public static String categorise(String description, long pence, Map<String, String> userRules) {
+        return categorise(Country.UK, description, pence, userRules);
+    }
+
+    public static String categorise(Country country, String description, long pence, Map<String, String> userRules) {
         String d = description.toLowerCase(Locale.UK);
         // Longest user keyword wins, so a specific rule beats a general one.
         String best = null;
@@ -47,7 +72,7 @@ public final class Categories {
             if (d.contains(key) && (best == null || key.length() > best.length())) best = key;
         }
         if (best != null) return userRules.get(best);
-        for (var e : BUILT_IN.entrySet()) {
+        for (var e : (country == Country.INDIA ? INDIA : BUILT_IN).entrySet()) {
             // Money in from a shop is a refund and stays in the shop's category.
             if (e.getValue().matcher(d).find()) return e.getKey();
         }

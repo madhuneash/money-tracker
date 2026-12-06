@@ -67,8 +67,9 @@ To build it yourself, you need Windows 10 or 11, **Java 25** (Microsoft Build of
 `start.ps1`. The phone app also needs Android Studio. A local language model is optional.
 
 ### 2. [Using the app](docs/USING.md)
-Step by step: importing **statement PDFs** (HSBC credit card, HSBC current account, Monzo) or any
-bank's **CSV**, photographing **bills**, reading **gift card screenshots**, categories and rules,
+Step by step: importing **statement PDFs** (HSBC credit card, HSBC current account, Monzo, HDFC and City
+Union Bank savings; password-protected ones too) or any bank's **CSV** (Indian banks' downloads included), keeping **UK and Indian money separately**
+in their own currencies, photographing **bills**, reading **gift card screenshots**, categories and rules,
 budgets, savings goals, transfers between your accounts, and asking questions. A bill with no bank
 payment yet appears straight away as "Awaiting statement" and is matched when the statement arrives.
 

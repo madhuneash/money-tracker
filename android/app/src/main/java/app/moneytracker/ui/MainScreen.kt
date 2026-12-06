@@ -19,11 +19,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.moneytracker.Session
+import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
 import app.moneytracker.data.Importer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** A locked statement waiting for its password: [answer] gets the password, or null to skip the file. */
+private class PasswordAsk(val file: String, val again: Boolean, val answer: CompletableDeferred<String?> = CompletableDeferred())
 
 private enum class Tab(val icon: ImageVector, val label: String) {
     // Opens on the chart; the day-by-day list is next.
@@ -45,6 +50,7 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
     var open by remember { mutableStateOf<Entry?>(null) }
     var busy by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Importer.Result>>(emptyList()) }
+    var asking by remember { mutableStateOf<PasswordAsk?>(null) }
     val importer = remember { Importer(context) }
     val billReader = remember { app.moneytracker.data.BillReader(context) }
     var bills by remember { mutableStateOf<List<BillOutcome>>(emptyList()) }
@@ -102,11 +108,27 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
     }
 
     fun importAll(uris: List<Uri>, csvAccount: String?) {
-        val repo = session.repo ?: return
-        if (uris.isEmpty()) return
+        if (session.repo == null || uris.isEmpty()) return
         scope.launch {
             busy = true
-            results = withContext(Dispatchers.IO) { uris.map { importer.import(repo, it, csvAccount) } }
+            val done = mutableListOf<Importer.Result>()
+            for (uri in uris) {
+                var password: String? = null
+                var r = withContext(Dispatchers.IO) { importer.import(session, uri, csvAccount) }
+                // A locked statement: ask for its password and read it again, as often as it is wrong.
+                while (r.needsPassword) {
+                    val ask = PasswordAsk(r.name, again = password != null)
+                    asking = ask
+                    password = ask.answer.await()
+                    asking = null
+                    if (password == null) { r = r.copy(error = "Skipped: no password given.", needsPassword = false); break }
+                    val tried = password
+                    r = withContext(Dispatchers.IO) { importer.import(session, uri, csvAccount, tried) }
+                }
+                password = null
+                done += r
+            }
+            results = done
             session.reload()
             busy = false
             val added = results.sumOf { it.added }
@@ -138,13 +160,15 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
             }
         },
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize().background(Palette.Background)) {
+        Column(Modifier.padding(padding).fillMaxSize().background(Palette.Background)) {
+          CountrySwitch(session.country) { c -> runCatching { session.switchCountry(c) }.onFailure { toast(it.message ?: "Could not switch.") } }
+          Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "tab") { t ->
                 when (t) {
                     Tab.HOME -> TransactionsScreen(session.entries, onOpen = { open = it }, onImport = { tab = Tab.ACCOUNTS }, itemized = session.itemized)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
-                        ask = ask, onOpen = { open = it })
+                        ask = ask, onOpen = { open = it }, openings = session.openings)
                     Tab.ACCOUNTS -> AccountsScreen(session.entries, session.imports, results, busy,
                         onPickStatements = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },
@@ -155,7 +179,30 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
                     Tab.SETTINGS -> SettingsScreen(session, laptop, toast)
                 }
             }
+          }
         }
+    }
+
+    asking?.let { ask ->
+        var typed by remember(ask) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { ask.answer.complete(null) },
+            title = { Text("Statement password") },
+            text = {
+                Column {
+                    Text(if (ask.again) "${ask.file}: that password did not open it. Try again." else "${ask.file} is password-protected.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text("Password") },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                    Text("Used once, on this phone, to open this file. Only its transactions are kept; the file, this password " +
+                        "and the personal details printed on the statement are discarded straight after.",
+                        color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { ask.answer.complete(typed.ifEmpty { null }); typed = "" }, enabled = typed.isNotEmpty()) { Text("Open") } },
+            dismissButton = { TextButton(onClick = { ask.answer.complete(null); typed = "" }) { Text("Skip this file") } })
     }
 
     open?.let { e ->
@@ -184,7 +231,7 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
 
     AnimatedVisibility(adding, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         BackHandler { adding = false }
-        AddScreen(session.categories, ACCOUNTS, onClose = { adding = false }) { date, account, payee, pence, category, note ->
+        AddScreen(session.categories, accountsFor(session.country), onClose = { adding = false }) { date, account, payee, pence, category, note ->
             runCatching { session.repo!!.addManual(date, account, payee, pence, category, note) }
                 .onSuccess {
                     session.reload(); adding = false
@@ -197,5 +244,14 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
                 }
                 .onFailure { toast(it.message ?: "Could not save.") }
         }
+    }
+}
+
+/** UK or India: each country's money is kept apart, in its own currency. */
+@Composable
+private fun CountrySwitch(country: Country, onChoose: (Country) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (c in Country.entries) FilterChip(selected = c == country, onClick = { onChoose(c) },
+            label = { Text(if (c == Country.UK) "UK · £" else "India · ₹") })
     }
 }

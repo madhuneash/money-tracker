@@ -99,7 +99,7 @@ final class BillMatch {
                 word, date, sum, lines.size(), off);
         if (earlier != null && store.addSavings((String) earlier, lines))
             return Store.map("status", "already",
-                    "note", "This bill was already saved; its discounts of " + Store.pounds(off) + " are now kept too.");
+                    "note", "This bill was already saved; its discounts of " + store.money(off) + " are now kept too.");
 
         if (db.number("SELECT COUNT(*) FROM receipts r JOIN merchants m ON m.id = r.merchant_id "
                 + "WHERE r.id LIKE 'manual|%' AND instr(lower(m.name), ?) > 0 "
@@ -121,13 +121,13 @@ final class BillMatch {
                     + "ORDER BY gap",
                     date, -total, Store.GIFT_ACCOUNT, date, word, Math.abs(sum - total));
             if (paid.size() > 1 && paid.get(0).get("gap").equals(paid.get(1).get("gap")))
-                return review("More than one payment of " + Store.pounds(total) + " fits.");
+                return review("More than one payment of " + store.money(total) + " fits.");
             if (!paid.isEmpty()) {
                 var p = paid.get(0);
                 store.attachBill((String) p.get("id"), lines);
                 return saved("Matched to the " + p.get("account") + " payment on " + p.get("date") + "."
-                        + (addsUp ? "" : " Check the items: they add up to " + Store.pounds(sum) + ", not "
-                        + Store.pounds(total) + "."));
+                        + (addsUp ? "" : " Check the items: they add up to " + store.money(sum) + ", not "
+                        + store.money(total) + "."));
             }
             // A second copy of a bill already linked would count its items twice.
             if (db.number("SELECT COUNT(*) FROM spend_lines s WHERE s.pence = ? AND instr(lower(s.description), ?) > 0 "
@@ -138,8 +138,8 @@ final class BillMatch {
                 return review("It was paid by bank card, but no matching payment is imported.");
         }
         if (!addsUp)
-            return review("The items add up to " + Store.pounds(sum) + " but the total read is "
-                    + Store.pounds(total) + ".");
+            return review("The items add up to " + store.money(sum) + " but the total read is "
+                    + store.money(total) + ".");
         // Without a gift card line on the bill, only assume a gift card once the statements are in.
         if (tender.isEmpty() && db.number("SELECT COUNT(*) FROM spend_lines WHERE account <> ? AND date >= ?",
                 Store.GIFT_ACCOUNT, LocalDate.parse(date).plusDays(4).toString()) == 0)
@@ -189,7 +189,7 @@ final class BillMatch {
                 return saved("Taken from the gift card bought on " + card.get("date") + ".");
             }
         }
-        return review("No payment or gift card of " + Store.pounds(total) + " matches.");
+        return review("No payment or gift card of " + store.money(total) + " matches.");
     }
 
     private String record(Map<String, Object> card, String date, String word, long total) throws IOException {

@@ -34,13 +34,24 @@ final class PersonalAgent {
     private static final int MAX_BODY = 64 * 1024;
     private static final String SPENT = "spent", RECEIVED = "received";
 
-    private final Store store;
+    /** The country a tool call is answering for; each country's money is its own database. */
+    private static final ScopedValue<Store> CURRENT = ScopedValue.newInstance();
+
+    private final Map<Country, Store> stores;
     private final String token;
     private final Map<String, Deque<Long>> recent = new ConcurrentHashMap<>();
 
     PersonalAgent(Store store, String token) {
-        this.store = store;
+        this(Map.of(store.country, store), token);
+    }
+
+    PersonalAgent(Map<Country, Store> stores, String token) {
+        this.stores = stores;
         this.token = token;
+    }
+
+    private static Store store() {
+        return CURRENT.get();
     }
 
     /** The token file, or null when personal agent access is not set up. */
@@ -52,12 +63,12 @@ final class PersonalAgent {
     }
 
     /** Waits for its address (WSL's network appears when WSL starts), then serves on it only. */
-    static void startWhenReady(Store store, Path dataDir) {
+    static void startWhenReady(Map<Country, Store> stores, Path dataDir) {
         Thread.ofVirtual().start(() -> {
             try {
                 String token = token(dataDir);
                 if (token == null) return;
-                PersonalAgent agent = new PersonalAgent(store, token);
+                PersonalAgent agent = new PersonalAgent(stores, token);
                 while (true) {
                     InetAddress where = listenAddress(LISTEN);
                     if (where != null) {
@@ -214,9 +225,9 @@ final class PersonalAgent {
             "exclude_categories", list("Leave out these categories."),
             "words", list("Only payments whose payee contains any of these words, e.g. [\"tesco\"]."),
             "exclude_words", list("Leave out payments whose payee contains any of these words, e.g. [\"ee \", \"vodafone\", \"virgin media\"] for mobile and broadband. Look at payees first with group_by merchant."),
-            "accounts", list("Only these accounts: \"HSBC Rewards credit card\", \"HSBC debit\", \"Monzo\"."),
+            "accounts", list("Only these accounts, by name from list_categories."),
             "direction", Store.map("type", "string", "enum", List.of(SPENT, RECEIVED),
-                    "description", "spent (default): UK spending, without transfers, gift card purchases or money sent to India unless those categories are asked for. received: income."));
+                    "description", "spent (default): spending, without transfers, gift card purchases or (UK) money sent to India unless those categories are asked for. received: income."));
 
     static final List<Object> TOOLS = List.of(
             tool("list_categories", "Category names, accounts, and the dates each account is imported from and to. Call first when unsure of names.",
@@ -237,9 +248,9 @@ final class PersonalAgent {
                             "items", list("Only items whose name contains any of these words, e.g. [\"chocolate\"]. "
                                     + "Till short forms are matched too (\"choc\"). Omit for every item."),
                             "limit", Store.map("type", "integer", "description", "Lines to show, 1 to 100, default 50. Totals always cover every match."))),
-            tool("month_summary", "Income, spending, money sent to India and the largest categories for one month.",
+            tool("month_summary", "Income, spending, (UK) money sent to India and the largest categories for one month.",
                     Map.of("month", prop("string", "YYYY-MM"))),
-            tool("savings", "Current savings: income less UK spending, money sent to India and unused gift card money, up to the latest day all accounts in use are imported to.",
+            tool("savings", "Current savings: income less spending, (UK) money sent to India and unused gift card money, up to the latest day all accounts in use are imported to.",
                     Map.of()),
             tool("list_budgets", "Every budget (monthly spending limit) running or still to start: amount, months it covers, "
                             + "and this month's spending against it, with notices about budgets gone over or ending soon.",
@@ -249,12 +260,12 @@ final class PersonalAgent {
                             + "Repeating covers 12 months from the start month; not repeating covers the start month only.",
                     Store.map("category", prop("string", "A spending category from list_categories, e.g. Groceries. If the owner's word "
                                     + "is not an exact name, confirm the category with them first."),
-                            "amount", prop("number", "Pounds per month, e.g. 300."),
+                            "amount", prop("number", "Per month, in the country's currency (pounds or rupees), e.g. 300."),
                             "recurring", prop("boolean", "true if the owner said it repeats every month (12 months), false for one month."),
                             "start_month", prop("string", "YYYY-MM. Omit for this month.")),
                     List.of("category", "amount", "recurring")),
             change("update_budget", "Changes the monthly amount of a category's existing budget, keeping the months it covers.",
-                    Store.map("category", prop("string", "The budget's category."), "amount", prop("number", "New pounds per month.")),
+                    Store.map("category", prop("string", "The budget's category."), "amount", prop("number", "New amount per month, in the country's currency.")),
                     List.of("category", "amount")),
             change("extend_budget", "Adds months to the end of a repeating budget. Only after the owner says yes to extending it.",
                     Store.map("category", prop("string", "The budget's category."),
@@ -266,53 +277,61 @@ final class PersonalAgent {
 
     /** A tool's answer, with anything the owner should hear about their budgets. */
     Map<String, Object> answer(String name, Map<?, ?> a) throws IOException {
-        Map<String, Object> out = new LinkedHashMap<>(call(name, a));
-        List<String> notices = store.budgetNotices(YearMonth.now());
-        if (!notices.isEmpty()) out.put("budget_notices", notices);
-        return out;
+        Country country = Country.of(a.get("country") instanceof String c ? c : null);
+        Store chosen = stores.get(country);
+        if (chosen == null) throw new IllegalArgumentException("No " + country.label + " data is set up.");
+        return ScopedValue.where(CURRENT, chosen).call(() -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("country", country.label);
+            out.put("currency", country.currency);
+            out.putAll(call(name, a));
+            List<String> notices = store().budgetNotices(YearMonth.now());
+            if (!notices.isEmpty()) out.put("budget_notices", notices);
+            return out;
+        });
     }
 
     Map<String, Object> call(String name, Map<?, ?> a) throws IOException {
         return switch (name) {
             case "list_budgets" -> {
-                List<Map<String, Object>> list = store.budgetList(YearMonth.now());
+                List<Map<String, Object>> list = store().budgetList(YearMonth.now());
                 yield list.isEmpty() ? Store.map("budgets", list, "note", "No budgets are set.") : Store.map("budgets", list);
             }
-            case "add_budget" -> Store.map("added", store.addBudget(store.budgetCategory(text(a, "category")), pence(a),
+            case "add_budget" -> Store.map("added", store().addBudget(store().budgetCategory(text(a, "category")), pence(a),
                     yes(a, "recurring"), a.get("start_month") instanceof String s && !s.isBlank() ? YearMonth.parse(s.strip()) : YearMonth.now()));
-            case "update_budget" -> Store.map("updated", store.updateBudget(store.budgetCategory(text(a, "category")), pence(a)));
-            case "extend_budget" -> Store.map("extended", store.extendBudget(store.budgetCategory(text(a, "category")),
+            case "update_budget" -> Store.map("updated", store().updateBudget(store().budgetCategory(text(a, "category")), pence(a)));
+            case "extend_budget" -> Store.map("extended", store().extendBudget(store().budgetCategory(text(a, "category")),
                     a.get("months") == null ? Budgets.REPEAT_MONTHS : (int) whole(a.get("months"), "months")));
             case "remove_budget" -> {
-                String category = store.budgetCategory(text(a, "category"));
-                store.removeBudget(category);
+                String category = store().budgetCategory(text(a, "category"));
+                store().removeBudget(category);
                 yield Store.map("removed", category);
             }
             case "list_categories" -> Store.map(
-                    "categories", store.categoryList().stream().map(c -> c.get("parent") == null ? c.get("name")
+                    "categories", store().categoryList().stream().map(c -> c.get("parent") == null ? c.get("name")
                             : c.get("name") + " (under " + c.get("parent") + ")").toList(),
-                    "imported", store.importedRange());
+                    "imported", store().importedRange());
             case "spending_total" -> total(a);
             case "list_payments" -> payments(a);
             case "list_bill_items" -> {
                 int limit = a.get("limit") == null ? 50 : (int) Math.max(1, Math.min(100, whole(a.get("limit"), "limit")));
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("today", LocalDate.now().toString());
-                out.putAll(store.billLines(date(a, "from"), date(a, "to"), strings(a, "shops"), strings(a, "items"), limit));
+                out.putAll(store().billLines(date(a, "from"), date(a, "to"), strings(a, "shops"), strings(a, "items"), limit));
                 if ((Integer) out.get("lines_found") == 0)
                     out.put("note", "No bill lines match. Only bills the owner has added have items; try fewer words or a wider date range.");
                 yield out;
             }
             case "month_summary" -> month(YearMonth.parse(text(a, "month")));
             case "savings" -> {
-                Map<String, Object> s = store.savings(LocalDate.now());
+                Map<String, Object> s = store().savings(LocalDate.now());
                 Map<String, Object> out = new LinkedHashMap<>();
-                out.put("savings", Store.pounds((Long) s.get("total")));
+                out.put("savings", store().money((Long) s.get("total")));
                 out.put("up_to", s.get("to"));
-                out.put("income", Store.pounds((Long) s.get("income")));
-                out.put("uk_spending", Store.pounds((Long) s.get("spent")));
-                out.put("sent_to_india", Store.pounds((Long) s.get("india")));
-                out.put("unused_gift_card_money", Store.pounds((Long) s.get("onCards")));
+                out.put("income", store().money((Long) s.get("income")));
+                out.put("spending", store().money((Long) s.get("spent")));
+                if (store().country == Country.UK) out.put("sent_to_india", store().money((Long) s.get("india")));
+                out.put("unused_gift_card_money", store().money((Long) s.get("onCards")));
                 yield out;
             }
             default -> throw new IllegalArgumentException("Unknown tool " + name + ".");
@@ -346,7 +365,7 @@ final class PersonalAgent {
 
     private Filter filter(Map<?, ?> a) {
         Set<String> known = new HashSet<>();
-        for (var c : store.categoryList()) known.add((String) c.get("name"));
+        for (var c : store().categoryList()) known.add((String) c.get("name"));
         Set<String> categories = new HashSet<>(strings(a, "categories")), not = new HashSet<>(strings(a, "exclude_categories"));
         for (String c : union(categories, not))
             if (!known.contains(c)) throw new IllegalArgumentException("Unknown category \"" + c + "\". Call list_categories for the names.");
@@ -362,10 +381,10 @@ final class PersonalAgent {
         String groupBy = a.get("group_by") instanceof String g ? g : "none";
         if (!List.of("none", "category", "merchant", "month", "account").contains(groupBy))
             throw new IllegalArgumentException("group_by must be none, category, merchant, month or account.");
-        List<Map<String, Object>> lines = store.allLines().stream().filter(f::matches).toList();
+        List<Map<String, Object>> lines = store().allLines().stream().filter(f::matches).toList();
         long total = lines.stream().mapToLong(f::amount).sum();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("total", Store.pounds(total));
+        out.put("total", store().money(total));
         out.put("payments", lines.size());
         out.put("from", f.from() == null ? (lines.isEmpty() ? null : lines.getFirst().get("date")) : f.from().toString());
         out.put("to", f.to() == null ? (lines.isEmpty() ? null : lines.getLast().get("date")) : f.to().toString());
@@ -380,7 +399,7 @@ final class PersonalAgent {
             var sorted = new ArrayList<>(groups.entrySet());
             if (groupBy.equals("month")) sorted.sort(Map.Entry.comparingByKey());
             else sorted.sort((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0]));
-            out.put("groups", sorted.stream().limit(40).map(e -> Store.map("name", e.getKey(), "total", Store.pounds(e.getValue()[0]),
+            out.put("groups", sorted.stream().limit(40).map(e -> Store.map("name", e.getKey(), "total", store().money(e.getValue()[0]),
                     "payments", e.getValue()[1])).toList());
             if (sorted.size() > 40) out.put("more_groups", sorted.size() - 40);
         }
@@ -392,20 +411,20 @@ final class PersonalAgent {
         Filter f = filter(a);
         long limit = a.get("limit") instanceof Long n ? Math.max(1, Math.min(50, n)) : 20;
         boolean newest = "newest".equals(a.get("sort"));
-        List<Map<String, Object>> lines = new ArrayList<>(store.allLines().stream().filter(f::matches).toList());
+        List<Map<String, Object>> lines = new ArrayList<>(store().allLines().stream().filter(f::matches).toList());
         if (newest) lines.sort((x, y) -> ((String) y.get("date")).compareTo((String) x.get("date")));
         else lines.sort((x, y) -> Long.compare(f.amount(y), f.amount(x)));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("matching", lines.size());
-        out.put("total", Store.pounds(lines.stream().mapToLong(f::amount).sum()));
+        out.put("total", store().money(lines.stream().mapToLong(f::amount).sum()));
         out.put("shown", lines.stream().limit(limit).map(l -> Store.map("date", l.get("date"), "payee", l.get("description"),
-                "amount", Store.pounds(f.amount(l)), "category", l.get("category"), "account", l.get("account"))).toList());
+                "amount", store().money(f.amount(l)), "category", l.get("category"), "account", l.get("account"))).toList());
         warnings(f, out);
         return out;
     }
 
     private Map<String, Object> month(YearMonth m) {
-        List<Map<String, Object>> lines = store.allLines().stream().filter(l -> m.toString().equals(l.get("month"))).toList();
+        List<Map<String, Object>> lines = store().allLines().stream().filter(l -> m.toString().equals(l.get("month"))).toList();
         long income = 0, spent = 0, india = 0;
         Map<String, Long> categories = new HashMap<>();
         for (var l : lines) {
@@ -417,16 +436,16 @@ final class PersonalAgent {
             }
             if (Store.SENT_TO_INDIA.equals(l.get("category"))) india -= p;
         }
-        return Store.map("month", m.toString(), "income", Store.pounds(income), "uk_spending", Store.pounds(spent),
-                "sent_to_india", Store.pounds(india), "left_over", Store.pounds(income - spent - india),
+        return Store.map("month", m.toString(), "income", store().money(income), "spending", store().money(spent),
+                "sent_to_india", store().country == Country.UK ? store().money(india) : null, "left_over", store().money(income - spent - india),
                 "largest_categories", categories.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue(), x.getValue()))
-                        .limit(8).map(e -> Store.map("name", e.getKey(), "total", Store.pounds(e.getValue()))).toList());
+                        .limit(8).map(e -> Store.map("name", e.getKey(), "total", store().money(e.getValue()))).toList());
     }
 
     /** Says when a date range runs past what is imported, so a total is not taken as complete. */
     private void warnings(Filter f, Map<String, Object> out) {
         List<String> notes = new ArrayList<>();
-        for (var r : store.importedRange()) {
+        for (var r : store().importedRange()) {
             if (!f.accounts().isEmpty() && !f.accounts().contains((String) r.get("account"))) continue;
             LocalDate first = LocalDate.parse((String) r.get("first")), last = LocalDate.parse((String) r.get("last"));
             // A few days' gap is just where a statement's first or last payment falls.
@@ -449,16 +468,27 @@ final class PersonalAgent {
         }
     }
 
+    /** Every tool takes a country: the UK by default, or India. Their money is never added together. */
+    private static final Map<String, Object> COUNTRY = Store.map("type", "string", "enum", List.of("uk", "in"),
+            "description", "uk (default): UK accounts, in pounds. in: Indian accounts, in rupees. Each country is separate; "
+                    + "never add their amounts together.");
+
+    private static Map<String, Object> withCountry(Map<String, Object> properties) {
+        Map<String, Object> out = new LinkedHashMap<>(properties);
+        out.put("country", COUNTRY);
+        return out;
+    }
+
     private static Map<String, Object> tool(String name, String description, Map<String, Object> properties) {
         return Store.map("name", name, "description", description, "inputSchema",
-                Store.map("type", "object", "properties", properties, "additionalProperties", false),
+                Store.map("type", "object", "properties", withCountry(properties), "additionalProperties", false),
                 "annotations", Map.of("readOnlyHint", true, "destructiveHint", false, "openWorldHint", false));
     }
 
     /** A tool that changes budgets (and nothing else). */
     private static Map<String, Object> change(String name, String description, Map<String, Object> properties, List<String> required) {
         return Store.map("name", name, "description", description, "inputSchema",
-                Store.map("type", "object", "properties", properties, "required", required, "additionalProperties", false),
+                Store.map("type", "object", "properties", withCountry(properties), "required", required, "additionalProperties", false),
                 "annotations", Map.of("readOnlyHint", false, "destructiveHint", name.equals("remove_budget"),
                         "idempotentHint", !name.equals("extend_budget"), "openWorldHint", false));
     }
@@ -468,10 +498,10 @@ final class PersonalAgent {
         Object v = a.get("amount");
         double pounds;
         if (v instanceof Number n) pounds = n.doubleValue();
-        else if (v instanceof String s && s.strip().replaceAll("[£,\\s]", "").matches("\\d+(\\.\\d{1,2})?"))
-            pounds = Double.parseDouble(s.strip().replaceAll("[£,\\s]", ""));
-        else throw new IllegalArgumentException("amount is needed, in pounds, e.g. 300.");
-        if (!(pounds > 0) || pounds > 1_000_000) throw new IllegalArgumentException("amount must be more than £0.");
+        else if (v instanceof String s && s.strip().replaceAll("[£₹,\\s]|(?i)rs\\.?", "").matches("\\d+(\\.\\d{1,2})?"))
+            pounds = Double.parseDouble(s.strip().replaceAll("[£₹,\\s]|(?i)rs\\.?", ""));
+        else throw new IllegalArgumentException("amount is needed, as a number, e.g. 300.");
+        if (!(pounds > 0) || pounds > 100_000_000) throw new IllegalArgumentException("amount must be more than 0.");
         return Math.round(pounds * 100);
     }
 

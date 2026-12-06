@@ -57,9 +57,10 @@ foreach ($task in @{ name = 'Money tracker - personal agent tools'; command = 'p
     $running += $task.name
     Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
         Where-Object { $_.CommandLine -match ('spend\.jar"?\s+' + $task.command) } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
 }
-if ($running) { Start-Sleep -Milliseconds 500 }
+# Let Windows release their ports too, or the restarted copies cannot listen and stop at once.
+if ($running) { Start-Sleep -Seconds 2 }
 Run { jar --create --file spend.jar --main-class spend.App --manifest build/manifest.txt -C build/classes . }
 $packaged = -not $LASTEXITCODE
 foreach ($name in $running) { Start-ScheduledTask -TaskName $name }

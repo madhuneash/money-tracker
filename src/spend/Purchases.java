@@ -211,14 +211,14 @@ final class Purchases {
             line.put("item", name);
             if (!plain(raw).equals(plain(name))) line.put("as_printed", raw);
             line.put("quantity", q);
-            line.put("paid", Store.pounds(p));
-            if (q > 1) line.put("each", Store.pounds(Math.round((double) p / q)));
-            if (s > 0) line.put("money_off", Store.pounds(s));
+            line.put("paid", store.money(p));
+            if (q > 1) line.put("each", store.money(Math.round((double) p / q)));
+            if (s > 0) line.put("money_off", store.money(s));
             if (r.get("payment") != null) line.put("payment", r.get("payment") + " (" + r.get("account") + ")");
             lines.add(line);
         }
         return Store.map("lines", lines, "lines_found", matched, "shown", lines.size(), "bills", bills.size(),
-                "total_quantity", quantity, "total_paid", Store.pounds(pence), "total_money_off", Store.pounds(saved));
+                "total_quantity", quantity, "total_paid", store.money(pence), "total_money_off", store.money(saved));
     }
 
     /** Whether a searched word is in a product name: whole word, plural, or a till short form of it. */

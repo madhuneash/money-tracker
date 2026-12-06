@@ -33,7 +33,7 @@ keeps them in `%LOCALAPPDATA%\Money tracker` instead.
 
 | Data | Laptop | Phone |
 |---|---|---|
-| Payments, categories, budgets, bills, gift cards | `data\spend.db` (SQLite, **not encrypted**) | App-private SQLCipher database (encrypted) |
+| Payments, categories, budgets, bills, gift cards | `data\spend.db`, and `data\spend-in.db` for India (SQLite, **not encrypted**) | App-private SQLCipher databases, one per country (encrypted) |
 | Previous save, for undoing a wrong import | `data\spend.db.bak` | — |
 | Key for the local model, if it needs one | `data\llm-key.txt` | — |
 | Phone link certificate and paired phones (token hashes only) | `data\` | The laptop's address, pinned certificate and token, encrypted |
@@ -61,6 +61,16 @@ TLS ([SECURITY.md](SECURITY.md#phone-link-laptop--phone)).
 - **Phone:** Settings → **Erase everything** in the app, or uninstall it. The encryption key is
   destroyed with it, so nothing can be recovered.
 - **One import:** see [Undoing a wrong import](USING.md#things-to-know).
+
+## Statements you import
+
+Statement files are read in memory and never copied, cached or kept. Only the transactions are stored:
+date, description and amount, with long numbers in the description replaced by `[number]`. The name,
+address, account number and balances printed on a statement are not stored.
+
+A password-protected statement asks for its password, on the laptop page or on the phone. The password
+opens that one file, in memory, and is then forgotten: it is never written to disk, logged or synced.
+On the laptop it travels from the page to the app on your own computer only (`localhost`).
 
 ## Before sharing anything
 

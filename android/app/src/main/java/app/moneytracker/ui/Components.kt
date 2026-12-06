@@ -188,3 +188,29 @@ fun SectionCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
         .background(Palette.Surface).padding(16.dp), content = content)
 }
+
+/**
+ * A sheet that rises from the bottom and can be typed in. Material's ModalBottomSheet never took the
+ * keyboard's focus in this app (the activity's window kept it), so its text boxes could not be typed in;
+ * a dialog window gets focus like the password prompt does. Tapping above the sheet or Back closes it.
+ */
+@Composable
+fun TypingSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        val nobody = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Box(Modifier.fillMaxSize().clickable(nobody, null, onClick = onDismiss).imePadding(), contentAlignment = Alignment.BottomCenter) {
+            androidx.compose.material3.Surface(color = Palette.Surface,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).wrapContentHeight(Alignment.Bottom)
+                    .clickable(nobody, null) {}) {
+                Column(Modifier.navigationBarsPadding()) {
+                    // The handle from the design, as on the old sheet.
+                    Box(Modifier.padding(vertical = 14.dp).align(Alignment.CenterHorizontally).size(32.dp, 4.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Palette.Muted.copy(alpha = 0.5f)))
+                    content()
+                }
+            }
+        }
+    }
+}

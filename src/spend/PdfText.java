@@ -24,6 +24,10 @@ final class PdfText {
             "date", "description", "details", "amount", "paid", "in", "out", "money", "balance", "type",
             "payment", "transaction", "received", "by", "us", "statement", "brought", "carried", "forward",
             "opening", "closing", "previous", "new", "cr", "dr",
+            // Indian statement headings and transaction codes
+            "narration", "particulars", "remarks", "withdrawal", "withdrawals", "deposit", "deposits", "debit",
+            "credit", "txn", "tran", "value", "dt", "chq", "cheque", "ref", "no", "inr", "rs", "upi", "neft",
+            "imps", "rtgs", "nach", "ach", "atm", "pos", "nwd", "atw", "int", "pd", "total", "summary", "page", "of",
             "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec");
 
     private static final Pattern WORD = Pattern.compile("\\p{L}+");
@@ -36,14 +40,32 @@ final class PdfText {
         }
     }
 
+    /** The statement needs its password (again, when [wrong]); the page asks for it and sends it back. */
+    static final class NeedsPassword extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        NeedsPassword(boolean wrong) {
+            super(wrong ? "That password did not open the statement. Try again."
+                    : "This statement has a password. Enter it to read the statement.");
+        }
+    }
+
     /** Text of an uploaded PDF that has no password. */
     static String text(byte[] pdf) {
-        try (PDDocument document = Loader.loadPDF(pdf)) {
+        return text(pdf, "");
+    }
+
+    /**
+     * Text of an uploaded PDF, opened with its password if it has one. Everything happens in memory: the
+     * file and the password are never written anywhere.
+     */
+    static String text(byte[] pdf, String password) {
+        try (PDDocument document = Loader.loadPDF(pdf, password == null ? "" : password)) {
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setSortByPosition(true);
             return stripper.getText(document);
         } catch (InvalidPasswordException e) {
-            throw new IllegalArgumentException("This PDF has a password, which is not supported yet.");
+            throw new NeedsPassword(password != null && !password.isEmpty());
         } catch (IOException e) {
             throw new IllegalArgumentException("This file is empty or is not a readable PDF.");
         }
@@ -57,7 +79,11 @@ final class PdfText {
      * positions on the page are used.
      */
     static String textWithPaidIn(byte[] pdf) throws IOException {
-        try (PDDocument document = Loader.loadPDF(pdf)) {
+        return textWithPaidIn(pdf, "");
+    }
+
+    static String textWithPaidIn(byte[] pdf, String password) throws IOException {
+        try (PDDocument document = Loader.loadPDF(pdf, password == null ? "" : password)) {
             PDFTextStripper stripper = new PDFTextStripper() {
                 // Centres of the column headings, taken from the latest heading line.
                 private float out = -1, in = -1, balance = -1, paidX, paidY = -1;
@@ -112,7 +138,8 @@ final class PdfText {
         });
     }
 
-    static void printLayout(Path file) throws IOException {
+    /** Prints the layout, or writes it to [out] when given (the password prompt still shows on screen). */
+    static void printLayout(Path file, Path out) throws IOException {
         if (!Files.isRegularFile(file)) {
             System.out.println("File not found: " + file);
             return;
@@ -139,8 +166,11 @@ final class PdfText {
                 Arrays.fill(password, '\0');
             }
         }
-        System.out.println(text.isBlank()
-                ? "No text found. This PDF may be a scanned image."
-                : mask(text));
+        String layout = text.isBlank() ? "No text found. This PDF may be a scanned image." : mask(text);
+        if (out == null) System.out.println(layout);
+        else {
+            Files.writeString(out, layout, StandardCharsets.UTF_8);
+            System.out.println("Layout written to " + out.toAbsolutePath() + " (every name and number hidden).");
+        }
     }
 }

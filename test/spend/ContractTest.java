@@ -15,15 +15,35 @@ import java.util.Map;
 public class ContractTest {
     static final Path CSV = Path.of("test/fixtures/shared.csv");
     static final Path EXPECTED = Path.of("test/fixtures/shared-expected.txt");
+    /** A made-up Indian bank export, read with the India rules. */
+    static final Path INDIA_CSV = Path.of("test/fixtures/shared-india.csv");
+    static final Path INDIA_EXPECTED = Path.of("test/fixtures/shared-india-expected.txt");
+    /** Made-up HDFC and CUB statements, as text from their PDFs, with the expected rows. */
+    static final Path HDFC = Path.of("test/fixtures/hdfc-statement.txt");
+    static final Path HDFC_EXPECTED = Path.of("test/fixtures/hdfc-statement-expected.txt");
+    static final Path CUB = Path.of("test/fixtures/cub-statement.txt");
+    static final Path CUB_EXPECTED = Path.of("test/fixtures/cub-statement-expected.txt");
 
     public static void main(String[] args) throws Exception {
         TestKit t = new TestKit("ContractTest");
         List<String> actual = lines(Files.readString(CSV));
+        List<String> india = lines(Files.readString(INDIA_CSV), "HDFC savings", Country.INDIA);
+        List<String> hdfc = lines(HdfcStatement.parse(Files.readString(HDFC)), "HDFC savings", Country.INDIA);
+        List<String> cub = lines(CubStatement.parse(Files.readString(CUB)), "CUB savings", Country.INDIA);
         if (args.length > 0 && args[0].equals("--write")) {
-            Files.write(EXPECTED, actual);
-            System.out.println("Wrote " + EXPECTED);
+            write(EXPECTED, actual);
+            write(INDIA_EXPECTED, india);
+            write(HDFC_EXPECTED, hdfc);
+            write(CUB_EXPECTED, cub);
+            System.out.println("Wrote " + EXPECTED + ", " + INDIA_EXPECTED + ", " + HDFC_EXPECTED + " and " + CUB_EXPECTED);
             return;
         }
+        same(t, HDFC_EXPECTED, hdfc, "HDFC statement");
+        same(t, CUB_EXPECTED, cub, "CUB statement");
+        List<String> indiaWanted = Files.readAllLines(INDIA_EXPECTED);
+        t.eq(indiaWanted.size(), india.size(), "India row count");
+        for (int i = 0; i < Math.min(indiaWanted.size(), india.size()); i++)
+            t.eq(indiaWanted.get(i), india.get(i), "India row " + (i + 1));
         // A curled bill photo, as read: prices up to half a row above or below their names.
         List<String> bill = curledBill(Files.readAllLines(Path.of("test/fixtures/curled-bill.tsv")));
         List<String> wanted = Files.readAllLines(Path.of("test/fixtures/curled-bill-expected.txt"));
@@ -39,14 +59,32 @@ public class ContractTest {
 
     /** id | date | pence | masked description | category, as the laptop stores each row. */
     static List<String> lines(String csv) {
-        List<Csv.Row> rows = Csv.parse(csv, false);
-        List<String> ids = Store.idsFor("Monzo", rows);
+        return lines(csv, "Monzo", Country.UK);
+    }
+
+    static List<String> lines(String csv, String account, Country country) {
+        return lines(Csv.parse(csv, false), account, country);
+    }
+
+    /** Written with LF line endings on every system, as the files are kept in the repository. */
+    static void write(Path file, List<String> lines) throws Exception {
+        Files.writeString(file, String.join("\n", lines) + "\n");
+    }
+
+    static void same(TestKit t, Path expectedFile, List<String> actual, String what) throws Exception {
+        List<String> wanted = Files.readAllLines(expectedFile);
+        t.eq(wanted.size(), actual.size(), what + ": row count");
+        for (int i = 0; i < Math.min(wanted.size(), actual.size()); i++) t.eq(wanted.get(i), actual.get(i), what + " row " + (i + 1));
+    }
+
+    static List<String> lines(List<Csv.Row> rows, String account, Country country) {
+        List<String> ids = Store.idsFor(account, rows);
         List<String> out = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             Csv.Row r = rows.get(i);
             String id = ids.get(i), description = Store.mask(r.description());
             out.add(String.join(" | ", id, r.date().toString(), Long.toString(r.pence()), description,
-                    Categories.categorise(description, r.pence(), Map.of())));
+                    Categories.categorise(country, description, r.pence(), Map.of())));
         }
         return out;
     }
