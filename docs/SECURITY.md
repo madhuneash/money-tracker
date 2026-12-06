@@ -41,7 +41,7 @@ protects, how, and what it does **not** protect, so you can decide whether it is
 ## Phone link (laptop ↔ phone)
 
 It runs while you start it (`.\start.ps1 phone-link` or **Phone link.cmd**), or always while you are
-logged in to Windows once `.\phone-link-autostart.ps1` is set up (no window; `-Remove` takes it off).
+logged in to Windows once `.\scripts\phone-link-autostart.ps1` is set up (no window; `-Remove` takes it off).
 The protections below are the same either way.
 
 | Protection | How |
@@ -80,7 +80,7 @@ assistant is set up with a cloud model, and can change budgets but not bank data
 - Keep Windows and Android up to date, and use a screen lock on both.
 - Keep the `data` folder out of cloud-synced folders (OneDrive, Dropbox) unless you accept that copy.
 - Never commit the `data` folder or `money-tracker.properties`. `.gitignore` already leaves them out,
-  and `check-private-data.ps1` checks before you push ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+  and `scripts\check-private-data.ps1` checks before you push ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 - If you build the phone app for release, keep your signing key private and backed up.
 
 ## Reporting a security problem

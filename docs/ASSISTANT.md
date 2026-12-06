@@ -122,6 +122,6 @@ uses the Windows text reader); the assistant tools themselves do not need it.
 
 ### Changing the tools
 
-The tools and their descriptions are in `src/spend/PersonalAgent.java` (the `TOOLS` list, and `call()` for what each does). The text that
+The tools and their descriptions are in `src/spend/assistant/PersonalAgent.java` (the `TOOLS` list, and `call()` for what each does). The text that
 tells the assistant how to use them is in the same file. Keep any new tool read-only unless there is a
 good reason, and declare tools that change data with `change(...)` rather than `tool(...)`.

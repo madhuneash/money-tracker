@@ -33,7 +33,7 @@ cd money-tracker
 ### 2. Download the two libraries
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\get-libs.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\get-libs.ps1
 ```
 
 This puts Apache PDFBox 3.0.8 (reads statement PDFs) and sqlite-jdbc-3.54.1.0 (the database) into
@@ -95,7 +95,7 @@ be safe, copy the `data` folder somewhere private before updating.
 | Message | What to do |
 |---|---|
 | `Java 25 was not found in C:\Program Files\Microsoft` | Install the Microsoft Build of OpenJDK 25 to its default folder |
-| `Missing lib/...jar` | Run `.\get-libs.ps1` |
+| `Missing lib/...jar` | Run `.\scripts\get-libs.ps1` |
 | `did not match its expected SHA-1` | The download was damaged or changed. Try again later, and don't use the file |
 | The page does not open | Check the app's window for errors and that nothing else uses port 8420 (change `port` in your settings) |
 | Bill photos say Windows could not read text | Windows needs an OCR language pack: Settings → Time & language → Language, add English (United Kingdom) |

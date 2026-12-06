@@ -82,7 +82,7 @@ The pictures in `docs/images` (shown in the [tour](SCREENSHOTS.md) and the READM
 invented data, never from a real database:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\screenshots.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\screenshots.ps1
 ```
 
 - **Dashboard:** `test/spend/Screenshots.java` fills a throwaway database with six months of an invented

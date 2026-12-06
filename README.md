@@ -63,7 +63,7 @@ Each topic has a short summary here and a full page in [`docs/`](docs).
 
 ### 1. [Installing from source](docs/INSTALL.md)
 To build it yourself, you need Windows 10 or 11, **Java 25** (Microsoft Build of OpenJDK) and **Git**. Clone the repo, run
-`get-libs.ps1` (downloads two libraries and checks their fingerprints), then `build.ps1` and
+`scripts\get-libs.ps1` (downloads two libraries and checks their fingerprints), then `build.ps1` and
 `start.ps1`. The phone app also needs Android Studio. A local language model is optional.
 
 ### 2. [Using the app](docs/USING.md)
@@ -76,7 +76,8 @@ payment yet appears straight away as "Awaiting statement" and is matched when th
 ### 3. [How it works](docs/HOW-IT-WORKS.md)
 A small Java web server on `localhost` with an SQLite database, and a single-page dashboard. The
 phone app is Kotlin and Jetpack Compose with an SQLCipher database. Covers categorising, transfer
-detection, bill matching, sync between phone and laptop, and the database layout.
+detection, bill matching, sync between phone and laptop, the database layout, and **which folder and
+file holds each feature** on the laptop and the phone.
 
 ### 4. [Security](docs/SECURITY.md)
 Read-only by design. The dashboard only answers this computer. The phone link uses TLS with a pinned
@@ -109,22 +110,22 @@ layout, or change the look.
 of the dashboard and on-device tests that run only on an emulator.
 
 ### 10. [Contributing and publishing safely](CONTRIBUTING.md)
-Code style, how to add a feature, and the **private data check** (`check-private-data.ps1`) to run
+Code style, how to add a feature, and the **private data check** (`scripts\check-private-data.ps1`) to run
 before every push.
 
 ### 11. [Making a release](docs/RELEASING.md)
-`release.ps1` builds the Windows installer, a zip that runs without installing, and the APK, with SHA-256
+`scripts\release.ps1` builds the Windows installer, a zip that runs without installing, and the APK, with SHA-256
 fingerprints, ready to attach to a GitHub release.
 
 ### 12. [A tour in pictures](docs/SCREENSHOTS.md)
-Every dashboard page and the main phone screens, all from invented data. `screenshots.ps1` takes them again.
+Every dashboard page and the main phone screens, all from invented data. `scripts\screenshots.ps1` takes them again.
 
 ## Quick start (from source)
 
 ```powershell
 git clone <this repository> money-tracker
 cd money-tracker
-powershell -ExecutionPolicy Bypass -File .\get-libs.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\get-libs.ps1
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```

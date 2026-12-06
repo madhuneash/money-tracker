@@ -20,7 +20,7 @@ import kotlin.random.Random
 
 /**
  * Takes the phone pictures in docs/images, from invented data. Skipped unless run with the argument
- * pictures=true (see screenshots.ps1), and like every device test it erases the app's data, so it is
+ * pictures=true (see scripts\screenshots.ps1), and like every device test it erases the app's data, so it is
  * only ever run on the emulator.
  */
 @RunWith(AndroidJUnit4::class)

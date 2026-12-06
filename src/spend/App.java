@@ -1,5 +1,11 @@
 package spend;
 
+import spend.money.*;
+import spend.statements.*;
+import spend.bills.*;
+import spend.phone.*;
+import spend.assistant.*;
+
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -16,7 +22,7 @@ import java.util.concurrent.Executors;
 
 /** Local web server. Listens on this machine only. */
 public final class App {
-    static final int MAX_BODY = 5 * 1024 * 1024;
+    public static final int MAX_BODY = 5 * 1024 * 1024;
 
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("check-banks")) {
@@ -123,7 +129,7 @@ public final class App {
         }
     }
 
-    static boolean checkOneProduct(Store store) throws IOException {
+    public static boolean checkOneProduct(Store store) throws IOException {
         String name = store.nextProductToCheck();
         if (name == null) return false;
         // A name the search cannot take is put to you rather than retried for ever.
@@ -133,24 +139,24 @@ public final class App {
     }
 
     /** Replaced by tests so they never call the real thing. */
-    interface Asker {
-        String ask(String prompt) throws IOException;
+    public interface Asker {
+        public String ask(String prompt) throws IOException;
     }
 
-    static volatile Asker model = Assistant::run;
+    public static volatile Asker model = Assistant::run;
 
     /** Every country's database: the UK one at the data file, the others beside it. */
-    static Map<Country, Store> openAll(Path ukFile) throws IOException {
+    public static Map<Country, Store> openAll(Path ukFile) throws IOException {
         Map<Country, Store> stores = new EnumMap<>(Country.class);
         for (Country c : Country.values()) stores.put(c, new Store(c.dataFile(ukFile), c));
         return stores;
     }
 
-    static HttpServer start(Store store, int port) throws IOException {
+    public static HttpServer start(Store store, int port) throws IOException {
         return start(Map.of(store.country, store), port);
     }
 
-    static HttpServer start(Map<Country, Store> stores, int port) throws IOException {
+    public static HttpServer start(Map<Country, Store> stores, int port) throws IOException {
         // Drop clients that stall, so they cannot tie up the workers. Read once, before the first server.
         System.setProperty("sun.net.httpserver.maxReqTime", "30");
         System.setProperty("sun.net.httpserver.maxRspTime", "90"); // a question waits up to 60s for the model
@@ -402,7 +408,7 @@ public final class App {
     }
 
     /** Parse failures carry Java's wording; messages written by this app are kept. */
-    static String friendlyDate(java.time.DateTimeException e) {
+    public static String friendlyDate(java.time.DateTimeException e) {
         String message = String.valueOf(e.getMessage());
         return message.startsWith("Text '") ? "Enter a valid date, such as 2026-11-30." : message;
     }

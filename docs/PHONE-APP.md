@@ -45,7 +45,7 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 Then put the password you chose in `%USERPROFILE%\.money-tracker-signing\password.txt`. The build uses
 the key automatically when it finds it. **Back up that folder privately.** If you lose it, updates can't
 be installed over the app, and you would have to uninstall it (which erases its data) and start again.
-Never commit it: `.gitignore` leaves out `*.p12`, and `check-private-data.ps1` warns about it.
+Never commit it: `.gitignore` leaves out `*.p12`, and `scripts\check-private-data.ps1` warns about it.
 
 ## Install
 
@@ -92,10 +92,10 @@ than version 1.7 keeps one country only, so with it only the UK syncs). What syn
 [HOW-IT-WORKS.md](HOW-IT-WORKS.md#phone-and-laptop-sync). Questions typed on the phone go through the
 link too: only the question and category names are sent, and the phone works out the answer itself.
 
-**Sync by itself:** run `.\phone-link-autostart.ps1` once on the laptop. The link then starts at every
+**Sync by itself:** run `.\scripts\phone-link-autostart.ps1` once on the laptop. The link then starts at every
 Windows login with no window, so the phone syncs each time you unlock it, with no **Sync now**. To pair
-another phone, run `.\phone-link-autostart.ps1 -Remove`, pair with **Phone link.cmd**, close it, then run
-`.\phone-link-autostart.ps1` again.
+another phone, run `.\scripts\phone-link-autostart.ps1 -Remove`, pair with **Phone link.cmd**, close it, then run
+`.\scripts\phone-link-autostart.ps1` again.
 
 The phone link uses port **8443**, and the laptop must be on the same home network or on Tailscale.
 When Windows asks whether Java may use the network, allow **private networks only**.

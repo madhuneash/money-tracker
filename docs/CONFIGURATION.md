@@ -58,7 +58,7 @@ apps do, change both and run `.\test-all.ps1` ([TESTING.md](TESTING.md)).
 
 | | Laptop | Phone |
 |---|---|---|
-| Category list and built-in rules | `src/spend/Categories.java` | `android/app/src/main/java/app/moneytracker/core/Categories.kt` |
+| Category list and built-in rules | `src/spend/money/Categories.java` | `android/app/src/main/java/app/moneytracker/core/Categories.kt` |
 
 Each rule is a category and a list of words separated by `|`, matched at the start of a word and
 ignoring capitals:

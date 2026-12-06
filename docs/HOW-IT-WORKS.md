@@ -18,26 +18,40 @@
 | Laptop app | `src/spend/` | A small web server built on Java's own `HttpServer`, with no framework. It reads statements and bills, keeps the database and answers the dashboard |
 | Dashboard | `web/index.html` | One HTML file with plain JavaScript and no outside scripts or fonts. It is built into `spend.jar` |
 | Phone app | `android/` | Kotlin and Jetpack Compose, with an SQLCipher database. It works on its own |
-| Phone link | `src/spend/PhoneLink.java` | Started by `.\start.ps1 phone-link`. Lets the phone sync and ask questions |
-| Assistant tools | `src/spend/PersonalAgent.java`, `personal-agent/` | Optional MCP tools for an assistant running in WSL ([ASSISTANT.md](ASSISTANT.md)) |
+| Phone link | `src/spend/phone/PhoneLink.java` | Started by `.\start.ps1 phone-link`. Lets the phone sync and ask questions |
+| Assistant tools | `src/spend/assistant/PersonalAgent.java`, `personal-agent/` | Optional MCP tools for an assistant running in WSL ([ASSISTANT.md](ASSISTANT.md)) |
 | Tests | `test/spend/`, `android/app/src/test`, `android/app/src/androidTest` | See [TESTING.md](TESTING.md) |
 
-## Main classes (laptop)
+## Folders
 
-| Class | Job |
+| Folder | What is in it |
 |---|---|
-| `App` | Starts everything, serves the dashboard and its `/api/...` actions |
-| `Store` | All reading and writing of payments, categories, gift cards, bills and sync. Its methods are synchronized |
-| `Database` | Creates and upgrades the SQLite tables |
-| `Settings` | Reads `money-tracker.properties` ([CONFIGURATION.md](CONFIGURATION.md)) |
-| `Csv`, `HsbcCard`, `HsbcCurrent`, `MonzoStatement`, `PdfText` | Read bank CSVs and statement PDFs |
-| `Categories` | Built-in keyword rules |
-| `Transfers` | Finds money moved between your own accounts |
-| `Bill`, `BillMatch`, `Screenshot`, `Receipts`, `Purchases` | Read bills and receipts, and match them to payments |
-| `Extras` | Gift cards and grocery items |
-| `Budgets` | Budgets over a range of months |
-| `Query`, `Assistant`, `Advice` | Questions and the savings review with the local model |
-| `ProductLookup` | Optional product name lookup on Open Food Facts |
+| `src/spend/` | The laptop app (Java), one package per feature: see the map below |
+| `web/` | The dashboard (`index.html`) and the Windows text reader for bill photos (`ocr.ps1`) |
+| `android/` | The phone app (Kotlin): `core/` reading and rules, `data/` its database and imports, `ui/` screens, `security/` the key store |
+| `test/spend/`, `test/fixtures/` | Laptop tests, and the made-up statements and bills both apps are checked against |
+| `personal-agent/` | The optional assistant bridge for WSL ([ASSISTANT.md](ASSISTANT.md)) |
+| `scripts/` | Occasional jobs: libraries, private data check, release, screenshots, phone link at login |
+| `config/`, `packaging/` | The example settings file, and the installer's icon and Start menu entry |
+| `docs/` | These guides |
+
+Everyday commands stay at the top: `build.ps1`, `start.ps1`, `test-all.ps1` and `Phone link.cmd`.
+
+## Where each feature lives
+
+Each feature is a package on the laptop and has the same name on the phone where it exists there.
+
+| Feature | Laptop (`src/spend/`) | Phone (`android/app/src/main/java/app/moneytracker/`) | Tests |
+|---|---|---|---|
+| Starting the app, dashboard actions, commands | `App.java`, `Json.java`, `Settings.java`; `web/index.html` | `MainActivity.kt`, `Session.kt`, `ui/MainScreen.kt` | `ApiTest`, `WebTest` |
+| **Statements and CSVs**: reading PDFs and bank downloads | `statements/`: `Statements.java` (which bank is which), `PdfText.java` (text and passwords), `Csv.java`, one reader per bank (`HsbcCard`, `HsbcCurrent`, `MonzoStatement`, `HdfcStatement`, `CubStatement`), `Narration.java` (cleans Indian narrations), `Describe.java`, `BankCheck.java` | `core/Statements.kt`, `core/IndiaStatements.kt`, `core/Csv.kt`, `data/Importer.kt`, `ui/AccountsScreen.kt` | `SpendTest`, `ContractTest`, `SharedFixtureTest`, `CoreTest` |
+| **Money**: payments, countries, categories, budgets, transfers, totals | `money/`: `Store.java` (all reading and writing), `Database.java` (tables), `Country.java`, `Categories.java`, `Budgets.java`, `Transfers.java`, `Extras.java` (gift cards, reminders), `Query.java` | `core/Ledger.kt` (totals, brought forward), `core/Categories.kt`, `core/Country.kt`, `core/Budget.kt`, `data/Repository.kt`, `ui/StatsScreen.kt`, `ui/TransactionsScreen.kt`, `ui/EditScreens.kt` | `SpendTest`, `OpeningViewTest`, `UiLogicTest` |
+| **Bills and receipts**: photos, gift card screenshots, matching to payments | `bills/`: `Bill.java`, `BillMatch.java`, `Purchases.java`, `Receipts.java`, `Screenshot.java`, `ProductLookup.java` | `core/Bills.kt`, `data/BillReader.kt`, `data/Capture.kt`, `ui/BillScreens.kt` | `SpendTest`, `BillsTest`, `ContractTest` (curled bill) |
+| **Phone link**: pairing and sync | `phone/PhoneLink.java` | `ui/laptop/` (`LaptopLink.kt`, `LaptopFinder.kt`, `LaptopScreens.kt`) | `SpendTest`, `LaptopFinderTest` |
+| **Assistant**: questions, savings review, MCP tools | `assistant/`: `Assistant.java` (local model), `Advice.java`, `PersonalAgent.java`; `personal-agent/` | Ask panel in `ui/StatsScreen.kt` (asks the laptop) | `SpendTest`, `personal-agent/test_bridge.py` |
+| **Security** | TLS and tokens in `phone/PhoneLink.java`; `scripts/check-private-data.ps1` | `security/Vault.kt`, `ui/LockScreen.kt`, `ui/SettingsScreen.kt` | `SpendTest`, `DataOnDeviceTest` |
+
+To add a bank, see [CONTRIBUTING-BANKS.md](CONTRIBUTING-BANKS.md).
 
 ## From statement to dashboard
 
@@ -97,7 +111,8 @@ your payments, and it does no maths, so the figures can't be invented.
 
 ## Database
 
-`data\spend.db` is SQLite. Amounts are whole **pence**, and money out is negative.
+`data\spend.db` (UK) and `data\spend-in.db` (India) are SQLite. Amounts are whole **pence** or
+**paise**, and money out is negative.
 
 | Tables | Holds |
 |---|---|
@@ -108,6 +123,7 @@ your payments, and it does no maths, so the figures can't be invented.
 | `products`, `product_names`, `product_checks` | Product names and lookups |
 | `gift_cards`, `gift_uses`, `gift_pending`, `gift_refs` | Gift cards and their use |
 | `balances`, `goals` | Net worth and savings goals you type in |
+| `openings` | Each account's balance before its earliest statement, where the statement prints it |
 | `reminders`, `done_once` | Reminders, and one-off upgrades already done |
 
 The views `spend_lines`, `spend_by_category_month` and `spend_by_merchant_month` are there for your own

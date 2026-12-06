@@ -1,5 +1,9 @@
 package spend;
 
+import spend.money.*;
+import spend.statements.*;
+import spend.bills.*;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;

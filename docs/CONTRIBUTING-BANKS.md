@@ -57,13 +57,13 @@ its own reader.
    If the statement has a password, you are asked for it in the terminal. It isn't shown or saved.
    Read `layout.txt` before you share it with anyone.
 
-2. **Write the reader.** Copy `src/spend/MonzoStatement.java` (or `HdfcStatement.java` for a statement
+2. **Write the reader.** Copy `src/spend/statements/MonzoStatement.java` (or `HdfcStatement.java` for a statement
    whose rows show one amount and a running balance) to a new class. Write `matches(text)` (a
    phrase only that bank prints, such as its web address) and `parse(text)` (which returns `Csv.Row`s,
    money out negative). Check the rows against the statement's printed totals or balances, and throw
    `IllegalArgumentException` with a clear reason when they don't agree.
 
-3. **Register it** in `src/spend/Statements.java`, before the HSBC credit card line (which is the
+3. **Register it** in `src/spend/statements/Statements.java`, before the HSBC credit card line (which is the
    fallback). Give the account name and the bank's country (`Country.UK` or `Country.INDIA`): the
    statement is then stored in that country's data, whichever country is showing.
 
@@ -82,11 +82,11 @@ its own reader.
 6. **Do the same on the phone**, in `android/app/src/main/java/app/moneytracker/core/Statements.kt`,
    and check the same fixture in the phone's `SharedFixtureTest`.
 
-7. Run `.\test-all.ps1 -NoEmulator` and `.\check-private-data.ps1` before committing.
+7. Run `.\test-all.ps1 -NoEmulator` and `.\scripts\check-private-data.ps1` before committing.
 
 ## 3. Another country
 
-Countries live in `src/spend/Country.java` and the phone's `core/Country.kt`: a code, a currency and
+Countries live in `src/spend/money/Country.java` and the phone's `core/Country.kt`: a code, a currency and
 symbol, and the file their data is kept in. Each country's money is a separate database, so totals and
 budgets never mix currencies. Built-in category rules for a country are in `Categories.java` and the
 phone's `core/Categories.kt` (see the India rules for an example). Keep both apps' rules the same: the

@@ -1,5 +1,11 @@
 package spend;
 
+import spend.money.*;
+import spend.statements.*;
+import spend.bills.*;
+import spend.phone.*;
+import spend.assistant.*;
+
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;

@@ -42,7 +42,7 @@ winget install --id WiXToolset.WiXToolset
 Then:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\release.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1
 ```
 
 It runs the laptop tests, then builds the files into `dist\`. Use `-NoPhone` to skip the APK. The version
@@ -58,7 +58,7 @@ the key changes.
 
 ## Publishing on GitHub
 
-1. Run `.\test-all.ps1` and `.\check-private-data.ps1`.
+1. Run `.\test-all.ps1` and `.\scripts\check-private-data.ps1`.
 2. Commit and push, then tag the version: `git tag v1.6` and `git push --tags`.
 3. On GitHub: **Releases → Draft a new release**, choose the tag, write what changed, and attach every
    file from `dist\`.

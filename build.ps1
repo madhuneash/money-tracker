@@ -26,10 +26,10 @@ if (Test-Path build) { Remove-Item build -Recurse -Force }
 
 $pdfbox = 'lib/pdfbox-app-3.0.8.jar'
 $sqlite = 'lib/sqlite-jdbc-3.54.1.0.jar'
-if (-not (Test-Path $sqlite)) { throw "Missing $sqlite. Run get-libs.ps1 first." }
-if (-not (Test-Path $pdfbox)) { throw "Missing $pdfbox. Run get-libs.ps1 first." }
+if (-not (Test-Path $sqlite)) { throw "Missing $sqlite. Run scripts\get-libs.ps1 first." }
+if (-not (Test-Path $pdfbox)) { throw "Missing $pdfbox. Run scripts\get-libs.ps1 first." }
 
-Run { javac --release 25 -Xlint:all -Xlint:-classfile -encoding utf8 -cp $pdfbox -d build/classes (Get-ChildItem src/spend/*.java).FullName }
+Run { javac --release 25 -Xlint:all -Xlint:-classfile -encoding utf8 -cp $pdfbox -d build/classes (Get-ChildItem src/spend -Recurse -Filter *.java).FullName }
 if ($LASTEXITCODE) { throw 'Compile failed' }
 Run { javac --release 25 -encoding utf8 -cp "build/classes;$pdfbox" -d build/test (Get-ChildItem test/spend/*.java).FullName }
 if ($LASTEXITCODE) { throw 'Test compile failed' }
@@ -49,12 +49,12 @@ if ($TestOnly) { Write-Host 'All laptop tests passed (spend.jar not rebuilt)'; r
 # spend.jar finds the library relative to its own folder.
 Set-Content build/manifest.txt "Class-Path: $pdfbox $sqlite", "Enable-Native-Access: ALL-UNNAMED" -Encoding ascii
 # Tasks started at login hold spend.jar open: the personal agent tools (personal-agent\autostart.ps1) and
-# the phone link (phone-link-autostart.ps1). Each is paused while spend.jar is replaced.
+# the phone link (scripts\phone-link-autostart.ps1). Each is paused while spend.jar is replaced.
 $running = @()
 foreach ($task in @{ name = 'Money tracker - personal agent tools'; command = 'personal-agent' },
                   @{ name = 'Money tracker - phone link'; command = 'phone-link' }) {
     if (-not (Get-ScheduledTask -TaskName $task.name -ErrorAction SilentlyContinue)) { continue }
-    $running += $task.name
+    $running += $task
     Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
         Where-Object { $_.CommandLine -match ('spend\.jar"?\s+' + $task.command) } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
@@ -63,6 +63,15 @@ foreach ($task in @{ name = 'Money tracker - personal agent tools'; command = 'p
 if ($running) { Start-Sleep -Seconds 2 }
 Run { jar --create --file spend.jar --main-class spend.App --manifest build/manifest.txt -C build/classes . }
 $packaged = -not $LASTEXITCODE
-foreach ($name in $running) { Start-ScheduledTask -TaskName $name }
+# A task still finishing its last run ignores a new start, so each is checked and started again if needed.
+foreach ($task in $running) {
+    for ($try = 0; $try -lt 5; $try++) {
+        if ((Get-ScheduledTask -TaskName $task.name).State -ne 'Running') { Start-ScheduledTask -TaskName $task.name }
+        Start-Sleep -Seconds 3
+        if (Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
+            Where-Object { $_.CommandLine -match ('spend\.jar"?\s+' + $task.command) }) { break }
+        if ($try -eq 4) { Write-Warning "$($task.name) did not start again: run Start-ScheduledTask '$($task.name)'" }
+    }
+}
 if (-not $packaged) { throw 'Packaging failed (is the Money tracker still open? Close it, or use -TestOnly)' }
 Write-Host 'Built spend.jar'

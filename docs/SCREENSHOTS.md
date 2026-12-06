@@ -4,7 +4,7 @@
 
 Every picture here was taken from **invented data**: a made-up household with a made-up salary and shop
 visits. None of it is anyone's real spending. To take them again after changing the look, run
-`.\screenshots.ps1` ([how](TESTING.md#pictures-for-the-docs)).
+`.\scripts\screenshots.ps1` ([how](TESTING.md#pictures-for-the-docs)).
 
 ## Laptop dashboard
 

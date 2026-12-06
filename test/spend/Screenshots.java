@@ -1,5 +1,9 @@
 package spend;
 
+import spend.money.*;
+import spend.statements.*;
+import spend.bills.*;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -9,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Takes the dashboard pictures in docs/images, from a throwaway database filled with invented data.
- * Every name, shop visit and amount here is made up. Run with screenshots.ps1.
+ * Every name, shop visit and amount here is made up. Run with scripts\screenshots.ps1.
  */
 public class Screenshots {
     public static void main(String[] args) throws Exception {

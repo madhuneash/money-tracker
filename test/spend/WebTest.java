@@ -1,5 +1,8 @@
 package spend;
 
+import spend.money.*;
+import spend.statements.*;
+
 import static spend.TestKit.list;
 import static spend.TestKit.map;
 

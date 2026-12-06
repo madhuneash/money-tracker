@@ -77,4 +77,4 @@ On the laptop it travels from the page to the app on your own computer only (`lo
 - The `pdf-layout` and `describe` commands print a file's shape with letters and digits replaced. Still
   read their output before you share it.
 - When reporting a bug, invent the details: copy a line, then change the shop, amounts and dates.
-- Run `check-private-data.ps1` before pushing code ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+- Run `scripts\check-private-data.ps1` before pushing code ([CONTRIBUTING.md](../CONTRIBUTING.md)).

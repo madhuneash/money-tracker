@@ -7,7 +7,7 @@
 This app handles bank data, so the repository must never contain any. Run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\check-private-data.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\check-private-data.ps1
 ```
 
 It looks at **exactly the files git would publish** (following `.gitignore`, even before `git init`)
@@ -30,12 +30,12 @@ comment `private-check: ok` on that line.
 You can run it automatically before each commit with a git hook:
 
 ```powershell
-Set-Content .git\hooks\pre-commit "#!/bin/sh`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File ./check-private-data.ps1" -Encoding ascii
+Set-Content .git\hooks\pre-commit "#!/bin/sh`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/check-private-data.ps1" -Encoding ascii
 ```
 
 ### First publish
 
-1. Run `check-private-data.ps1` and fix any findings.
+1. Run `scripts\check-private-data.ps1` and fix any findings.
 2. `git init`, then `git add .` and `git status`, and read the list of files.
 3. Run the check again, then commit and push.
 
@@ -69,7 +69,7 @@ pushed, also treat the data as public: change any password, token or key in it.
 2. Make the change, with a test using invented data.
 3. Run `.\test-all.ps1` (or at least `.\build.ps1 -TestOnly` for laptop-only changes).
 4. Update the docs if behaviour changed.
-5. Run `.\check-private-data.ps1`.
+5. Run `.\scripts\check-private-data.ps1`.
 6. Open a pull request saying what changed and why.
 
 ## Editing files on Windows
