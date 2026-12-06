@@ -65,7 +65,7 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 <td align="center" width="25%"><img src="images/phone-pin.png" alt="Choosing a PIN" width="200"><br><b>PIN lock</b><br>A 6–12 digit PIN, with fingerprint or face as an option. The database is encrypted.</td>
 <td align="center" width="25%"><img src="images/phone-stats.png" alt="Stats with ring chart" width="200"><br><b>Stats</b><br>Spending by category for the month, with a warning when a budget is exceeded. Swipe for other months.</td>
 <td align="center" width="25%"><img src="images/phone-budget.png" alt="Budgets" width="200"><br><b>Budget</b><br>Each budget's progress. Tap one to change it, or add another.</td>
-<td align="center" width="25%"><img src="images/phone-transactions.png" alt="Weekly transactions" width="200"><br><b>Transactions</b><br>Daily, weekly, monthly or calendar views, with search.</td>
+<td align="center" width="25%"><img src="images/phone-transactions.png" alt="Weekly transactions" width="200"><br><b>Transactions</b><br>Day, week, month, year or calendar views, with search.</td>
 </tr>
 <tr>
 <td align="center"><img src="images/phone-calendar.png" alt="Calendar view" width="200"><br><b>Calendar</b><br>Each day's total. Tap a day to see its payments.</td>

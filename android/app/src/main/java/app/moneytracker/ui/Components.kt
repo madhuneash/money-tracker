@@ -58,9 +58,10 @@ fun TopBar(title: String, left: (@Composable () -> Unit)? = null, right: (@Compo
 @Composable
 fun PeriodHeader(period: Period, onStep: (Long) -> Unit) {
     val (small, big) = when (period.mode) {
-        Mode.DAILY -> period.anchor.format(DAY) to period.anchor.format(DATE)
-        Mode.WEEKLY -> "Week" to "${period.from.format(SHORT)} – ${period.to.format(SHORT)}"
-        Mode.MONTHLY -> "Jan – Dec" to period.anchor.year.toString()
+        Mode.DAY -> period.anchor.format(DAY) to period.anchor.format(DATE)
+        Mode.WEEK -> "Week" to "${period.from.format(SHORT)} – ${period.to.format(SHORT)}"
+        Mode.MONTH -> period.anchor.format(MONTH) to period.anchor.year.toString()
+        Mode.YEAR -> "Jan – Dec" to period.anchor.year.toString()
         Mode.CALENDAR -> period.anchor.format(MONTH) to period.anchor.year.toString()
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,

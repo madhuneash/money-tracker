@@ -20,27 +20,31 @@ data class Entry(
     val typedIn: Boolean = false,
 )
 
-enum class Mode { DAILY, WEEKLY, MONTHLY, CALENDAR }
+/** The views of the Transactions tab, in the order their tabs show. */
+enum class Mode(val label: String) { DAY("Day"), WEEK("Week"), MONTH("Month"), YEAR("Year"), CALENDAR("Calendar") }
 
 /** The stretch of time a screen shows: a day, a week (Monday to Sunday), a month or a year. */
 data class Period(val mode: Mode, val anchor: LocalDate) {
     val from: LocalDate get() = when (mode) {
-        Mode.DAILY -> anchor
-        Mode.WEEKLY -> anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        Mode.MONTHLY -> anchor.withDayOfYear(1) // the monthly view lists a whole year, month by month
+        Mode.DAY -> anchor
+        Mode.WEEK -> anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        Mode.MONTH -> anchor.withDayOfMonth(1)
+        Mode.YEAR -> anchor.withDayOfYear(1) // the year view lists it month by month
         Mode.CALENDAR -> anchor.withDayOfMonth(1)
     }
     val to: LocalDate get() = when (mode) {
-        Mode.DAILY -> anchor
-        Mode.WEEKLY -> from.plusDays(6)
-        Mode.MONTHLY -> anchor.with(TemporalAdjusters.lastDayOfYear())
+        Mode.DAY -> anchor
+        Mode.WEEK -> from.plusDays(6)
+        Mode.MONTH -> anchor.with(TemporalAdjusters.lastDayOfMonth())
+        Mode.YEAR -> anchor.with(TemporalAdjusters.lastDayOfYear())
         Mode.CALENDAR -> anchor.with(TemporalAdjusters.lastDayOfMonth())
     }
 
     fun step(by: Long): Period = copy(anchor = when (mode) {
-        Mode.DAILY -> anchor.plusDays(by)
-        Mode.WEEKLY -> anchor.plusWeeks(by)
-        Mode.MONTHLY -> anchor.plusYears(by)
+        Mode.DAY -> anchor.plusDays(by)
+        Mode.WEEK -> anchor.plusWeeks(by)
+        Mode.MONTH -> anchor.plusMonths(by)
+        Mode.YEAR -> anchor.plusYears(by)
         Mode.CALENDAR -> anchor.plusMonths(by)
     })
 

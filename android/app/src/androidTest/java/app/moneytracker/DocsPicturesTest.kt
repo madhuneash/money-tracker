@@ -84,7 +84,7 @@ class DocsPicturesTest {
             tap("Budget"); see("Tap a budget")
             shot("phone-budget")
             tab("Transactions")
-            tap("Weekly")
+            tap("Week")
             shot("phone-transactions")
             tap("Calendar")
             shot("phone-calendar")

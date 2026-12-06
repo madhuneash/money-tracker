@@ -175,11 +175,17 @@ class CoreTest {
         assertEquals(listOf(1, 2, 3), months[0].stretches.map { it.number })
         assertEquals(3, months[0].stretches[0].count)
 
-        val week = Period(Mode.WEEKLY, LocalDate.parse("2026-12-03"))
+        val week = Period(Mode.WEEK, LocalDate.parse("2026-12-03"))
         assertEquals("2026-11-30", week.from.toString())
         assertEquals("2026-12-06", week.to.toString())
         assertEquals("2026-12-10", week.step(1).anchor.toString())
-        assertEquals("2025-12-03", Period(Mode.MONTHLY, LocalDate.parse("2026-12-03")).step(-1).anchor.toString())
+        assertEquals("2025-12-03", Period(Mode.YEAR, LocalDate.parse("2026-12-03")).step(-1).anchor.toString())
+        // Month is one month only; Year is the whole year.
+        val month = Period(Mode.MONTH, LocalDate.parse("2026-02-14"))
+        assertEquals("2026-02-01" to "2026-02-28", month.from.toString() to month.to.toString())
+        assertEquals("2026-03-14", month.step(1).anchor.toString())
+        assertEquals("2026-12-31", Period(Mode.YEAR, LocalDate.parse("2026-02-14")).to.toString())
+        assertEquals(listOf("Day", "Week", "Month", "Year", "Calendar"), Mode.entries.map { it.label })
 
         val nov26 = YearMonth.of(2026, 11)
         val use = Ledger.budgetUse(list, nov26, listOf(Budget("Groceries", 3000L), Budget("Eating out", 10000L),

@@ -34,7 +34,7 @@ private val DM = DateTimeFormatter.ofPattern("dd/MM", Locale.UK)
 
 @Composable
 fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: () -> Unit, itemized: Set<String> = emptySet()) {
-    var period by rememberSaveable(saver = PeriodSaver) { mutableStateOf(Period(Mode.DAILY, Ledger.lastActiveDay(entries, LocalDate.now()))) }
+    var period by rememberSaveable(saver = PeriodSaver) { mutableStateOf(Period(Mode.DAY, Ledger.lastActiveDay(entries, LocalDate.now()))) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var direction by remember { mutableIntStateOf(1) }
@@ -56,7 +56,7 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
         PeriodHeader(period, step)
-        Pills(Mode.entries, period.mode, { it.name.lowercase().replaceFirstChar(Char::uppercase) },
+        Pills(Mode.entries, period.mode, { it.label },
             { period = period.copy(mode = it) })
         SummaryStrip(Ledger.totals(inPeriod))
 
@@ -71,10 +71,11 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                     TextButton(onClick = onImport, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Import a statement") }
                 }
                 // A stretch opens its month on the calendar, where each day can be opened.
-                p.mode == Mode.MONTHLY -> MonthlyList(matching, p.anchor.year) { from, _ -> direction = 0; period = Period(Mode.CALENDAR, from) }
-                p.mode == Mode.CALENDAR -> CalendarView(matching, YearMonth.from(p.anchor)) { day -> direction = 0; period = Period(Mode.DAILY, day) }
+                p.mode == Mode.YEAR -> YearList(matching, p.anchor.year) { from, _ -> direction = 0; period = Period(Mode.CALENDAR, from) }
+                p.mode == Mode.CALENDAR -> CalendarView(matching, YearMonth.from(p.anchor)) { day -> direction = 0; period = Period(Mode.DAY, day) }
                 list.isEmpty() -> Empty(Icons.Rounded.EventBusy, "Nothing here", if (query.isBlank()) "No payments in this period. Swipe or use the arrows." else "No payments match \"$query\".")
-                else -> DayList(list, showDayHeads = p.mode != Mode.DAILY, itemized, onOpen)
+                // Day, Week and Month list their own payments, day by day.
+                else -> DayList(list, showDayHeads = p.mode != Mode.DAY, itemized, onOpen)
             }
         }
     }
@@ -103,7 +104,7 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
 
 /** The year, month by month, each split into numbered stretches as in the design. */
 @Composable
-private fun MonthlyList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalDate) -> Unit) {
+private fun YearList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalDate) -> Unit) {
     val months = remember(entries, year) { Ledger.months(entries, year) }
     if (months.isEmpty()) { Empty(Icons.Rounded.EventBusy, "Nothing in $year", "Swipe or use the arrows to see another year."); return }
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -188,5 +189,7 @@ private fun short(pence: Long): String = app.moneytracker.core.Money.country.sho
 
 val PeriodSaver = androidx.compose.runtime.saveable.Saver<MutableState<Period>, String>(
     save = { "${it.value.mode}|${it.value.anchor}" },
-    restore = { s -> s.split("|").let { mutableStateOf(Period(Mode.valueOf(it[0]), LocalDate.parse(it[1]))) } },
+    restore = { s -> s.split("|").let {
+        mutableStateOf(Period(Mode.entries.firstOrNull { m -> m.name == it[0] } ?: Mode.DAY, LocalDate.parse(it[1])))
+    } },
 )
