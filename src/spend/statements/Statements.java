@@ -75,9 +75,13 @@ public final class Statements {
             Parsed p = CubStatement.read(text);
             return new Read("CUB savings", Country.INDIA, p.rows(), p.opening());
         }
-        if (MonzoStatement.matches(text)) return new Read("Monzo", Country.UK, MonzoStatement.parse(text));
+        if (MonzoStatement.matches(text)) {
+            Parsed p = MonzoStatement.read(text);
+            return new Read("Monzo", Country.UK, p.rows(), p.opening());
+        }
         if (HsbcCurrent.matches(text))
-            return new Read("HSBC debit", Country.UK, HsbcCurrent.parse(PdfText.textWithPaidIn(pdf, password)));
+            return new Read("HSBC debit", Country.UK, HsbcCurrent.parse(PdfText.textWithPaidIn(pdf, password)),
+                    HsbcCurrent.opening(text));
         return new Read("HSBC Rewards credit card", Country.UK, HsbcCard.parse(text));
     }
 }

@@ -73,6 +73,7 @@ class CoreTest {
         assertEquals("2026-02-02", debit[1].date.toString())
         assertEquals(2000L, debit[2].pence)
         assertEquals("ATM CASH MADEUP BANK@10:00", debit[3].description)
+        assertEquals(10000L, HsbcCurrent.opening(current))
         assertEquals("Statement not imported: the rows do not match the printed balance around 2026-02-03 (out by £40.00).",
             rejected { HsbcCurrent.parse(current.replace("CR MADEUP PAYER", "BP MADEUP PAYER")) })
         // With the paid-in column marked, the column decides instead of the code.
@@ -107,6 +108,7 @@ class CoreTest {
         assertEquals(-1000L, mz[1].pence)
         assertEquals("MADEUP BANK PAYMENT (Faster Payments)", mz[2].description)
         assertEquals("MADEUP SHOP GBR", mz[3].description)
+        assertEquals(5000L, Monzo.read(pdf).opening)
         for (broken in listOf(pdf.replace("-5.00 45.00", "-6.00 45.00"), pdf.replace("02/03/2026 MADEUP SHOP GBR -5.00 45.00", "")))
             assertTrue(rejected { Monzo.parse(broken) }.startsWith("Statement not imported"))
     }

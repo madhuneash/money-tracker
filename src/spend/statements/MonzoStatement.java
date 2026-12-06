@@ -25,6 +25,11 @@ public final class MonzoStatement {
     }
 
     public static List<Csv.Row> parse(String text) {
+        return read(text).rows();
+    }
+
+    /** The rows, and the balance before the oldest of them (rows run newest first). */
+    public static Statements.Parsed read(String text) {
         List<Line> found = new ArrayList<>();
         List<String> before = new ArrayList<>();
         boolean table = false;
@@ -60,8 +65,10 @@ public final class MonzoStatement {
         if (found.isEmpty()) throw unreadable("no transactions found");
         check(text, found);
 
-        return found.stream().map(r -> new Csv.Row(r.date(),
-                r.description().toString().replaceAll("\\s+", " ").strip(), r.pence(), "")).toList();
+        Line oldest = found.get(found.size() - 1);
+        return new Statements.Parsed(found.stream().map(r -> new Csv.Row(r.date(),
+                r.description().toString().replaceAll("\\s+", " ").strip(), r.pence(), "")).toList(),
+                oldest.balance() - oldest.pence());
     }
 
     private static boolean unfinished(CharSequence description) {

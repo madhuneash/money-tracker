@@ -46,7 +46,11 @@ its password, and the name, address and account number printed on the statement 
 are discarded as soon as the transactions are read. Long numbers in descriptions are replaced by
 `[number]`.
 
-Other banks work through CSV (below), and a new PDF layout can be added ([how](CONTRIBUTING-BANKS.md)).
+**Balances:** HSBC current account, Monzo, HDFC and CUB statements also give the account's opening
+balance. The earliest one imported is kept, so brought forward (Stats) and Balance (Transactions) start
+from the money already in your accounts. Credit card statements don't add one.
+
+&
 
 ### CSV exports (any bank)
 
@@ -174,6 +178,10 @@ statement** and are saved by themselves when the payment is imported.
   money, up to the latest day every account in use is imported to. Hover over it to see the sum. It is
   not a bank balance.
 - **Money carried forward:** what was left over in earlier months is shown on each month.
+- **Balance (phone):** on Stats and Transactions, the money in your bank and card accounts: each account's
+  opening balance plus every payment on it. Savings, money sent abroad and gift cards bought all count;
+  a move between two of your own accounts cancels out. Cash, gift card and points accounts are left out.
+  It matches your banks when every account's statements are imported from the earliest one.
 - **Goals & net worth:** figures you type in yourself. Nothing is read from your banks for them, and
   they are never given to the language model.
 - **Insights → Review this month:** budgets exceeded, categories well above your last three months,

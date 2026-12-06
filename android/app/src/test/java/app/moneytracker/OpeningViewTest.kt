@@ -38,22 +38,32 @@ class PaymentsInTest {
     }
 }
 
-/** Money left at a month's end carries into the next, until spent, saved or sent to India. */
+/** The money in the bank accounts carries from one month into the next. */
 class CarryForwardTest {
-    private fun e(day: String, pence: Long, category: String) =
-        Entry(day + pence, java.time.LocalDate.parse(day), "Monzo", "X", pence, category)
+    private fun e(day: String, pence: Long, category: String, account: String = "Monzo") =
+        Entry(day + pence + account, java.time.LocalDate.parse(day), account, "X", pence, category)
 
     @Test fun salaryOnThe28thCarriesOn() {
         val list = listOf(e("2026-10-28", 300000, "Income"), e("2026-10-29", -10000, "Groceries"),
             e("2026-10-30", -40000, "Sent to India"), e("2026-10-31", -50000, "Savings"),
-            e("2026-10-31", -20000, "Transfer"), // between own accounts: not counted
+            e("2026-10-31", -20000, "Transfer"), // to an account whose statements are not here: it has left
+            e("2026-10-31", -30000, "Transfer", "HSBC debit"), e("2026-10-31", 30000, "Transfer"), // between two here: cancels out
+            e("2026-10-31", -5000, "Gift cards"), // a gift card bought: the money left the bank
+            e("2026-11-02", -5000, "Groceries", "Gift card"), // spent with the gift card: not bank money
+            e("2026-11-03", -2000, "Groceries", "Cash"), // cash already withdrawn
             e("2026-11-05", -140000, "Groceries"), e("2026-11-06", 8000, "Income"))
         assertEquals(0L, Ledger.broughtForward(list, YearMonth.of(2026, 10)))
         val brought = Ledger.broughtForward(list, YearMonth.of(2026, 11))
-        assertEquals(200000L, brought)
-        val nov = Ledger.totals(Ledger.within(list, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
-        assertEquals(68000L, brought + nov.total) // carried into December
+        assertEquals(300000L - 10000 - 40000 - 50000 - 20000 - 5000, brought)
+        assertEquals(brought - 140000 + 8000, Ledger.balanceAt(list, LocalDate.of(2026, 11, 30))) // carried into December
         assertEquals(50000L, Ledger.totals(list).saved)
+    }
+
+    /** Every payment shows on the calendar, so a day with income and a move to savings shows both. */
+    @Test fun calendarShowsEveryPayment() {
+        val days = Ledger.calendarDays(listOf(e("2026-10-26", 300000, "Income", "HSBC debit"),
+            e("2026-10-26", -300000, "Savings", "HSBC debit")), YearMonth.of(2026, 10))
+        assertEquals(Ledger.Day(300000, 300000, 2), days[26])
     }
 
     /** Money already in an account when its statements begin counts from that statement's month on. */

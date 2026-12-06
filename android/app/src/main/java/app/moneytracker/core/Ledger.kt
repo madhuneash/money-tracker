@@ -20,7 +20,7 @@ data class Entry(
     val typedIn: Boolean = false,
 )
 
-/** The views of the Transactions tab, in the order their tabs show. */
+/** The views of the Transactions tab, in the order their tabs show; the calendar opens from the icon at the top. */
 enum class Mode(val label: String) { DAY("Day"), WEEK("Week"), MONTH("Month"), YEAR("Year"), CALENDAR("Calendar") }
 
 /** The stretch of time a screen shows: a day, a week (Monday to Sunday), a month or a year. */
@@ -89,22 +89,42 @@ object Ledger {
             else lastActiveDay(entries, today))
 
     /**
-     * What was left from every month before [month]: income less spending, India and savings. Money is
-     * not lost at a month's end; a salary on the 28th is still there to spend the next month.
+     * Accounts that hold no bank money: cash typed in, gift cards and points. Their payments are counted
+     * as spending, but they don't change what is in the bank (the cash was withdrawn, the card was bought).
      */
-    fun broughtForward(entries: List<Entry>, month: java.time.YearMonth, openings: List<Opening> = emptyList()): Long =
-        totals(entries.filter { it.date.isBefore(month.atDay(1)) }).total +
-            // Money already in an account when its statements begin, from that statement's month on.
-            openings.filter { !java.time.YearMonth.from(it.date).isAfter(month) }.sumOf { it.pence }
+    val NOT_BANK = setOf("Cash", "Gift card", "WOW points")
+
+    fun inBank(e: Entry) = e.account !in NOT_BANK
+
+    /** Money already in the accounts when their statements begin, counted from that statement's month on. */
+    private fun opened(openings: List<Opening>, month: java.time.YearMonth) =
+        openings.filter { !java.time.YearMonth.from(it.date).isAfter(month) }.sumOf { it.pence }
 
     /**
-     * The money in the accounts at the end of [day]: every account's opening balance (from its statement's
-     * month on) plus what came in less what went out, up to that day. The same as the Stats tab's carried
-     * forward at a month's end.
+     * The money in the bank and card accounts as [month] begins: each account's opening balance plus every
+     * payment on them before the month. Everything that left counts (spending, savings, money sent abroad,
+     * gift cards bought); a move between two of your own accounts cancels out. A salary on the 28th is
+     * still there to spend the next month.
+     */
+    fun broughtForward(entries: List<Entry>, month: java.time.YearMonth, openings: List<Opening> = emptyList()): Long =
+        entries.filter { inBank(it) && it.date.isBefore(month.atDay(1)) }.sumOf { it.pence } + opened(openings, month)
+
+    /**
+     * The money in the bank and card accounts at the end of [day], worked out as [broughtForward]. At a
+     * month's end it is the Stats tab's carried forward. It matches the banks' own figures when every
+     * account's statements are imported from the first one with an opening balance.
      */
     fun balanceAt(entries: List<Entry>, day: LocalDate, openings: List<Opening> = emptyList()): Long =
-        totals(entries.filter { !it.date.isAfter(day) }).total +
-            openings.filter { !java.time.YearMonth.from(it.date).isAfter(java.time.YearMonth.from(day)) }.sumOf { it.pence }
+        entries.filter { inBank(it) && !it.date.isAfter(day) }.sumOf { it.pence } + opened(openings, java.time.YearMonth.from(day))
+
+    /** One calendar day: all money in, all money out, and how many payments. */
+    data class Day(val moneyIn: Long, val moneyOut: Long, val count: Int)
+
+    /** Every payment counts on the calendar, savings and transfers included, so no payment is hidden. */
+    fun calendarDays(entries: List<Entry>, month: YearMonth): Map<Int, Day> =
+        entries.filter { YearMonth.from(it.date) == month }.groupBy { it.date.dayOfMonth }.mapValues { (_, list) ->
+            Day(list.filter { it.pence > 0 }.sumOf { it.pence }, -list.filter { it.pence < 0 }.sumOf { it.pence }, list.size)
+        }
 
     fun within(entries: List<Entry>, from: LocalDate, to: LocalDate) =
         entries.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
@@ -146,10 +166,6 @@ object Ledger {
             MonthBlock(month, totals(inMonth), stretches)
         }.filter { it.stretches.isNotEmpty() }
     }
-
-    /** Net money for each day of the month: positive days in green, spending days in red. */
-    fun calendar(entries: List<Entry>, month: YearMonth): Map<Int, Totals> =
-        entries.filter { YearMonth.from(it.date) == month }.groupBy { it.date.dayOfMonth }.mapValues { totals(it.value) }
 
     /** Budget use per category for a month; a parent's total includes its children. */
     fun budgetUse(entries: List<Entry>, month: YearMonth, budgets: List<Budget>): List<BudgetUse> {

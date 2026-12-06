@@ -21,8 +21,8 @@ object Statements {
     fun read(text: String, withPaidIn: () -> String): Read = when {
         Hdfc.matches(text) -> Hdfc.read(text).let { Read("HDFC savings", it.rows, Country.INDIA, it.opening) }
         Cub.matches(text) -> Cub.read(text).let { Read("CUB savings", it.rows, Country.INDIA, it.opening) }
-        Monzo.matches(text) -> Read("Monzo", Monzo.parse(text))
-        HsbcCurrent.matches(text) -> Read("HSBC debit", HsbcCurrent.parse(withPaidIn()))
+        Monzo.matches(text) -> Monzo.read(text).let { Read("Monzo", it.rows, Country.UK, it.opening) }
+        HsbcCurrent.matches(text) -> Read("HSBC debit", HsbcCurrent.parse(withPaidIn()), Country.UK, HsbcCurrent.opening(text))
         else -> Read("HSBC Rewards credit card", HsbcCard.parse(text))
     }
 }
@@ -151,7 +151,8 @@ object HsbcCurrent {
         return rows
     }
 
-    private fun opening(text: String): Long {
+    /** The statement's printed opening balance (negative when overdrawn). */
+    fun opening(text: String): Long {
         // The text layer sometimes puts a stray space inside this figure.
         val m = Regex("(?m)^\\s*Opening Balance\\s+£?([\\d,. ]+?)(\\s?D)?\\s*$").find(text)
             ?: throw unreadable("could not find the opening balance")
@@ -180,7 +181,10 @@ object Monzo {
 
     fun matches(text: String) = text.contains("monzo.com")
 
-    fun parse(text: String): List<Row> {
+    fun parse(text: String): List<Row> = read(text).rows
+
+    /** The rows, and the balance before the oldest of them (rows run newest first). */
+    fun read(text: String): Parsed {
         val found = mutableListOf<Line>()
         val before = mutableListOf<String>()
         var table = false
@@ -211,7 +215,9 @@ object Monzo {
         }
         if (found.isEmpty()) throw unreadable("no transactions found")
         check(text, found)
-        return found.map { Row(it.date, it.description.toString().replace(Regex("\\s+"), " ").trim(), it.pence) }
+        val oldest = found.last()
+        return Parsed(found.map { Row(it.date, it.description.toString().replace(Regex("\\s+"), " ").trim(), it.pence) },
+            oldest.balance - oldest.pence)
     }
 
     private fun unfinished(description: CharSequence): Boolean {

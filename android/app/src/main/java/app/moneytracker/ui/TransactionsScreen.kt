@@ -39,6 +39,8 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var direction by remember { mutableIntStateOf(1) }
+    // The view to go back to when the calendar is closed.
+    var beforeCalendar by rememberSaveable { mutableStateOf(Mode.DAY) }
     val step: (Long) -> Unit = { by -> direction = by.toInt(); period = period.step(by) }
 
     val matching = remember(entries, query) {
@@ -50,14 +52,22 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     Column(Modifier.fillMaxSize()) {
         TopBar("Transaction",
             left = { IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, "Search") } },
-            right = { IconButton(onClick = { period = period.copy(anchor = LocalDate.now()) }) { Icon(Icons.Rounded.Today, "Today") } })
+            right = {
+                // Opens the month on the calendar; tapped again, goes back to the list it came from.
+                val open = period.mode == Mode.CALENDAR
+                IconButton(onClick = {
+                    direction = 0
+                    if (open) period = period.copy(mode = beforeCalendar)
+                    else { beforeCalendar = period.mode; period = Period(Mode.CALENDAR, period.anchor) }
+                }) { Icon(Icons.Rounded.CalendarMonth, "Calendar", tint = if (open) Palette.Accent else LocalContentColor.current) }
+            })
         AnimatedVisibility(searching) {
             OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Payee, category, account or note") },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
         PeriodHeader(period, step)
-        Pills(Mode.entries, period.mode, { it.label },
+        Pills(Mode.entries - Mode.CALENDAR, period.mode, { it.label },
             { period = period.copy(mode = it) })
         // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
         val balanceDay = minOf(period.to, maxOf(LocalDate.now(), entries.maxOfOrNull { it.date } ?: LocalDate.now()))
@@ -154,7 +164,7 @@ private fun YearList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalD
 
 @Composable
 private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDate) -> Unit) {
-    val days = remember(entries, month) { Ledger.calendar(entries, month) }
+    val days = remember(entries, month) { Ledger.calendarDays(entries, month) }
     val today = LocalDate.now()
     val blank = month.atDay(1).dayOfWeek.value - 1
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 10.dp)) {
@@ -176,10 +186,16 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
                                 .background(if (date == today) Palette.CardHigh else Palette.Surface)
                                 .clickable { onDay(date) }.padding(4.dp),
                         ) {
-                            Text("$n", style = MaterialTheme.typography.bodySmall, color = if (date == today) Palette.AccentLight else Palette.Text)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("$n", style = MaterialTheme.typography.bodySmall, color = if (date == today) Palette.AccentLight else Palette.Text,
+                                    modifier = Modifier.weight(1f))
+                                // How many payments, when more than one, so a busy day stands out.
+                                if (t != null && t.count > 1) Text("${t.count}", fontSize = 9.sp, color = Palette.Text,
+                                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.CardHigh).padding(horizontal = 4.dp))
+                            }
                             Spacer(Modifier.weight(1f))
-                            if (t != null && t.income > 0) Text(short(t.income), color = Palette.Green, fontSize = 9.sp, maxLines = 1)
-                            if (t != null && t.outcome > 0) Text(short(-t.outcome), color = Palette.Red, fontSize = 9.sp, maxLines = 1)
+                            if (t != null && t.moneyIn > 0) Text(short(t.moneyIn), color = Palette.Green, fontSize = 9.sp, maxLines = 1)
+                            if (t != null && t.moneyOut > 0) Text(short(-t.moneyOut), color = Palette.Red, fontSize = 9.sp, maxLines = 1)
                         }
                     }
                 }

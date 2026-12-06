@@ -69,8 +69,10 @@ fun StatsScreen(
         // Money left at the end of each month carries on, until it is spent, saved or sent to India. It
         // starts from the money already in accounts whose statements print their balance.
         val brought = remember(entries, month, openings) { Ledger.broughtForward(entries, ym, openings) }
-        val carried = brought + totals.total
-        MonthFlow(brought, totals, carried)
+        val carried = remember(entries, month, openings) { Ledger.balanceAt(entries, ym.atEndOfMonth(), openings) }
+        // Money in is income on the bank accounts; money out is everything else that left them this month.
+        val moneyIn = Ledger.totals(inMonth.filter(Ledger::inBank)).income
+        MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried)
         if (totals.india > 0 || totals.saved > 0) Text(
             listOfNotNull(totals.india.takeIf { it > 0 }?.let { "Sent to India ${Money.format(it)}" },
                 totals.saved.takeIf { it > 0 }?.let { "Moved to savings ${Money.format(it)}" }).joinToString(" · "),
@@ -269,17 +271,17 @@ fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (L
 @Suppress("unused") private val today: LocalDate get() = LocalDate.now()
 
 /**
- * One month as part of a continuous flow: what was brought forward, plus money in, less money out (spending,
- * savings and money sent to India), is what is carried into the next month, which starts from it.
+ * One month as part of a continuous flow: what was in the accounts as it began, plus income, less everything
+ * that left them (spending, savings, money sent abroad, gift cards bought), is what they hold at its end,
+ * which the next month starts from.
  */
 @Composable
-private fun MonthFlow(brought: Long, totals: Totals, carried: Long) {
-    val out = totals.outcome + totals.india + totals.saved
-    val available = brought + totals.income
+private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long) {
+    val available = brought + moneyIn
     Column(Modifier.fillMaxWidth().background(Palette.Surface).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth()) {
             FlowCell("↪ BROUGHT FORWARD", Money.format(brought), if (brought < 0) Palette.Red else Palette.Text)
-            FlowCell("⬇ IN", "+" + Money.format(totals.income), Palette.Green)
+            FlowCell("⬇ IN", "+" + Money.format(moneyIn), Palette.Green)
             FlowCell("⬆ OUT", Money.format(-out), Palette.Red)
             FlowCell("↩ CARRIED FORWARD", Money.format(carried), if (carried < 0) Palette.Red else Palette.Green)
         }

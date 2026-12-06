@@ -176,6 +176,7 @@ public final class SpendTest {
         eq("2026-02-02", debit.get(1).date().toString(), "date carried down");
         eq(2000L, debit.get(2).pence(), "CR is paid in");
         eq("ATM CASH MADEUP BANK@10:00", debit.get(3).description(), "cash keeps its code");
+        eq(10000L, HsbcCurrent.opening(current), "HSBC current account opening balance");
         message = "";
         try {
             HsbcCurrent.parse(current.replace("CR MADEUP PAYER", "BP MADEUP PAYER"));
@@ -211,6 +212,7 @@ public final class SpendTest {
         eq(-1000L, mz.get(1).pence(), "Monzo amount");
         eq("MADEUP BANK PAYMENT (Faster Payments)", mz.get(2).description(), "wrapped bracket");
         eq("MADEUP SHOP GBR", mz.get(3).description(), "single line row");
+        eq(5000L, MonzoStatement.read(monzoPdf).opening(), "Monzo opening balance, before the oldest row");
         for (String broken : List.of(monzoPdf.replace("-5.00 45.00", "-6.00 45.00"),
                 monzoPdf.replace("02/03/2026 MADEUP SHOP GBR -5.00 45.00", ""))) {
             message = "";

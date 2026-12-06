@@ -86,7 +86,7 @@ class DocsPicturesTest {
             tab("Transactions")
             tap("Week")
             shot("phone-transactions")
-            tap("Calendar")
+            compose.onNodeWithContentDescription("Calendar").performClick()
             shot("phone-calendar")
             compose.onNodeWithContentDescription("Add a payment").performClick()
             see("Amount debited")

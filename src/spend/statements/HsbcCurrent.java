@@ -94,7 +94,8 @@ public final class HsbcCurrent {
         return rows;
     }
 
-    private static long opening(String text) {
+    /** The statement's printed opening balance (negative when overdrawn). */
+    public static long opening(String text) {
         // The text layer sometimes puts a stray space inside this figure.
         Matcher m = Pattern.compile("(?m)^\\s*Opening Balance\\s+£?([\\d,. ]+?)(\\s?D)?\\s*$").matcher(text);
         if (!m.find()) throw unreadable("could not find the opening balance");
