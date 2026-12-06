@@ -1,0 +1,321 @@
+package spend;
+
+import static spend.TestKit.list;
+import static spend.TestKit.map;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Clicks through the laptop dashboard in a real browser: Microsoft Edge, run unseen, driven through
+ * its debugging connection. Uses a fresh database of made-up payments. Skipped, with a note, when
+ * Edge is not installed.
+ */
+public class WebTest {
+    public static void main(String[] args) throws Exception {
+        TestKit t = new TestKit("WebTest");
+        Path edge = findEdge();
+        if (edge == null) {
+            System.out.println("WebTest: skipped, Microsoft Edge not found.");
+            return;
+        }
+        Path dir = TestKit.tempDir("web");
+        Store store = new Store(dir.resolve("web.db"));
+        store.add("Monzo", Csv.parse("""
+                Date,Description,Amount
+                01/11/2026,TESCO STORES 1234,-45.20
+                03/11/2026,ACME LTD SALARY,2500.00
+                08/11/2026,EE MOBILE,-20.00
+                10/11/2026,COFFEE HOUSE LONDON,-3.50
+                14/11/2026,AMAZON MARKETPLACE,-18.99
+                12/10/2026,TESCO STORES 1234,-30.00
+                """, false), "csv", "made-up.csv");
+        App.model = prompt -> "{\"categories\":[\"Groceries\"],\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"groupBy\":\"none\"}";
+        var server = App.start(store, 0);
+        String base = "http://localhost:" + server.getAddress().getPort() + "/";
+        Process browser = new ProcessBuilder(edge.toString(), "--headless=new", "--disable-gpu", "--no-first-run",
+                "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--window-size=1400,1000",
+                "--user-data-dir=" + dir.resolve("profile"), "--remote-debugging-port=0", "about:blank")
+                .redirectErrorStream(true).redirectOutput(dir.resolve("edge.log").toFile()).start();
+        try (Cdp page = Cdp.open(dir.resolve("profile"))) {
+            run(t, page, base);
+        } catch (Exception e) {
+            e.printStackTrace();
+            t.eq("no exception", e.toString(), "suite ran to the end");
+        } finally {
+            browser.destroy();
+            browser.waitFor(10, TimeUnit.SECONDS);
+            server.stop(0);
+        }
+        System.exit(t.finish());
+    }
+
+    static final List<String> TABS = List.of("overview", "spending", "transactions", "groceries", "gifts", "goals",
+            "insights", "import");
+
+    static void run(TestKit t, Cdp page, String base) throws Exception {
+        page.go(base);
+        page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
+        t.eq("2026-11", page.eval("$('month').value"), "latest month chosen");
+        t.eq("Overview", page.eval("$('pageTitle').textContent"), "opens on the overview");
+
+        // ---- every tab shows its own page, with nothing broken in it
+        for (String tab : TABS) {
+            page.eval("document.querySelector('.tab[data-tab=\"" + tab + "\"]').click()");
+            t.eq("#/" + tab, page.eval("location.hash"), "address follows the tab: " + tab);
+            t.eq(1L, page.eval("[...document.querySelectorAll('.panel')].filter(p => !p.hidden).length"),
+                    "one page shown: " + tab);
+            t.eq(tab, page.eval("document.querySelector('.panel:not([hidden])').dataset.panel"), "right page: " + tab);
+            t.eq("true", page.eval("document.querySelector('.tab[data-tab=\"" + tab + "\"]').getAttribute('aria-selected')"),
+                    "tab marked as selected: " + tab);
+            Object junk = page.eval("(document.querySelector('.panel:not([hidden])').innerText.match("
+                    + "/\\b(undefined|NaN|null)\\b|\\[object Object\\]|£-|Infinity/g) || []).join(', ')");
+            t.eq("", junk, "no broken values on " + tab);
+            t.eq(0L, page.eval("[...document.querySelectorAll('.panel:not([hidden]) table')].filter(table => "
+                    + "[...table.rows].some(r => r.cells.length === 0)).length"), "no empty table rows on " + tab);
+        }
+
+        // ---- the address opens the page it names, also after a reload
+        page.go(base + "#/goals");
+        page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
+        t.eq("goals", page.eval("document.querySelector('.panel:not([hidden])').dataset.panel"), "deep link opens Goals");
+        page.eval("location.hash = '#/nonsense'");
+        page.waitFor("location.hash === '#/overview'");
+        t.eq("Overview", page.eval("$('pageTitle').textContent"), "unknown address falls back to the overview");
+
+        // ---- month arrows
+        page.eval("$('prevMonth').click()");
+        page.waitFor("$('month').value === '2026-10' && $('monthTitle').textContent.includes('October')");
+        t.eq("2026-10", page.eval("$('month').value"), "previous month");
+        page.eval("$('prevMonth').click()");
+        t.eq("2026-10", page.eval("$('month').value"), "no month before the first");
+        page.eval("$('nextMonth').click()");
+        page.waitFor("$('month').value === '2026-11' && $('monthTitle').textContent.includes('November')");
+        t.eq("2026-11", page.eval("$('month').value"), "back to the latest month");
+
+        // ---- theme switch is remembered
+        Object before = page.eval("getComputedStyle(document.body).backgroundColor");
+        page.eval("$('theme').click()");
+        Object after = page.eval("getComputedStyle(document.body).backgroundColor");
+        t.yes(!Objects.equals(before, after), "theme changes the colours");
+        Object theme = page.eval("document.documentElement.dataset.theme");
+        page.go(base);
+        page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
+        t.eq(theme, page.eval("document.documentElement.dataset.theme"), "theme remembered after reload");
+
+        // ---- transactions: search, filters, change a category
+        page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click()");
+        t.eq(5L, page.eval("$('transactions').querySelectorAll('tbody tr, tr').length - 1"), "five payments listed");
+        page.eval("$('txnSearch').value = 'tesco'; $('txnSearch').dispatchEvent(new Event('input'))");
+        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr').length - 1"), "search narrows the list");
+        t.yes(page.eval("$('txnSummary').textContent").toString().startsWith("1 of 5 payments"), "search summary");
+        page.eval("$('txnSearch').value = 'zzzz'; $('txnSearch').dispatchEvent(new Event('input'))");
+        t.eq("No payments match the search.", page.eval("$('transactions').innerText.trim()"), "nothing found says so");
+        page.eval("$('txnSearch').value = ''; $('txnSearch').dispatchEvent(new Event('input'))");
+        page.eval("""
+                (() => { const box = document.querySelector('[aria-label="Category for COFFEE HOUSE LONDON"]');
+                  $('similar').checked = false; box.focus(); box.value = 'Eating out'; box.dispatchEvent(new Event('change')); })()""");
+        page.waitFor("$('changed').textContent.startsWith('Saved as Eating out')");
+        t.eq("Eating out", page.eval("document.querySelector('[aria-label=\"Category for COFFEE HOUSE LONDON\"]').value"),
+                "category changed from the list");
+
+        // ---- budgets
+        page.eval("document.querySelector('.tab[data-tab=\"spending\"]').click()");
+        page.eval("$('budgetAmount').value = ''; $('budget').click()");
+        t.eq("Enter a budget amount.", page.eval("$('toast').textContent"), "budget needs an amount");
+        t.yes(page.eval("$('toast').className").toString().contains("error"), "shown as an error");
+        page.eval("$('budgetCategory').value = 'Groceries'; $('budgetAmount').value = '200'; $('budget').click()");
+        page.waitFor("$('toast').textContent.startsWith('Budget for Groceries')");
+        page.waitFor("$('goals').innerText.includes('£200.00')");
+        t.yes(page.eval("$('goals').innerText").toString().contains("£45.20 of £200.00"), "budget progress on the overview");
+
+        // ---- import a CSV through the file box
+        page.eval("document.querySelector('.tab[data-tab=\"import\"]').click()");
+        page.eval("$('file').value = ''; $('import').click()");
+        t.eq("Choose a CSV file first.", page.eval("$('toast').textContent"), "import needs a file");
+        page.eval("""
+                (() => { const dt = new DataTransfer();
+                  dt.items.add(new File(['Date,Description,Amount\\n20/11/2026,LOCAL BAKERY,-4.10\\n'], 'more.csv', { type: 'text/csv' }));
+                  $('file').files = dt.files; $('account').value = 'Monzo'; $('import').click(); })()""");
+        page.waitFor("$('status').textContent.includes('added 1 new')");
+        t.eq("more.csv: read 1 rows, added 1 new.", page.eval("$('status').textContent"), "import result shown");
+        page.waitFor("$('imports').innerText.includes('more.csv')");
+        t.yes(true, "import listed");
+
+        // ---- a question, answered by the stand-in model
+        page.eval("document.querySelector('.tab[data-tab=\"insights\"]').click()");
+        page.eval("$('question').value = 'Groceries in November?'; $('ask').requestSubmit()");
+        page.waitFor("!$('answer').innerText.includes('Thinking')");
+        t.yes(page.eval("$('answer').innerText").toString().contains("£45.20"), "answer shows the grocery total: "
+                + page.eval("$('answer').innerText"));
+        page.eval("$('review').click()");
+        page.waitFor("!$('review').disabled && $('advice').innerText.length > 0 && !$('advice').innerText.includes('Reviewing')");
+        t.yes(page.eval("$('advice').innerText").toString().contains("Review of 2026-11"), "review shown: "
+                + page.eval("$('advice').innerText"));
+
+        // ---- groceries: pasted receipt that is not a receipt
+        page.eval("document.querySelector('.tab[data-tab=\"groceries\"]').click()");
+        page.eval("$('billResult').replaceChildren(); $('receiptText').value = 'hello'; $('readText').click()");
+        page.waitFor("$('billResult').innerText.length > 0");
+        t.yes((page.eval("$('toast').textContent") + " " + page.eval("$('billResult').innerText")).contains("No receipt could be read"),
+                "non-receipt text explained");
+
+        // ---- everything labelled for screen readers
+        t.eq("", page.eval("""
+                [...document.querySelectorAll('input, select, textarea')].filter(e => e.type !== 'hidden'
+                  && !e.getAttribute('aria-label') && !e.closest('label') && !(e.id && document.querySelector('label[for="' + e.id + '"]')))
+                  .map(e => e.id || e.outerHTML.slice(0, 60)).join(', ')"""), "every field has a label");
+        t.eq("", page.eval("""
+                [...document.querySelectorAll('button')].filter(b => !b.textContent.trim() && !b.getAttribute('aria-label'))
+                  .map(b => b.id || b.outerHTML.slice(0, 60)).join(', ')"""), "every button has a name");
+
+        // ---- a phone-sized window: nothing wider than the screen
+        page.call("Emulation.setDeviceMetricsOverride", Map.of("width", 390, "height", 844, "deviceScaleFactor", 2, "mobile", true));
+        page.go(base);
+        page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
+        for (String tab : TABS) {
+            page.eval("document.querySelector('.tab[data-tab=\"" + tab + "\"]').click()");
+            t.eq("", page.eval("""
+                    [...document.querySelectorAll('.panel:not([hidden]) *')].filter(e => {
+                      if (e.closest('.scroll, details:not([open])')) return false;
+                      const r = e.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 2; })
+                      .slice(0, 3).map(e => e.tagName + '#' + e.id + '.' + e.className).join(', ')"""),
+                    "nothing runs off a phone screen on " + tab);
+        }
+        page.call("Emulation.clearDeviceMetricsOverride", Map.of());
+
+        // ---- no errors in the browser's console the whole time
+        t.eq(List.of(), page.errors, "no browser errors");
+    }
+
+    static Path findEdge() {
+        for (String root : new String[] {System.getenv("ProgramFiles(x86)"), System.getenv("ProgramFiles")}) {
+            if (root == null) continue;
+            Path p = Path.of(root, "Microsoft", "Edge", "Application", "msedge.exe");
+            if (Files.exists(p)) return p;
+        }
+        return null;
+    }
+
+    /** A minimal client for the browser's debugging connection (the Chrome DevTools Protocol). */
+    static final class Cdp implements WebSocket.Listener, AutoCloseable {
+        final List<String> errors = Collections.synchronizedList(new ArrayList<>());
+        private final Map<Long, CompletableFuture<Map<String, Object>>> waiting = new ConcurrentHashMap<>();
+        private final AtomicLong ids = new AtomicLong();
+        private final StringBuilder partial = new StringBuilder();
+        private WebSocket socket;
+
+        static Cdp open(Path profile) throws Exception {
+            Path portFile = profile.resolve("DevToolsActivePort");
+            for (int i = 0; i < 200 && !Files.exists(portFile); i++) Thread.sleep(100);
+            String port = Files.readAllLines(portFile).get(0).strip();
+            HttpClient http = HttpClient.newHttpClient();
+            String url = null;
+            for (int i = 0; i < 50 && url == null; i++) {
+                String json = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/json/list")).build(),
+                        HttpResponse.BodyHandlers.ofString()).body();
+                for (Map<String, Object> target : list(Json.parse(json)))
+                    if ("page".equals(target.get("type"))) url = (String) target.get("webSocketDebuggerUrl");
+                if (url == null) Thread.sleep(100);
+            }
+            Cdp cdp = new Cdp();
+            cdp.socket = http.newWebSocketBuilder().buildAsync(URI.create(url), cdp).get(10, TimeUnit.SECONDS);
+            cdp.call("Runtime.enable", Map.of());
+            cdp.call("Log.enable", Map.of());
+            cdp.call("Page.enable", Map.of());
+            return cdp;
+        }
+
+        Map<String, Object> call(String method, Map<String, Object> params) throws Exception {
+            long id = ids.incrementAndGet();
+            CompletableFuture<Map<String, Object>> reply = new CompletableFuture<>();
+            waiting.put(id, reply);
+            socket.sendText(Json.write(Map.of("id", id, "method", method, "params", params)), true).join();
+            Map<String, Object> r = reply.get(30, TimeUnit.SECONDS);
+            if (r.get("error") != null) throw new IOException(method + ": " + r.get("error"));
+            return map(r.get("result"));
+        }
+
+        /** Runs script in the page, waiting for a promise, and gives back its value. */
+        Object eval(String script) throws Exception {
+            Map<String, Object> r = call("Runtime.evaluate", Map.of("expression", script, "awaitPromise", true,
+                    "returnByValue", true, "userGesture", true));
+            if (r.get("exceptionDetails") != null)
+                throw new IOException("script failed: " + script + "\n" + r.get("exceptionDetails"));
+            Object value = map(r.get("result")).get("value");
+            return value instanceof Double d && d == Math.rint(d) ? (Object) d.longValue() : value;
+        }
+
+        void go(String url) throws Exception {
+            // Always a fresh load, even when only the part after # differs; the mark is gone once it has happened.
+            eval("window.oldPage = true");
+            call("Page.navigate", Map.of("url", "about:blank"));
+            waitFor("!window.oldPage");
+            call("Page.navigate", Map.of("url", url));
+            waitFor("document.readyState === 'complete' && location.href.startsWith(" + Json.write(url) + ")");
+        }
+
+        void waitFor(String condition) throws Exception {
+            long end = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+            while (System.nanoTime() < end) {
+                try {
+                    if (Boolean.TRUE.equals(eval("!!(" + condition + ")"))) return;
+                } catch (IOException e) {
+                    // the page may be between loads
+                }
+                Thread.sleep(50);
+            }
+            String where = "?";
+            try { where = eval("location.href + ' ' + document.readyState + ' ' + document.title").toString(); } catch (IOException e) { where = e.getMessage(); }
+            throw new IOException("timed out waiting for: " + condition + " (page: " + where + ")");
+        }
+
+        @Override
+        public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+            partial.append(data);
+            if (last) {
+                Map<String, Object> message = map(Json.parse(partial.toString()));
+                partial.setLength(0);
+                if (message.get("id") instanceof Long id) {
+                    CompletableFuture<Map<String, Object>> f = waiting.remove(id);
+                    if (f != null) f.complete(message);
+                } else note(message);
+            }
+            ws.request(1);
+            return null;
+        }
+
+        private void note(Map<String, Object> event) {
+            Map<String, Object> p = map(event.get("params"));
+            switch (String.valueOf(event.get("method"))) {
+                case "Runtime.exceptionThrown" -> errors.add("exception: " + map(p.get("exceptionDetails")));
+                case "Runtime.consoleAPICalled" -> {
+                    if ("error".equals(p.get("type"))) errors.add("console: " + p.get("args"));
+                }
+                case "Log.entryAdded" -> {
+                    Map<String, Object> entry = map(p.get("entry"));
+                    // A 400 reply is how the server explains a mistake; the page shows it, so it is not a fault.
+                    String text = String.valueOf(entry.get("text"));
+                    if ("error".equals(entry.get("level")) && !text.contains("status of 400"))
+                        errors.add("log: " + text + " " + entry.get("url"));
+                }
+                default -> { }
+            }
+        }
+
+        @Override
+        public void close() {
+            socket.sendClose(WebSocket.NORMAL_CLOSURE, "").join();
+        }
+    }
+}

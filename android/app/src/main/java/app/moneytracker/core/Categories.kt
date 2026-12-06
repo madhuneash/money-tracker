@@ -1,0 +1,123 @@
+package app.moneytracker.core
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+/** Keyword rules, the same as the laptop app. Your own rules are checked first. */
+object Categories {
+    const val TRANSFER = "Transfer"
+    const val INCOME = "Income"
+    const val OTHER = "Uncategorised"
+    const val INDIA = "Sent to India"
+    /** Money moved into savings: not spent, but taken off what carries into next month. */
+    const val SAVINGS = "Savings"
+    const val GIFT_CARDS = "Gift cards"
+
+    /** Not spending: left out of expense totals and budgets. */
+    val NOT_SPENDING = setOf(TRANSFER, INCOME, INDIA, SAVINGS, GIFT_CARDS)
+
+    val ALL = listOf(
+        "Groceries", "Eating out", "Shopping", "Electronics & home", "Transport", "Bills",
+        "Subscriptions", "Health", "Entertainment", "Cash", "Fees & interest", INDIA, SAVINGS, GIFT_CARDS,
+        INCOME, TRANSFER, OTHER)
+
+    private val BUILT_IN = linkedMapOf<String, Regex>()
+
+    private fun rule(category: String, words: String) {
+        BUILT_IN[category] = Regex("\\b($words)", RegexOption.IGNORE_CASE)
+    }
+
+    init {
+        // Order matters: "amazon prime" and "uber eats" must win over "amazon" and "uber".
+        rule(INDIA, "remitly|western union|taptap ?send|money2india|remit2india")
+        rule(INCOME, "pwr thank you")
+        rule(GIFT_CARDS, "voucherstore|perks ?at ?wor")
+        rule(TRANSFER, "payment received|payment - thank you|credit card payment|hsbc card pymt|pot transfer|transfer (to|from)")
+        rule("Fees & interest", "interest\\b|late fee|overdraft|non-sterling|annual fee")
+        rule("Subscriptions", "netflix|spotify|disney ?\\+|disney plus|amazon prime|prime video|apple\\.com/bill|youtube|icloud|google one|audible|puregym|the gym")
+        rule("Eating out", "uber ?\\*? ?eats|deliveroo|just ?eat|mcdonald|kfc\\b|greggs|costa|starbucks|pret\\b|nando|domino|pizza|restaurant|cafe\\b|subway\\b")
+        rule("Groceries", "tesco|lidl|waitrose|iceland|sainsbury|asda|aldi|morrisons|co-?op\\b|m&s food|ocado")
+        rule("Electronics & home", "argos|currys|ikea|b&q|screwfix|john lewis")
+        rule("Shopping", "amazon|amzn|ebay|primark|next\\b|tk ?maxx|temu|shein")
+        rule("Transport", "tfl\\b|trainline|uber\\b|bolt\\b|shell\\b|bp\\b|esso|petrol|parking|national rail|ringgo")
+        rule("Bills", "council tax|british gas|octopus|edf\\b|e\\.on|thames water|water\\b|virgin media|sky\\b|bt\\b|vodafone|o2\\b|ee\\b|three\\b|tv licen|insurance|rent\\b|mortgage")
+        rule("Health", "boots\\b|superdrug|pharmacy|dentist|optician|specsavers")
+        rule("Entertainment", "cinema|odeon|vue\\b|cineworld|steam\\b|playstation|xbox|ticketmaster")
+        rule("Cash", "atm\\b|cash withdrawal|cashpoint")
+    }
+
+    fun categorise(description: String, pence: Long, userRules: Map<String, String>): String {
+        val d = description.lowercase(Locale.UK)
+        // Longest of your keywords wins, so a specific rule beats a general one.
+        userRules.keys.filter { d.contains(it) }.maxByOrNull { it.length }?.let { return userRules.getValue(it) }
+        for ((category, pattern) in BUILT_IN) if (pattern.containsMatchIn(d)) return category
+        return if (pence > 0) INCOME else OTHER
+    }
+
+    private val PAYEE = Regex("^[\\p{L}&'.*-]+(?: (?!gbr?\\b)[\\p{L}&'.*-]+)?")
+    /** For these shops every branch and wording counts as the same place. */
+    private val SHOPS = Regex("\\b(tesco|lidl|waitrose|iceland|sainsbury|asda|aldi|morrisons|argos|perks ?at ?wor|voucherstore)")
+
+    /** The rule saved when "move similar payments" is on: the payee's first words, or the shop's name. */
+    fun keyOf(description: String): String {
+        val d = description.lowercase(Locale.UK)
+        SHOPS.find(d)?.let { return it.groupValues[1] }
+        val payee = PAYEE.find(d)?.value ?: return ""
+        return if (payee.length >= 3) payee else ""
+    }
+}
+
+/** A stored transaction, as the matcher needs it. */
+class Txn(
+    val id: String, val date: String, val account: String, val description: String, val pence: Long,
+    var category: String, val manual: Boolean, var pairedWith: String? = null,
+)
+
+/** Finds money that left one of your accounts and arrived in another. */
+object Transfers {
+    private const val DAYS = 4L // covers a long weekend
+    private val HINT = Regex("payment - thank you|transfer|monzo|hsbc|\\btfr\\b|card pymt|credit card|faster payment",
+        RegexOption.IGNORE_CASE)
+
+    fun match(all: Collection<Txn>) {
+        pass(all, false)
+        pass(all, true)
+    }
+
+    private fun pass(all: Collection<Txn>, oneSideKnown: Boolean) {
+        val arrivals = all.filter { it.pence > 0 && it.pairedWith == null && (if (oneSideKnown) changeable(it) else eligible(it, true)) }
+            .groupBy { it.pence }
+        val departures = all.filter { it.pence < 0 && it.pairedWith == null && (if (oneSideKnown) changeable(it) else eligible(it, false)) }
+            .sortedWith(compareBy({ it.date }, { it.id }))
+        for (out in departures) {
+            var best: Txn? = null
+            var bestGap = DAYS + 1
+            for (inn in arrivals[-out.pence].orEmpty()) {
+                if (inn.pairedWith != null || inn.account == out.account) continue
+                val related = if (oneSideKnown) out.category == Categories.TRANSFER || inn.category == Categories.TRANSFER
+                else looksLikeTransfer(out.description) || looksLikeTransfer(inn.description)
+                if (!related) continue
+                val gap = Math.abs(ChronoUnit.DAYS.between(LocalDate.parse(out.date), LocalDate.parse(inn.date)))
+                if (gap < bestGap) { best = inn; bestGap = gap }
+            }
+            val found = best ?: continue
+            out.pairedWith = found.id
+            found.pairedWith = out.id
+            out.category = Categories.TRANSFER
+            found.category = Categories.TRANSFER
+        }
+    }
+
+    private fun eligible(t: Txn, arriving: Boolean) = when {
+        t.category == Categories.TRANSFER -> true
+        t.manual -> false // a category you chose yourself is never changed
+        else -> t.category == Categories.OTHER || (arriving && t.category == Categories.INCOME)
+    }
+
+    private fun changeable(t: Txn) = t.category == Categories.TRANSFER ||
+        (!t.manual && t.category != Categories.INDIA && t.category != Categories.SAVINGS)
+
+    fun looksLikeTransfer(description: String) =
+        !description.contains("P2P") && !description.lowercase(Locale.UK).contains("pwr thank you") && HINT.containsMatchIn(description)
+}

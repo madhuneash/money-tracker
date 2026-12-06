@@ -1,0 +1,191 @@
+# Using the app
+
+[← Back to README](../README.md)
+
+Open http://localhost:8420 after [starting the app](INSTALL.md#4-start-it). The pages are listed on
+the left (along the top on a narrow window): **Overview, Spending, Transactions, Groceries, Gift
+cards, Goals & net worth, Insights** and **Import**. The month chosen at the top applies to every
+page. A red number on a page means something there is waiting for you. 🌓 switches between light
+and dark.
+
+A good first session:
+1. Import the last few months of statements for each account ([step 1](#1-import-your-bank-statements)).
+2. Look through **Transactions** and fix any categories that are wrong ([step 2](#2-check-the-categories)).
+3. Set a few budgets ([step 3](#3-set-budgets)).
+4. From then on, add bills as you shop and a new statement each month.
+
+---
+
+## 1. Import your bank statements
+
+### Statement PDFs (HSBC credit card, HSBC current account, Monzo)
+
+1. Download the statement PDF from your bank's website or app.
+2. In the dashboard open **Import → Import statement PDFs**, choose one or more PDFs and press
+   **Import**. The account is recognised from the PDF.
+3. A statement is imported only if its rows add up to its printed balances or totals. If they don't,
+   nothing is imported and you are told why.
+
+Password-protected PDFs and other banks' PDF layouts are not supported yet. Other banks work through
+CSV (below), and a new layout can be added ([how](CONFIGURATION.md#adding-another-banks-statement-pdf)).
+
+### CSV exports (any bank)
+
+1. Download a CSV of transactions from your bank's app or website.
+2. Under **Import**, choose the account (or type a new name), choose the file and press **Import**.
+3. If a card's file lists purchases as positive numbers, tick the box for that before importing.
+
+Columns are found by their headings: `Date`, a description (`Description`, `Name`, `Merchant` or
+`Details`) and `Amount`, or separate `Money in` and `Money out` (also `Paid in`/`Paid out`,
+`Credit`/`Debit`). A file with no heading row is read as date, description, amount. Dates can be
+written as 1/11/2026, 2026-11-01, 1 Nov 2026 or 1-Nov-2026. Money out should be negative.
+
+### Things to know
+
+- **Overlapping files are safe.** Payments already imported for that account are skipped.
+- **Don't import a CSV and a PDF covering the same payments**, as they may be counted twice.
+- **Paying off a credit card** from your current account is a transfer, not spending. Check it shows
+  as **Transfer**, or card spending is counted twice.
+- **Undoing a wrong import:** stop the app and copy `data\spend.db.bak` over `data\spend.db` straight
+  away. The backup holds only the previous save.
+- **Reminders:** the dashboard reminds you when an account's statement is due (a month after its last
+  payment), and weekly about bills and gift cards.
+
+## 2. Check the categories
+
+Every payment gets a category from keyword rules (Tesco → Groceries, Netflix → Subscriptions, and so
+on). In **Transactions**, each payment has a category box: pick one or type a new name and press
+Enter.
+
+- With **Also group similar payments** ticked, the payee's first words become a rule of your own. It
+  moves matching payments now and in later imports, and wins over the built-in rules. Your rules are
+  listed under **Your category rules**, where they can be removed.
+- **Group categories** puts categories one level under another (Groceries and Eating out start under
+  Food). A parent's total and budget include its subcategories.
+- Built-in rules are in the code and can be changed ([how](CONFIGURATION.md#categories-and-keyword-rules)).
+
+### Transfers between your own accounts
+
+Money leaving one of your accounts and arriving in another is marked **Transfer** automatically when
+the amounts match, the dates are within 4 days and the wording suggests a transfer. Check the
+**Matched transfers** list. To undo one, give either side a different category. **Check these**
+lists possible transfers that are still counted as spending. Moves to savings pots, and transfers to
+accounts you haven't imported, need a rule.
+
+### Money sent abroad
+
+Payments in the category **Sent to India** (Remitly, Western Union, TapTap Send, Money2India,
+Remit2India) are shown on their own and are not counted as UK spending. Put other payments in that
+category yourself. The category name and the services are set in the code
+([how](CONFIGURATION.md#categories-and-keyword-rules)).
+
+## 3. Set budgets
+
+On **Spending**, type an amount next to a category to set a monthly budget. A budget can also be set
+for a range of months, and asked for through the [assistant](ASSISTANT.md) ("cap groceries at £300 a
+month"). The dashboard and the phone warn when a category is over its budget or close to it, and when a
+budget is about to end.
+
+## 4. Add bills (item-level spending)
+
+Bills show what you bought, not just where. Every bill's items are stored, so the **Groceries** page
+can show any product month by month.
+
+### Photos of paper bills
+
+1. Under **Groceries → Photos of bills**, choose one or more JPEG or PNG photos and press **Read bills**.
+2. The text reader built into Windows reads them on this computer. The photo is deleted straight away.
+3. What happens next:
+   - **A bank payment fits** (same shop and amount, from a day before to four days after): the items are
+     added to that payment.
+   - **No bank payment yet** (the statement isn't out): the bill is added to your payments at once as
+     **"Awaiting statement"**, so the spend is counted. When you import the statement later, it is swapped
+     for the bank's payment, which takes the items. Nothing is counted twice.
+   - **Paid in cash:** saved as a cash payment.
+   - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
+     correct the lines and choose the payment.
+
+Flat, well-lit photos read best. A bill held in the hand, tilted or curled, is fine. HEIC photos are
+not supported: set your phone's camera to JPEG, or convert the photo first.
+
+### Receipts from a website
+
+Print the receipt to PDF and upload it with the bills, or copy its text and use **Or paste receipt
+text**.
+
+### Other receipt files
+
+- **Amazon:** request your order history under "Request your data" in your Amazon account, then import
+  the order history CSV under **Import → Receipts**.
+- **Any shop:** a CSV with the header `date,store,item,quantity,total`, where total is the amount paid
+  for that line.
+
+### Grocery items from memory
+
+Under **Grocery payments** you can type items from memory (price optional), or choose **Do not remember**.
+
+### Product names
+
+Till receipts shorten names. Products are grouped by name, ignoring capitals, punctuation and codes,
+and **Rename or merge** joins other spellings. A name with no familiar word in it may be looked up on
+Open Food Facts (only the product name is sent; [details](DATA-HANDLING.md#what-leaves-your-computer)).
+It is filled in by itself only when exactly one clear result fits. Otherwise **What are these products?**
+asks you, and your answer is remembered. Set `lookup=off` in your settings to send nothing.
+
+## 5. Gift cards
+
+Payments to gift card shops (built-in: VoucherStoreUK and PerksAtWork) go to the **Gift cards** page
+instead of spending, because buying a card is not spending. When you record a purchase made with a
+card, your share of the price counts as spending on that day, and the discount counts as saving. A
+card is assumed to have been bought at 20% off until you enter its real value (PerksAtWork cards are
+full price).
+
+**Screenshots:** under **Gift cards**, choose a PNG or JPEG screenshot of a card or a purchase history
+and press **Read screenshot**. Only the shop, amount, date and order number you confirm are kept. The
+image is deleted straight away, and card numbers and PINs are never stored. Each card is matched to
+its payment by date. Cards dated after your latest statement wait under **Waiting for the next
+statement** and are saved by themselves when the payment is imported.
+
+## 6. Savings, goals and net worth
+
+- **Current savings** (Overview) is income less UK spending, money sent abroad and unused gift card
+  money, up to the latest day every account in use is imported to. Hover over it to see the sum. It is
+  not a bank balance.
+- **Money carried forward:** what was left over in earlier months is shown on each month.
+- **Goals & net worth:** figures you type in yourself. Nothing is read from your banks for them, and
+  they are never given to the language model.
+- **Insights → Review this month:** budgets exceeded, categories well above your last three months,
+  fees, frequent payees, and regular payments that rose. The app works out every figure. The local
+  model only adds suggestions, and any suggestion that contains a number is dropped. It is not
+  financial advice.
+
+## 7. Ask questions
+
+Type a question on **Insights**, such as "groceries by month this year" or "how much at Tesco since
+June". A model on your own computer turns the question into a filter, and the app does the adding up,
+so figures come from your data and not from the model. This needs a [local model](ASSISTANT.md).
+
+## 8. Your database
+
+`data\spend.db` is an ordinary SQLite file. You can open it with any SQLite tool (stop the app first,
+or open it read-only). See [HOW-IT-WORKS.md](HOW-IT-WORKS.md#database) for the tables.
+
+## 9. Useful commands
+
+```powershell
+# Print the shape of a statement PDF, with letters and digits replaced (for adding a layout)
+java -jar spend.jar pdf-layout "C:\path\to\statement.pdf"
+
+# Print the structure of an unknown JSON or CSV export, without its values
+java -jar spend.jar describe "C:\path\to\export.json"
+
+# Forget all paired phones
+java -jar spend.jar phone-link --forget
+
+# Check whether Enable Banking lists your banks (for a possible automatic bank feed later).
+# Needs a free Enable Banking sandbox application and its private key, kept outside this folder.
+java -jar spend.jar check-banks YOUR_APPLICATION_ID C:\path\to\YOUR_APPLICATION_ID.pem
+```
+
+Run these with Java 25 (or use `.\start.ps1 pdf-layout "..."`). Read their output before sharing it
+with anyone.

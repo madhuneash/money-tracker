@@ -1,0 +1,1481 @@
+package spend;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPairGenerator;
+import java.time.LocalDate;
+import java.util.*;
+
+/** Plain-Java tests using made-up data only. */
+public final class SpendTest {
+    private static int checks;
+
+    private static void eq(Object expected, Object actual, String what) {
+        checks++;
+        if (!Objects.equals(expected, actual))
+            throw new AssertionError(what + ": expected " + expected + " but was " + actual);
+    }
+
+    public static void main(String[] args) throws Exception {
+        // Read once by Java's HTTP client. The phone-link test pins the certificate instead of checking a name.
+        System.setProperty("jdk.internal.httpclient.disableHostnameVerification", "true");
+        Path dir = Files.createTempDirectory("spend-test");
+        Store store = new Store(dir.resolve("spend.db"));
+
+        String monzo = """
+                Transaction ID,Date,Name,Amount,Description
+                tx1,03/11/2026,Tesco,-23.40,"TESCO STORES, 123"
+                tx2,04/11/2026,Netflix,-10.99,NETFLIX
+                tx3,05/11/2026,Employer,1000.00,SALARY
+                tx4,06/11/2026,Tesco,3.40,refund
+                """;
+        eq(4, store.add("Monzo", Csv.parse(monzo, false)), "Monzo import");
+        eq(0, store.add("Monzo", Csv.parse(monzo, false)), "re-import adds nothing");
+
+        String hsbc = "10/11/2026,LIDL GB LONDON,-12.00\n10/11/2026,LIDL GB LONDON,-12.00\n"
+                + "11/11/2026,PAYMENT - THANK YOU,500.00\n12/11/2026,CARD 4111 1111 1111 1111 SHOP,\"-1,200.50\"\n";
+        eq(4, store.add("HSBC debit", Csv.parse(hsbc, false)), "same-day duplicates are both kept");
+        eq(0, store.add("HSBC debit", Csv.parse(hsbc, false)), "HSBC re-import adds nothing");
+        eq(false, raw(dir.resolve("spend.db")).contains("4111"), "card number is not stored");
+
+        Map<String, Object> s = store.summary("2026-11");
+        eq(2000L + 1099 + 2400 + 120050, s.get("total"), "total excludes transfer and nets refund");
+        eq(100000L, s.get("income"), "income");
+
+        eq(-500L, Csv.parse("01/11/2026,SHOP,5.00\n", true).get(0).pence(), "flipped sign");
+        eq(-725L, Csv.parse("Date,Description,Paid out,Paid in\n2026-11-01,X,7.25,\n", false).get(0).pence(), "split columns");
+
+        eq("Eating out", Categories.categorise("UBER EATS", -1, Map.of()), "Uber Eats");
+        eq("Transport", Categories.categorise("UBER TRIP", -1, Map.of()), "Uber");
+        eq("Subscriptions", Categories.categorise("Amazon Prime", -1, Map.of()), "Prime");
+        eq("Shopping", Categories.categorise("AMZN Mktp", -1, Map.of()), "Amazon");
+
+        List<?> txns = (List<?>) s.get("transactions");
+        String id = (String) ((Map<?, ?>) txns.get(0)).get("id");
+        store.setCategory(id, "Shopping", "shop");
+        store.setBudget("Groceries", 5000);
+        Store reloaded = new Store(dir.resolve("spend.db"));
+        eq(Json.write(store.summary("2026-11")), Json.write(reloaded.summary("2026-11")), "survives restart");
+
+        for (String m : List.of("08", "09", "10"))
+            reloaded.add("Monzo", Csv.parse("04/" + m + "/2026,Spotify,-11.99\n", false));
+        eq(1, ((List<?>) reloaded.summary("2026-10").get("recurring")).size(), "monthly payment found");
+
+        String amazon = """
+                Order ID,Order Date,Currency,Total Owed,Quantity,Product Name,Order Status,Shipping Address
+                A1,2026-05-02T10:00:00Z,GBP,10.00,2,USB cable,Closed,1 Secret Street
+                A2,2026-06-03T10:00:00Z,GBP,6.50,1,USB cable,Closed,1 Secret Street
+                A3,2026-06-04T10:00:00Z,GBP,9.00,1,Lamp,Cancelled,1 Secret Street
+                """;
+        eq(2, reloaded.addItems(Receipts.amazon(amazon)), "Amazon items");
+        eq(0, reloaded.addItems(Receipts.amazon(amazon)), "Amazon re-import");
+        eq(false, raw(dir.resolve("spend.db")).contains("Secret"), "address dropped");
+        Map<?, ?> bought = (Map<?, ?>) ((List<?>) reloaded.summary("2026-06").get("items")).get(0);
+        eq(650L, bought.get("unit"), "unit price");
+        eq(500L, bought.get("previousUnit"), "earlier unit price");
+        eq(0L, reloaded.summary("2026-06").get("total"), "items do not add to bank spend");
+        eq(1, reloaded.addItems(Receipts.simple("date,store,item,quantity,total\n01/06/2026,Lidl,Milk,2,3.10\n")),
+                "simple receipt");
+        eq(3L, new Database(dir.resolve("spend.db")).number("SELECT COUNT(*) FROM receipt_items"),
+                "items saved");
+        eq(2, ((List<?>) new Store(dir.resolve("spend.db")).summary("2026-06").get("items")).size(), "items reload");
+        eq("$.a[].price : number", Describe.of("{\"a\":[{\"price\":9876},{\"price\":1}]}"), "JSON layout only");
+        eq("CSV without a header row: 3 columns, 1 rows", Describe.of("01/11/2026,SECRET,-1.00\n"), "no data shown");
+
+        Path pdf = dir.resolve("made-up.pdf");
+        try (var document = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            var page = new org.apache.pdfbox.pdmodel.PDPage();
+            document.addPage(page);
+            try (var content = new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
+                content.beginText();
+                content.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                        org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 12);
+                content.newLineAtOffset(50, 700);
+                content.showText("03 Nov 26 Secretshop London 41.27");
+                content.endText();
+            }
+            document.protect(new org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy(
+                    "owner-test", "user-test", new org.apache.pdfbox.pdmodel.encryption.AccessPermission()));
+            document.save(pdf.toFile());
+        }
+        eq("99 Nov 99 Xxxxxxxxxx Xxxxxx 99.99", PdfText.mask(PdfText.text(pdf, "user-test")).strip(),
+                "protected PDF read and masked");
+
+        String statement = """
+                Previous Balance 100.00
+                New Balance £110.50
+                03 Sep 26 01 Sep 26 ))) MADEUP SHOP              TOWN 12.50
+                04 Sep 26 03 Sep 26 PAYMENT - THANK YOU 100.00CR
+                05 Sep 26 04 Sep 26 OVERSEAS SHOP
+                EUR 110.00 @ 1.1000
+                1,100.00
+                06 Sep 26 05 Sep 26 REFUND SHOP 1,002.00CR
+                """;
+        var card = HsbcCard.parse(statement);
+        eq(4, card.size(), "statement rows");
+        eq(-1250L, card.get(0).pence(), "purchase");
+        eq("MADEUP SHOP TOWN", card.get(0).description(), "contactless mark removed");
+        eq("2026-09-01", card.get(0).date().toString(), "transaction date used");
+        eq(10000L, card.get(1).pence(), "CR is money in");
+        eq(-110000L, card.get(2).pence(), "amount on a later line");
+        String message = "";
+        try {
+            HsbcCard.parse(statement.replace("12.50", "13.50"));
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq("Statement not imported: the rows do not add up to the new balance (out by £1.00).", message,
+                "mismatch rejected");
+
+        String current = """
+                Opening Balance £100.0 0
+                Date Payment type and details £ Paid out £ Paid in £ Balance
+                .
+                02 Feb 26 DD MADEUP ENERGY
+                REF 10.00
+                ))) MADEUP SHOP
+                TOWN 5.00 85.00
+                03 Feb 26 CR MADEUP PAYER 20.00 105.00
+                BALANCE CARRIED FORWARD 105.00
+                Page footer 1.00
+                Date Payment type and details £ Paid out £ Paid in £ Balance
+                BALANCE BROUGHT FORWARD 105.00
+                04 Feb 26 ATM CASH MADEUP
+                BANK@10:00 200.00 95.00 D
+                05 Feb 26 BALANCE CARRIED FORWARD 95.00 D
+                """;
+        eq(true, HsbcCurrent.matches(current), "current account detected");
+        eq(false, HsbcCurrent.matches(statement), "card not mistaken for current account");
+        var debit = HsbcCurrent.parse(current);
+        eq(4, debit.size(), "current account rows");
+        eq(-500L, debit.get(1).pence(), "second row of a day");
+        eq("2026-02-02", debit.get(1).date().toString(), "date carried down");
+        eq(2000L, debit.get(2).pence(), "CR is paid in");
+        eq("ATM CASH MADEUP BANK@10:00", debit.get(3).description(), "cash keeps its code");
+        message = "";
+        try {
+            HsbcCurrent.parse(current.replace("CR MADEUP PAYER", "BP MADEUP PAYER"));
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq("Statement not imported: the rows do not match the printed balance around 2026-02-03 (out by £40.00).",
+                message, "wrong direction rejected");
+
+        String monzoPdf = """
+                Total outgoings
+                -£30.00
+                Total deposits +£50.00
+                Date Description (GBP) Amount (GBP) Balance
+                MADEUP PERSON (Faster Payments) Reference:
+                05/03/2026 50.00 70.00
+                Dinner
+                MADEUP CAFE TOWN GBR
+                04/03/2026 Amount: GBP -10.00. Conversion rate: -10.00 20.00
+                1.000000.
+                MADEUP BANK PAYMENT (Faster
+                03/03/2026 -15.00 30.00
+                Payments)
+                02/03/2026 MADEUP SHOP GBR -5.00 45.00
+                Monzo Bank Limited (https://monzo.com) is a company
+                Registered office
+                """;
+        eq(true, MonzoStatement.matches(monzoPdf), "Monzo detected");
+        var mz = MonzoStatement.parse(monzoPdf);
+        eq(4, mz.size(), "Monzo rows");
+        eq("MADEUP PERSON (Faster Payments) Reference: Dinner", mz.get(0).description(), "reference kept");
+        eq("MADEUP CAFE TOWN GBR", mz.get(1).description(), "currency note removed");
+        eq(-1000L, mz.get(1).pence(), "Monzo amount");
+        eq("MADEUP BANK PAYMENT (Faster Payments)", mz.get(2).description(), "wrapped bracket");
+        eq("MADEUP SHOP GBR", mz.get(3).description(), "single line row");
+        for (String broken : List.of(monzoPdf.replace("-5.00 45.00", "-6.00 45.00"),
+                monzoPdf.replace("02/03/2026 MADEUP SHOP GBR -5.00 45.00", ""))) {
+            message = "";
+            try {
+                MonzoStatement.parse(broken);
+            } catch (IllegalArgumentException e) {
+                message = e.getMessage();
+            }
+            eq(true, message.startsWith("Statement not imported"), "bad or missing row rejected");
+        }
+
+        Store moves = new Store(dir.resolve("moves.db"));
+        moves.add("HSBC debit", Csv.parse("""
+                01/04/2026,MADEUP BANK CARD PYMT HSBC,-300.00
+                02/04/2026,TESCO STORES,-25.00
+                05/04/2026,MONZO MADEUP,-40.00
+                """, false));
+        moves.add("HSBC Rewards credit card", Csv.parse("03/04/2026,PAYMENT RECEIVED,300.00\n", false));
+        moves.add("Monzo", Csv.parse("""
+                06/04/2026,MADEUP NAME (Faster Payments),40.00
+                02/04/2026,Friend (P2P Payment),25.00
+                20/04/2026,MADEUP SHOP,-9.00
+                """, false));
+        Map<String, Object> april = moves.summary("2026-04");
+        eq(2, ((List<?>) april.get("transfers")).size(), "two transfers matched");
+        eq(3400L, april.get("total"), "transfers not counted as spend");
+        eq(2500L, april.get("income"), "payment from a friend stays income");
+
+        Query q = Query.fromReply("```json\n{\"from\":\"2026-04-01\",\"to\":\"2026-04-30\","
+                + "\"categories\":[\"Groceries\"],\"direction\":\"spent\",\"groupBy\":\"month\"}\n```", Categories.ALL);
+        eq(2500L, moves.find(q).get("total"), "question total");
+        eq(900L, moves.find(Query.fromReply("{\"words\":[\"Madeup Shop\"]}", Categories.ALL)).get("total"), "search by shop");
+        for (String bad : List.of("no idea", "{\"categories\":[\"Nonsense\"]}", "{\"unsupported\":\"x\"}")) {
+            message = "";
+            try {
+                Query.fromReply(bad, Categories.ALL);
+            } catch (IllegalArgumentException e) {
+                message = e.getMessage();
+            }
+            eq(false, message.isEmpty(), "bad reply refused");
+        }
+        String sent = Assistant.prompt("spend on card 4111 1111 1111 1111", java.time.LocalDate.of(2026, 4, 30), Categories.ALL);
+        eq(false, sent.contains("4111"), "numbers masked in the question");
+        eq(false, sent.contains("MADEUP"), "no spending data in the prompt");
+        App.model = prompt -> "{\"categories\":[\"Groceries\"]}";
+
+        Files.writeString(dir.resolve("old.json"), """
+                {"transactions":[{"id":"a","date":"2026-01-05","account":"Monzo","description":"MADEUP",
+                "pence":-250,"category":"Health","manual":true}],"rules":{"madeup":"Health"},
+                "budgets":{"Health":900}}""");
+        String moved = Json.write(new Store(dir.resolve("old.db")).summary("2026-01"));
+        eq(true, moved.contains("\"total\":250") && moved.contains("\"budget\":900"), "JSON data migrated");
+        eq(moved, Json.write(new Store(dir.resolve("old.db")).summary("2026-01")), "read back from SQLite");
+        eq(true, Files.exists(dir.resolve("old.json")), "JSON kept");
+
+        Store own = new Store(dir.resolve("own.db"));
+        own.add("Monzo", Csv.parse("""
+                01/05/2026,MADEUP GYM 123 LEEDS,-20.00
+                08/05/2026,MADEUP GYM 456 YORK,-21.00
+                09/05/2026,OTHER PLACE,-5.00
+                """, false));
+        eq("madeup gym", Store.merchantKey("MADEUP GYM 123 LEEDS"), "payee key");
+        eq("tesco", Store.merchantKey("TESCO GBR"), "country code dropped");
+        String first = (String) ((Map<?, ?>) ((List<?>) own.summary("2026-05").get("transactions")).get(2)).get("id");
+        Map<String, Object> done = own.setCategory(first, "Fitness  club", own.merchantKeyOf(first));
+        eq("Fitness club", done.get("category"), "new category");
+        eq(1L, done.get("others"), "similar payment grouped");
+        own.add("Monzo", Csv.parse("15/05/2026,MADEUP GYM 789,-22.00\n", false));
+        Store again = new Store(dir.resolve("own.db"));
+        eq(true, again.categories().contains("Fitness club"), "category saved");
+        eq(6300L, again.find(Query.fromReply("{\"categories\":[\"Fitness club\"]}", again.categories()))
+                .get("total"), "later import joins the group");
+        eq("Fitness club", again.setCategory(first, "fitness CLUB", "").get("category"), "no duplicate by capitals");
+        message = "";
+        try {
+            again.setCategory(first, "<b>", "");
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq(false, message.isEmpty(), "unsafe name refused");
+        again.removeRule("madeup gym");
+        eq(2000L, again.find(Query.fromReply("{\"categories\":[\"Fitness club\"]}", again.categories()))
+                .get("total"), "removing a rule releases the others");
+
+        // Subcategories, merchants, views and undoing an import.
+        Store tree = new Store(dir.resolve("tree.db"));
+        tree.add("Monzo", Csv.parse("01/06/2026,TESCO STORES 1,-10.00\n02/06/2026,Tesco Express,-5.00\n", false),
+                "csv", "first.csv");
+        tree.add("Monzo", Csv.parse("03/06/2026,DELIVEROO,-7.00\n", false), "csv", "second.csv");
+        tree.setBudget("Food", 2000);
+        Map<String, Object> june = tree.summary("2026-06");
+        Map<?, ?> food = (Map<?, ?>) ((List<?>) june.get("categories")).get(0);
+        eq("Food", food.get("name"), "parent listed first");
+        eq(2200L, food.get("pence"), "parent includes subcategories");
+        eq(2200L, tree.find(Query.fromReply("{\"categories\":[\"Food\"]}", tree.categories())).get("total"),
+                "question on a parent");
+        Database look = new Database(dir.resolve("tree.db"));
+        eq(1500L, look.number("SELECT pence FROM spend_by_merchant_month WHERE merchant = 'Tesco'"),
+                "one merchant for both spellings");
+        eq(1500L, look.number("SELECT pence FROM spend_by_category_month WHERE category = 'Groceries'"), "view");
+        for (String[] bad : new String[][]{{"Food", "Shopping"}, {"Shopping", "Groceries"}, {"Income", "Food"},
+                {"Bills", "Bills"}}) {
+            message = "";
+            try {
+                tree.setParent(bad[0], bad[1]);
+            } catch (IllegalArgumentException e) {
+                message = e.getMessage();
+            }
+            eq(false, message.isEmpty(), "bad grouping refused " + bad[0]);
+        }
+        tree.setParent("Shopping", "Home life");
+        tree.setParent("Eating out", "");
+        List<?> imports = (List<?>) june.get("imports");
+        eq(2, imports.size(), "imports recorded");
+        tree.removeImport((Long) ((Map<?, ?>) imports.get(0)).get("id"));
+        eq(1500L, tree.summary("2026-06").get("total"), "import removed");
+
+        // The first SQLite layout is moved into the new one.
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("v1.db"));
+             var sql = c.createStatement()) {
+            for (String statementSql : List.of(
+                    "CREATE TABLE transactions (id TEXT, date TEXT, account TEXT, description TEXT, pence INTEGER, "
+                            + "category TEXT, manual INTEGER)",
+                    "CREATE TABLE items (id TEXT, date TEXT, store TEXT, name TEXT, quantity INTEGER, pence INTEGER)",
+                    "CREATE TABLE rules (keyword TEXT, category TEXT)",
+                    "CREATE TABLE budgets (category TEXT, pence INTEGER)",
+                    "INSERT INTO transactions VALUES ('a', '2026-01-05', 'Monzo', 'MADEUP', -250, 'Pets', 1)",
+                    "INSERT INTO items VALUES ('i', '2026-01-05', 'Lidl', 'Milk', 1, 150)",
+                    "INSERT INTO rules VALUES ('madeup', 'Pets')",
+                    "INSERT INTO budgets VALUES ('Pets', 900)",
+                    "PRAGMA user_version = 1"))
+                sql.execute(statementSql);
+        }
+        String upgraded = Json.write(new Store(dir.resolve("v1.db")).summary("2026-01"));
+        eq(true, upgraded.contains("\"total\":250") && upgraded.contains("\"budget\":900")
+                && upgraded.contains("\"Milk\"") && upgraded.contains("\"Pets\""), "first layout migrated");
+        eq(true, Files.exists(dir.resolve("v1.db.v1.bak")), "old database kept");
+        eq(upgraded, Json.write(new Store(dir.resolve("v1.db")).summary("2026-01")), "migrates only once");
+
+        // A refund and a transfer in without the CR code, told apart by their column.
+        byte[] columns;
+        try (var document = new org.apache.pdfbox.pdmodel.PDDocument();
+             var bytes = new java.io.ByteArrayOutputStream()) {
+            var page = new org.apache.pdfbox.pdmodel.PDPage();
+            document.addPage(page);
+            var font = new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                    org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA);
+            try (var content = new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
+                // Each line: text at x positions 40, 320 (paid out), 400 (paid in), 480 (balance).
+                String[][] lines = {
+                        {"Opening Balance 100.00", "", "", ""},
+                        {"Date Payment type and details", "£ Paid out", "£ Paid in", "£ Balance"},
+                        {"02 Feb 26 VIS MADEUP SHOP", "30.00", "", ""},
+                        {"VIS MADEUP SHOP REFUND", "", "5.87", ""},
+                        {"TFR MADEUP SAVINGS", "", "4,000.00", "4,075.87"},
+                        {"BALANCE CARRIED FORWARD", "", "", "4,075.87"}};
+                float[] x = {40, 320, 400, 480};
+                for (int line = 0; line < lines.length; line++)
+                    for (int column = 0; column < x.length; column++) {
+                        if (lines[line][column].isEmpty()) continue;
+                        content.beginText();
+                        content.setFont(font, 9);
+                        content.newLineAtOffset(x[column], 700 - 20 * line);
+                        content.showText(lines[line][column]);
+                        content.endText();
+                    }
+            }
+            document.save(bytes);
+            columns = bytes.toByteArray();
+        }
+        var byColumn = HsbcCurrent.parse(PdfText.textWithPaidIn(columns));
+        eq(List.of(-3000L, 587L, 400000L), byColumn.stream().map(Csv.Row::pence).toList(), "columns decide direction");
+
+        Store merged = new Store(dir.resolve("merged.db"));
+        merged.add("HSBC debit", Csv.parse("""
+                02/07/2026,MADEUP INSURANCE CARDCO,-400.00
+                03/07/2026,SOMEONE SAVINGS,-900.00
+                10/08/2026,TESCO,-10.00
+                """, false));
+        merged.add("HSBC Rewards credit card", Csv.parse("""
+                06/07/2026,PAYMENT - THANK YOU,400.00
+                07/07/2026,MADEUP SHOP,-30.00
+                """, false));
+        merged.add("Monzo", Csv.parse("05/07/2026,SOMEONE,900.00\n", false));
+        Map<String, Object> all = merged.summary("2026-07");
+        List<?> monthly = (List<?>) all.get("overview");
+        eq(2, monthly.size(), "one row per month");
+        Map<?, ?> july = (Map<?, ?>) monthly.get(1);
+        eq(93000L, july.get("spent"), "card bill not counted twice, though predicted as a bill");
+        eq(40000L, july.get("moved"), "card bill shown as moved");
+        eq(false, ((Map<?, ?>) ((Map<?, ?>) monthly.get(0)).get("accounts")).containsKey("Monzo"),
+                "missing account shows as missing");
+        List<?> suspects = (List<?>) all.get("suspects");
+        eq(2, suspects.size(), "mirrored amounts listed for checking");
+        merged.setCategory((String) ((Map<?, ?>) suspects.get(0)).get("id"), "Transfer", "");
+        Map<String, Object> after = merged.summary("2026-07");
+        eq(3000L, after.get("total"), "marking one side settles both");
+        eq(0, ((List<?>) after.get("suspects")).size(), "nothing left to check");
+
+        Store worth = new Store(dir.resolve("worth.db"));
+        worth.setBalance("Madeup savings", "asset", 100000);
+        worth.setBalance("madeup SAVINGS", "asset", 120000);
+        worth.setBalance("Loan", "liability", 50000);
+        worth.setGoal("Holiday", 200000, 50000, "2027-06-01");
+        Map<String, Object> kept = new Store(dir.resolve("worth.db")).summary("");
+        eq(2, ((List<?>) kept.get("balances")).size(), "same name updates, not duplicates");
+        eq(1, ((List<?>) kept.get("goals")).size(), "goal kept");
+        for (Callable bad : new Callable[]{() -> worth.setBalance("X", "other", 1),
+                () -> worth.setBalance("", "asset", 1), () -> worth.setBalance("X", "asset", -1),
+                () -> worth.setGoal("X", 0, 0, ""), () -> worth.removeGoal("Nothing")}) {
+            message = "";
+            try {
+                bad.run();
+            } catch (IllegalArgumentException e) {
+                message = e.getMessage();
+            }
+            eq(false, message.isEmpty(), "bad balance or goal refused");
+        }
+        worth.removeBalance("Loan");
+        worth.removeGoal("holiday");
+        eq(0, ((List<?>) worth.summary("").get("goals")).size(), "goal removed");
+
+        Store saver = new Store(dir.resolve("saver.db"));
+        StringBuilder csv = new StringBuilder();
+        for (String m : List.of("01", "02", "03"))
+            csv.append("02/" + m + "/2026,Netflix,-10.99\n05/" + m + "/2026,DELIVEROO,-30.00\n");
+        csv.append("02/04/2026,Netflix,-12.99\n10/04/2026,MADEUP OVERDRAFT FEE,-8.00\n");
+        for (int day = 11; day < 16; day++) csv.append(day + "/04/2026,DELIVEROO,-25.00\n");
+        saver.add("Monzo", Csv.parse(csv.toString(), false));
+        saver.setBudget("Eating out", 5000);
+        String text = Json.write(saver.facts("2026-04"));
+        for (String part : List.of("over budget: £125.00 against £50.00", "above your recent monthly average of £30.00",
+                "£8.00 in fees", "5 times, £125.00", "rose from £10.99 to £12.99"))
+            eq(true, text.contains(part), "fact: " + part);
+        Map<String, Object> reviewed = Advice.review(saver, "2026-04", prompt -> "{\"overview\":\"Start with takeaways.\","
+                + "\"tips\":[{\"fact\":1,\"tip\":\"Cook at home more.\"},{\"fact\":2,\"tip\":\"Save £50 now.\"},"
+                + "{\"fact\":99,\"tip\":\"Nothing.\"}]}");
+        List<?> reviewedFacts = (List<?>) reviewed.get("facts");
+        eq("Cook at home more.", ((Map<?, ?>) reviewedFacts.get(0)).get("tip"), "tip attached");
+        eq(null, ((Map<?, ?>) reviewedFacts.get(1)).get("tip"), "tip with a figure dropped");
+        eq("Start with takeaways.", reviewed.get("overview"), "overview");
+        Map<String, Object> without = Advice.review(saver, "2026-04", prompt -> {
+            throw new IllegalArgumentException("model off.");
+        });
+        eq("No suggestions: model off.", without.get("note"), "facts shown without the model");
+        eq(false, ((List<?>) without.get("facts")).isEmpty(), "facts kept");
+
+        Store points = new Store(dir.resolve("points.db"));
+        points.add("HSBC debit", Csv.parse("""
+                01/05/2026,HSBC UK PWR Thank You,25.00
+                02/05/2026,VoucherStoreUK Hemel Hempste,-100.00
+                03/05/2026,HSBC MADEUP THING 12,-7.00
+                """, false));
+        Map<String, Object> may = points.summary("2026-05");
+        eq(2500L, may.get("income"), "reward points are income");
+        eq(700L, may.get("total"), "buying a voucher is not yet spending");
+        eq(true, Json.write(may).contains("Gift cards"), "gift card category");
+        List<?> unsure = (List<?>) may.get("suspects");
+        eq(1, unsure.size(), "recognised cases are not asked about");
+        eq("hsbc madeup thing", ((Map<?, ?>) unsure.get(0)).get("match"), "narrow match text");
+        points.setCategory((String) ((Map<?, ?>) unsure.get(0)).get("id"), "Shopping", "hsbc madeup thing");
+        eq(0, ((List<?>) points.summary("2026-05").get("suspects")).size(), "expense choice settles it");
+
+        Map<?, ?> voucher = (Map<?, ?>) ((List<?>) points.summary("2026-05").get("giftCards")).get(0);
+        String voucherId = (String) voucher.get("id");
+        eq(12500L, voucher.get("face"), "value assumed at 20% off");
+        eq(true, voucher.get("assumed"), "marked as assumed");
+        points.useGiftCard(voucherId, "2026-06-10", "Kettle, Argos", 5000, "Electronics & home");
+        Map<String, Object> june2 = points.summary("2026-06");
+        eq(4000L, june2.get("total"), "use counts what it really cost");
+        voucher = (Map<?, ?>) ((List<?>) june2.get("giftCards")).get(0);
+        eq(7500L, voucher.get("left"), "balance left");
+        eq(1000L, voucher.get("saved"), "saving on the purchase");
+        for (Callable bad : new Callable[]{
+                () -> points.useGiftCard(voucherId, "2026-06-11", "TV", 999999, "Shopping"),
+                () -> points.useGiftCard(voucherId, "2026-04-01", "Early", 100, "Shopping"),
+                () -> points.useGiftCard(voucherId, "2026-06-11", "Odd", 100, "Income"),
+                () -> points.setGiftCard(voucherId, 20000, ""),
+                () -> points.setCategory(voucherId, "Shopping", "")}) {
+            message = "";
+            try {
+                bad.run();
+            } catch (IllegalArgumentException e) {
+                message = e.getMessage();
+            }
+            eq(false, message.isEmpty(), "bad gift voucher action refused");
+        }
+        points.useGiftCard(voucherId, "2026-06-12", "Toaster, Currys", 7500, "Electronics & home");
+        Store reopened = new Store(dir.resolve("points.db"));
+        eq(10000L, reopened.summary("2026-06").get("total"), "whole card costs exactly what was paid");
+        voucher = (Map<?, ?>) ((List<?>) reopened.summary("2026-06").get("giftCards")).get(0);
+        eq(0L, voucher.get("left"), "voucher used up");
+        eq(2500L, voucher.get("saved"), "total saved");
+        reopened.undoGiftUse((String) ((Map<?, ?>) ((List<?>) voucher.get("uses")).get(1)).get("id"));
+        eq(4000L, reopened.summary("2026-06").get("total"), "undo removes the spend");
+
+        Store edit = new Store(dir.resolve("edit.db"));
+        edit.add("Monzo", Csv.parse("01/05/2026,MADEUP CLUB,-9.00\n02/05/2026,OTHER VENUE,-4.00\n", false));
+        String clubId = (String) ((Map<?, ?>) ((List<?>) edit.summary("2026-05").get("transactions")).get(1)).get("id");
+        edit.setCategory(clubId, "Entertainment", "madeup club");
+        edit.changeRule("madeup club", "other venue", "Health");
+        String changedRules = Json.write(edit.summary("2026-05").get("rules"));
+        eq(true, changedRules.contains("other venue") && changedRules.contains("Health") && !changedRules.contains("madeup club"),
+                "rule changed");
+        eq(400L, edit.find(Query.fromReply("{\"categories\":[\"Health\"]}", edit.categories())).get("total"),
+                "changed rule applies");
+        message = "";
+        try {
+            edit.changeRule("no such rule", "abc", "Health");
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq("Unknown rule.", message, "unknown rule refused");
+
+        Store abroad = new Store(dir.resolve("abroad.db"));
+        abroad.add("HSBC debit", Csv.parse("""
+                01/05/2026,EMPLOYER PAY,3000.00
+                02/05/2026,REMITLY MADEUP,-500.00
+                03/05/2026,MADEUP SENDER,-200.00
+                04/05/2026,TESCO,-50.00
+                """, false));
+        String senderId = (String) ((Map<?, ?>) ((List<?>) abroad.summary("2026-05").get("transactions")).get(1))
+                .get("id");
+        abroad.setCategory(senderId, "Sent to India", "madeup sender");
+        Map<?, ?> row = (Map<?, ?>) ((List<?>) abroad.summary("2026-05").get("overview")).get(0);
+        eq(70000L, row.get("india"), "money sent to India");
+        eq(5000L, row.get("spent"), "India is not UK expense");
+        eq(300000L, row.get("income"), "income unchanged");
+        eq(0L, row.get("moved"), "India is not an own-account transfer");
+        eq(70000L, abroad.find(Query.fromReply("{\"categories\":[\"Sent to India\"]}", abroad.categories()))
+                .get("total"), "asking about India");
+
+        Store same = new Store(dir.resolve("same.db"));
+        same.add("Monzo", Csv.parse("""
+                01/05/2026,TESCO EXPRESS LEEDS,-3.00
+                02/05/2026,TESCO STORES YORK,-4.00
+                03/05/2026,Tesco,-5.00
+                04/05/2026,IAP WWW.PERKSATWORK.COM LONDON LND,-80.00
+                """, false));
+        Map<String, Object> start = same.summary("2026-05");
+        eq(1, ((List<?>) start.get("giftCards")).size(), "PerksAtWork is a gift card");
+        eq(1200L, start.get("total"), "gift card purchase not yet spending");
+        List<?> rows = (List<?>) start.get("transactions");
+        String stores = (String) ((Map<?, ?>) rows.get(2)).get("id"), plain = (String) ((Map<?, ?>) rows.get(1)).get("id");
+        same.setCategory(stores, "Household", "tesco stores"); // a hand choice and a narrow rule
+        eq("tesco", same.merchantKeyOf(plain), "shop name groups all branches");
+        eq(2L, same.setCategory(plain, "Work lunches", same.merchantKeyOf(plain)).get("others"),
+                "every similar payment follows");
+        eq(1200L, same.find(Query.fromReply("{\"categories\":[\"Work lunches\"]}", same.categories())).get("total"),
+                "including ones set earlier");
+
+        Map<String, Object> read = Screenshot.details("Currys eGift Card\nValue £125.00\nPay £100\n"
+                + "Card 6339 1234 5678 9012 345\nPIN 4821");
+        eq("Currys", read.get("shop"), "shop from text");
+        eq(List.of(12500L, 10000L), read.get("amounts"), "only pound amounts");
+        eq(false, Json.write(read).contains("6339") || Json.write(read).contains("4821"), "no card number or PIN kept");
+
+        eq(List.of(10000L, 2500L, 750L), Screenshot.details("Card value EIOO.OO f25 E7.50 Ell Illness").get("amounts"),
+                "misread pound signs and digits");
+        eq(List.of(10000L), Screenshot.details("Card value El 00.00").get("amounts"), "split leading one");
+        eq(List.of(1900L), Screenshot.details("El 9.00").get("amounts"), "split before one digit");
+
+        // A made-up screenshot through the real Windows text reader.
+        var picture = new java.awt.image.BufferedImage(900, 400, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var g = picture.createGraphics();
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(0, 0, 900, 400);
+        g.setColor(java.awt.Color.BLACK);
+        g.setFont(new java.awt.Font("Arial", java.awt.Font.PLAIN, 48));
+        g.drawString("Argos Gift Card", 60, 100);
+        g.drawString("Card value £50.00", 60, 200);
+        g.dispose();
+        var png = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(picture, "png", png);
+        Map<String, Object> scanned = Screenshot.read(png.toByteArray());
+        eq("Argos", scanned.get("shop"), "shop read from the image");
+        eq(List.of(5000L), scanned.get("amounts"), "value read from the image");
+        message = "";
+        try {
+            Screenshot.read("not an image at all".getBytes());
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq("Choose a PNG or JPEG screenshot.", message, "other files refused");
+
+        // A made-up purchase history, laid out like the real one: light text on a dark background.
+        var history = new java.awt.image.BufferedImage(720, 900, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var h = history.createGraphics();
+        h.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        String[][] made = {{"Iceland", "23/11/2025 15:44", "IOC-11111-22222221", "£10.00"},
+                {"B&M", "18/11/2025 16:41", "IOC-11111-22222222", "£19.00"},
+                {"B&M", "9/11/2025 15:43", "IOC-11111-22222223", "£20.00"},
+                {"Iceland", "9/11/2025 15:26", "IOC-11111-22222224", "£10.00"}};
+        for (int i = 0; i < made.length; i++) {
+            int top = i * 220;
+            h.setColor(new java.awt.Color(44, 44, 44));
+            h.fillRect(0, top + 10, 720, 190);
+            h.setColor(java.awt.Color.WHITE);
+            h.setFont(new java.awt.Font("Arial", java.awt.Font.BOLD, 36));
+            h.drawString(made[i][0], 96, top + 80);
+            h.drawString(made[i][3], 510, top + 144);
+            h.setColor(new java.awt.Color(200, 200, 200));
+            h.setFont(new java.awt.Font("Arial", java.awt.Font.PLAIN, 28));
+            h.drawString(made[i][1], 440, top + 70);
+            h.drawString(made[i][2], 32, top + 142);
+        }
+        h.dispose();
+        var historyPng = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(history, "png", historyPng);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> listed = (List<Map<String, Object>>) Screenshot.read(historyPng.toByteArray())
+                .get("entries");
+        eq(List.of("2025-11-23", "2025-11-18", "2025-11-09", "2025-11-09"),
+                listed.stream().map(e -> e.get("date")).toList(), "history dates");
+        eq(List.of(1000L, 1900L, 2000L, 1000L), listed.stream().map(e -> e.get("pence")).toList(), "values");
+
+        // Shop and order number, when the reader does see them.
+        var one = Screenshot.entries(List.of(new Screenshot.Line(120, 96, "B&M"),
+                new Screenshot.Line(120, 440, "9/1 1/2025 15•43"), new Screenshot.Line(190, 32, "IOC-11111-2222222O"),
+                new Screenshot.Line(190, 510, "E20.OO")));
+        eq(new Screenshot.Entry(java.time.LocalDate.of(2025, 11, 9), "B&M", 2000, "IOC-11111-22222220"), one.get(0),
+                "one history card");
+        for (var e : listed) e.put("ref", "IOC-11111-3333333" + listed.indexOf(e));
+
+        Store perks = new Store(dir.resolve("perks.db"));
+        perks.add("HSBC debit", Csv.parse("""
+                24/11/2025,IAP WWW.PERKSATWORK.COM LONDON,-10.00
+                19/11/2025,IAP WWW.PERKSATWORK.COM LONDON,-19.00
+                10/11/2025,IAP WWW.PERKSATWORK.COM LONDON,-20.00
+                10/11/2025,IAP WWW.PERKSATWORK.COM LONDON NW,-10.00
+                """, false));
+        perks.matchGiftEntries(listed);
+        eq(List.of(1000L, 1900L, 2000L, 1000L), listed.stream().map(e -> e.get("paid")).toList(),
+                "each card matched to its payment");
+        for (var e : listed)
+            perks.setGiftCard((String) e.get("card"), (Long) e.get("pence"), e.get("shop") + " gift card",
+                    (String) e.get("ref"));
+        for (var e : listed) {
+            e.remove("card");
+            e.remove("paid");
+        }
+        perks.matchGiftEntries(listed);
+        eq(true, listed.stream().allMatch(e -> Boolean.TRUE.equals(e.get("saved"))), "same screenshot not added twice");
+        for (var e : listed) {
+            e.put("ref", "");
+            e.remove("saved");
+        }
+        perks.add("HSBC debit", Csv.parse("11/11/2025,IAP WWW.PERKSATWORK.COM SPARE,-10.00\n", false));
+        perks.matchGiftEntries(listed);
+        eq(true, listed.stream().allMatch(e -> Boolean.TRUE.equals(e.get("saved")) && e.get("card") == null),
+                "recognised without order numbers, spare payment not taken");
+
+        Store twice = new Store(dir.resolve("twice.db"));
+        twice.add("HSBC debit", Csv.parse("""
+                01/05/2026,MADEUP ONE,-100.00
+                02/05/2026,REMITLY MADEUP,-50.00
+                03/05/2026,WISE MADEUP,-70.00
+                """, false));
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("twice.db"));
+             var sql = c.createStatement()) {
+            // As left behind by the earlier version: a second, ordinary spending category.
+            sql.execute("INSERT INTO categories (name, kind, built_in) VALUES ('To India', 'spend', 0)");
+            sql.execute("UPDATE transactions SET categorised_by = 'user', category_id = "
+                    + "(SELECT id FROM categories WHERE name = 'To India') WHERE description = 'MADEUP ONE'");
+        }
+        Store merged2 = new Store(dir.resolve("twice.db"));
+        Map<String, Object> may3 = merged2.summary("2026-05");
+        Map<?, ?> row3 = (Map<?, ?>) ((List<?>) may3.get("overview")).get(0);
+        eq(15000L, row3.get("india"), "both India categories counted together");
+        eq(7000L, row3.get("spent"), "no longer in UK expense");
+        eq(false, merged2.categories().contains("To India"), "duplicate category gone");
+        eq(true, Files.exists(dir.resolve("twice.db.before-india-merge.bak")), "copy kept");
+        eq(1, ((List<?>) may3.get("suspects")).size(), "likely remittance listed to check");
+        String wise = (String) ((Map<?, ?>) ((List<?>) may3.get("suspects")).get(0)).get("id");
+        eq("Sent to India", merged2.setCategory(wise, "to india", "").get("category"), "typed variants join it");
+
+        Store dated = new Store(dir.resolve("dated.db"));
+        dated.add("HSBC debit", Csv.parse("""
+                05/10/2025,IAP WWW.PERKSATWORK.COM LONDON,-10.00
+                19/10/2025,IAP WWW.PERKSATWORK.COM LONDON,-10.00
+                09/11/2025,IAP WWW.PERKSATWORK.COM LONDON,-20.00
+                09/11/2025,VoucherStoreUK Hemel,-9.00
+                """, false));
+        List<Map<String, Object>> cut = new ArrayList<>();
+        for (String[] made2 : new String[][]{{"2025-10-05", "1000"}, {"2025-10-19", "0"}, {"2025-11-09", "200000"}})
+            cut.add(Store.map("date", made2[0], "shop", "Iceland", "pence", Long.parseLong(made2[1]), "ref", ""));
+        dated.matchGiftEntries(cut);
+        eq(List.of(1000L, 1000L, 2000L), cut.stream().map(e -> e.get("paid")).toList(), "matched by date");
+        eq(List.of(1000L, 1000L, 2000L), cut.stream().map(e -> e.get("pence")).toList(),
+                "missing and misread values estimated");
+        eq(Arrays.asList(null, true, true), cut.stream().map(e -> e.get("estimated")).toList(), "estimates marked");
+        eq(1, Screenshot.entries(List.of(new Screenshot.Line(120, 440, "9/11/2025 15:43"))).size(),
+                "card with unreadable value still listed");
+
+        Store short2 = new Store(dir.resolve("short.db"));
+        short2.add("HSBC Rewards credit card", Csv.parse("""
+                02/05/2026,PERKS AT WORK LONDON,-50.00
+                03/05/2026,IAP WWW.PERKSATWORK.COM LONDON,-25.00
+                """, false));
+        List<?> both = (List<?>) short2.summary("2026-05").get("giftCards");
+        eq(2, both.size(), "both wordings are gift cards");
+        eq(5000L, ((Map<?, ?>) both.get(1)).get("face"), "full price, no discount assumed");
+        eq(false, ((Map<?, ?>) both.get(1)).get("assumed"), "value is known");
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("short.db"));
+             var sql = c.createStatement()) {
+            // As left by an earlier rule of yours.
+            sql.execute("DELETE FROM done_once");
+            sql.execute("INSERT INTO category_rules SELECT 'perks at', id FROM categories WHERE name = 'Groceries'");
+        }
+        Store back = new Store(dir.resolve("short.db"));
+        eq(2, ((List<?>) back.summary("2026-05").get("giftCards")).size(), "returned to gift cards");
+        eq(0L, back.summary("2026-05").get("total"), "not counted until used");
+
+        Store wow = new Store(dir.resolve("wow.db"));
+        wow.add("HSBC Rewards credit card", Csv.parse("10/07/2025,IAP WWW.PERKSATWORK.COM LONDON,-60.20\n", false));
+        List<Map<String, Object>> amazonCard = new ArrayList<>(List.of(
+                Store.map("date", "2025-07-10", "shop", "Amazon", "pence", 6200L, "ref", "")));
+        wow.matchGiftEntries(amazonCard);
+        eq(6200L, amazonCard.get(0).get("pence"), "value above the payment kept");
+        eq(true, amazonCard.get(0).get("partPoints"), "marked part points");
+        wow.addPointsCard("2025-09-20", 970, "Iceland gift card", "IOC-11111-44444444");
+        wow.addPointsCard("2025-09-20", 970, "Iceland gift card", "");
+        Map<String, Object> sept = wow.summary("2025-09");
+        eq(3, ((List<?>) sept.get("giftCards")).size(), "points cards listed");
+        eq(0L, sept.get("total"), "points cards cost nothing");
+        String pointsId = (String) ((Map<?, ?>) ((List<?>) sept.get("giftCards")).get(0)).get("id");
+        wow.useGiftCard(pointsId, "2025-09-20", "Iceland", 970, "Groceries");
+        eq(0L, wow.summary("2025-09").get("total"), "using one adds no money spent");
+        List<Map<String, Object>> again2 = new ArrayList<>(List.of(
+                Store.map("date", "2025-09-20", "shop", "Iceland", "pence", 970L, "ref", "IOC-11111-44444444")));
+        wow.matchGiftEntries(again2);
+        eq(true, again2.get(0).get("saved"), "not added twice");
+        for (Callable bad : new Callable[]{() -> wow.removePointsCard(pointsId),
+                () -> wow.addPointsCard("2025-09-20", 970, "Iceland gift card", "IOC-11111-44444444"),
+                () -> wow.removePointsCard("nothing")}) {
+            message = "";
+            try {
+                bad.run();
+            } catch (IllegalArgumentException e) {
+                message = e.getMessage();
+            }
+            eq(false, message.isEmpty(), "bad points card action refused");
+        }
+
+        Store later = new Store(dir.resolve("later.db"));
+        later.add("HSBC Rewards credit card", Csv.parse("10/11/2026,TESCO STORES,-30.00\n", false));
+        later.add("HSBC debit", Csv.parse("12/11/2026,MADEUP,-1.00\n", false));
+        List<Map<String, Object>> future = new ArrayList<>(List.of(
+                Store.map("date", "2026-11-20", "shop", "Iceland", "pence", 1800L, "ref", "IOC-11111-55555555"),
+                Store.map("date", "2026-11-05", "shop", "Iceland", "pence", 970L, "ref", "")));
+        later.matchGiftEntries(future);
+        later.holdPending(future);
+        eq(true, future.get(0).get("pending"), "card after the statement waits");
+        eq(null, future.get(1).get("pending"), "covered card does not wait");
+        later.holdPending(future);
+        eq(1, ((List<?>) later.summary("2026-11").get("pendingCards")).size(), "held once");
+        later.add("HSBC Rewards credit card", Csv.parse("20/11/2026,PERKS AT WORK,-18.00\n", false));
+        Map<String, Object> arrived = later.summary("2026-11");
+        eq(0, ((List<?>) arrived.get("pendingCards")).size(), "matched when the statement came");
+        eq("Iceland gift card", ((Map<?, ?>) ((List<?>) arrived.get("giftCards")).get(0)).get("label"), "card named");
+
+        List<Map<String, Object>> due = later.remindersOn(java.time.LocalDate.of(2026, 12, 12));
+        eq(true, Json.write(due).contains("HSBC debit statement"), "monthly reminder on the same day");
+        eq(false, Json.write(due).contains("credit card statement"), "not before it is due");
+        later.weeklyDone();
+        eq(false, Json.write(later.remindersOn(java.time.LocalDate.now().plusDays(6))).contains("This week"),
+                "weekly reminder quiet after done");
+        eq(true, Json.write(later.remindersOn(java.time.LocalDate.now().plusDays(7))).contains("This week"),
+                "weekly reminder returns");
+
+        List<?> shopping = (List<?>) arrived.get("groceries");
+        String tescoId = (String) ((Map<?, ?>) shopping.get(0)).get("id");
+        java.time.LocalDate any = java.time.LocalDate.of(2026, 11, 10);
+        later.setItems(tescoId, List.of(new Receipts.Line(any, "", "Milk", 2, 300, ""),
+                new Receipts.Line(any, "", "Bread", 1, 0, "")), false);
+        Map<String, Object> withItems = later.summary("2026-11");
+        eq(2, ((List<?>) ((Map<?, ?>) ((List<?>) withItems.get("groceries")).get(0)).get("items")).size(), "items kept");
+        eq(arrived.get("total"), withItems.get("total"), "items do not change spending");
+        message = "";
+        try {
+            later.setItems(tescoId, List.of(new Receipts.Line(any, "", "TV", 1, 5000, "")), false);
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq("The items add up to more than the £30.00 paid.", message, "items cannot exceed the payment");
+        later.setItems(tescoId, List.of(), true);
+        Map<?, ?> skipped = (Map<?, ?>) ((List<?>) later.summary("2026-11").get("groceries")).get(0);
+        eq(true, skipped.get("unknown"), "kept as expense, items unknown");
+
+        // A made-up bill, drawn and read by the real Windows reader.
+        var paper = new java.awt.image.BufferedImage(800, 900, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var ink = paper.createGraphics();
+        ink.setColor(java.awt.Color.WHITE);
+        ink.fillRect(0, 0, 800, 900);
+        ink.setColor(java.awt.Color.BLACK);
+        ink.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        ink.setFont(new java.awt.Font("Arial", java.awt.Font.PLAIN, 34));
+        String[][] receipt = {{"TESCO", ""}, {"Whole Milk", "1.65"}, {"Brown Bread", "1.20"}, {"Free Range Eggs", "2.75"},
+                {"Clubcard saving", "-0.50"}, {"Bananas", "0.95"}, {"TOTAL", "6.05"}, {"VISA CARD", "6.05"},
+                {"10/11/2026 18:22", ""}};
+        for (int i = 0; i < receipt.length; i++) {
+            ink.drawString(receipt[i][0], 60, 80 + i * 70);
+            ink.drawString(receipt[i][1], 600, 80 + i * 70);
+        }
+        ink.dispose();
+        var photo = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(paper, "png", photo);
+        Map<String, Object> bill = Bill.read(photo.toByteArray());
+        eq("Tesco", bill.get("shop"), "bill shop");
+        eq("2026-11-10", bill.get("date"), "bill date");
+        eq(605L, bill.get("total"), "bill total");
+        List<?> billItems = (List<?>) bill.get("items");
+        eq(4, billItems.size(), "items without totals or card lines: " + billItems);
+        eq(605L, billItems.stream().mapToLong(i -> (Long) ((Map<?, ?>) i).get("pence")).sum(),
+                "prices add up, saving taken off: " + billItems);
+
+        var typed = Bill.parse(List.of(new Screenshot.Line(10, 5, "Yoghurt"), new Screenshot.Line(12, 300, "£3.OO"),
+                new Screenshot.Line(50, 5, "2 x 1.50"), new Screenshot.Line(50, 300, "3.00"),
+                new Screenshot.Line(90, 5, "Subtotal"), new Screenshot.Line(90, 300, "3.00")));
+        eq(1, ((List<?>) typed.get("items")).size(), "quantity line joins its item");
+        eq(2, ((Map<?, ?>) ((List<?>) typed.get("items")).get(0)).get("quantity"), "quantity read");
+
+        // Pieces as the reader returns them for a till receipt with prices broken apart.
+        List<Screenshot.Line> till = new ArrayList<>();
+        String[][] pieces = {{"415", "42", "Plums 0080111"}, {"415", "597", "0.99 A"}, {"448", "118", "Fruit Reward"},
+                {"445", "614", "-0.99"}, {"475", "41", "Frozen Prawns2"}, {"477", "380", "x"}, {"475", "411", "Q. 89"},
+                {"475", "597", "5."}, {"475", "628", "78 A"}, {"505", "42", "Berry Mix"}, {"505", "597", "2."},
+                {"505", "628", "99 A"}, {"535", "40", "Milk 4PT"}, {"535", "598", "1."}, {"535", "628", "55 A"},
+                {"744", "41", "Garlic 0082999"}, {"745", "350", "2"}, {"747", "380", "x"}, {"752", "446", ". 37"},
+                {"745", "597", "0."}, {"745", "628", "74 A"}, {"775", "40", "Melon 0080222"}, {"775", "597", "5."},
+                {"775", "628", "72 A"}, {"805", "72", "5.252 kg @ El .09/kg"}, {"865", "40", "TOTAL"},
+                {"865", "581", "16.78"}, {"1046", "40", "TRNS NO: 05/02/78"}, {"985", "41", "Date: 07/06/25"}};
+        for (String[] p : pieces)
+            till.add(new Screenshot.Line(Integer.parseInt(p[0]), Integer.parseInt(p[1]), p[2]));
+        Map<String, Object> lidl = Bill.parse(till);
+        eq("2025-06-07", lidl.get("date"), "believable date only");
+        eq(1678L, lidl.get("total"), "till total");
+        eq(List.of("Plums 1 0", "Frozen Prawns 2 578", "Berry Mix 1 299", "Milk 4PT 1 155", "Garlic 2 74",
+                        "Melon 1 572"),
+                ((List<?>) lidl.get("items")).stream().map(i -> ((Map<?, ?>) i).get("name") + " "
+                        + ((Map<?, ?>) i).get("quantity") + " " + ((Map<?, ?>) i).get("pence")).toList(),
+                "till rows");
+
+        eq("card", Bill.parse(List.of(new Screenshot.Line(10, 5, "TOTAL"), new Screenshot.Line(10, 300, "5.00"),
+                new Screenshot.Line(50, 5, "Visa Debit"))).get("tender"), "paid by card");
+        eq("gift", Bill.parse(List.of(new Screenshot.Line(10, 5, "TOTAL"), new Screenshot.Line(10, 300, "5.00"),
+                new Screenshot.Line(50, 5, "Gift Card"), new Screenshot.Line(50, 300, "5.00"))).get("tender"),
+                "paid by gift card");
+
+        Store auto = new Store(dir.resolve("auto.db"));
+        auto.add("HSBC debit", Csv.parse("07/06/2025,LIDL GB,-6.00\n30/06/2025,MADEUP,-1.00\n", false));
+        auto.add("HSBC Rewards credit card", Csv.parse("01/06/2025,PERKS AT WORK,-25.00\n", false));
+        java.util.function.BiFunction<String, String, Map<String, Object>> made3 = (shop, tender) -> Store.map(
+                "shop", shop, "date", "2025-06-07", "total", 600L, "tender", tender, "items",
+                List.of(Store.map("name", "Milk", "quantity", 1, "pence", 150L),
+                        Store.map("name", "Bread", "quantity", 1, "pence", 450L)));
+        eq("saved", auto.saveBill(made3.apply("Lidl", "card")).get("status"), "matched to bank payment");
+        eq("already", auto.saveBill(made3.apply("Lidl", "card")).get("status"), "same bill not saved twice");
+        Map<String, Object> wrongSum = made3.apply("Lidl", "card");
+        wrongSum.put("total", 700L);
+        // No bank payment of that amount yet: counted now as a payment awaiting its statement.
+        long beforeWaiting = (Long) auto.summary("2025-06").get("total");
+        Map<String, Object> waitingBill = auto.saveBill(wrongSum);
+        eq("saved", waitingBill.get("status"), "a bill without its payment is still added");
+        eq(true, ((String) waitingBill.get("note")).contains("Awaiting statement"), "and says it awaits the statement");
+        eq("saved", auto.saveBill(made3.apply("Tesco", "card")).get("status"), "no payment at that shop: added too");
+        eq(beforeWaiting + 1300, auto.summary("2025-06").get("total"), "both counted as spending now");
+        eq(0, ((List<?>) auto.summary("2025-06").get("unmatchedBills")).size(), "nothing left waiting to check");
+
+        String perksId = (String) ((Map<?, ?>) ((List<?>) auto.summary("2025-06").get("giftCards")).get(0)).get("id");
+        auto.setGiftCard(perksId, 2500, "Iceland gift card");
+        auto.useGiftCard(perksId, "2025-06-01", "Iceland", 2500, "Groceries"); // marked as fully used
+        long before3 = (Long) auto.summary("2025-06").get("total");
+        eq("saved", auto.saveBill(made3.apply("Iceland", "gift")).get("status"), "taken from a used card");
+        Map<String, Object> after3 = auto.summary("2025-06");
+        eq(before3, after3.get("total"), "spending unchanged by the split");
+        eq(2, ((List<?>) ((Map<?, ?>) ((List<?>) after3.get("giftCards")).get(0)).get("uses")).size(), "entry split");
+        eq(true, Json.write(after3.get("groceries")).contains("Bread"), "items on the gift card purchase");
+
+        Store kept2 = new Store(dir.resolve("kept.db"));
+        java.util.function.BiFunction<String, String, Map<String, Object>> made4 = (shop, day) -> Store.map(
+                "shop", shop, "date", day, "total", 250L, "tender", "card", "items",
+                List.of(Store.map("name", "Whole Milk 0080001", "quantity", 2, "pence", 250L)));
+        eq("saved", kept2.saveBill(made4.apply("Lidl", "2025-06-02")).get("status"), "no payment yet: added as awaiting");
+        kept2.saveBill(made4.apply("Lidl", "2025-06-02"));
+        kept2.saveBill(made4.apply("Tesco", "2025-06-04"));
+        kept2.saveBill(made4.apply("Lidl", "2025-07-10"));
+        eq(0, ((List<?>) kept2.summary("").get("unmatchedBills")).size(), "no bills left to check");
+        java.util.function.Supplier<Long> awaiting = () -> kept2.allLines().stream()
+                .filter(l -> Store.AWAITING.equals(l.get("account"))).count();
+        eq(3L, awaiting.get(), "each bill a payment once, awaiting its statement");
+        eq(500L, kept2.summary("2025-06").get("total"), "June spending counts the waiting bills");
+        java.time.LocalDate monday = java.time.LocalDate.of(2025, 6, 2);
+        Map<String, Object> week = kept2.bought(monday, monday.plusDays(6), Set.of(), "");
+        eq(500L, week.get("pence"), "week across shops");
+        eq(2, week.get("bills") instanceof Integer n ? n : -1, "bills in the week");
+        eq(250L, kept2.bought(monday, monday.plusDays(6), Set.of("Tesco"), "").get("pence"), "one shop");
+        Map<String, Object> year = kept2.product("Whole Milk", 2025);
+        eq(750L, ((Map<?, ?>) year.get("total")).get("pence"), "annual total");
+        eq(6L, ((Map<?, ?>) year.get("total")).get("quantity"), "annual quantity");
+        eq(500L, ((Map<?, ?>) ((List<?>) year.get("months")).get(5)).get("pence"), "June");
+        kept2.add("HSBC debit", Csv.parse("02/06/2025,LIDL GB,-2.50\n", false));
+        eq(2L, awaiting.get(), "matched when the statement arrived");
+        eq(500L, kept2.summary("2025-06").get("total"), "the bank's payment replaced the waiting one, not added to it");
+        eq(true, kept2.allLines().stream().anyMatch(l -> "HSBC debit".equals(l.get("account")) && "Groceries".equals(l.get("category"))),
+                "bank payment categorised");
+        kept2.add("HSBC debit", Csv.parse("02/06/2025,LIDL GB,-2.50\n", false));
+        eq(2L, awaiting.get(), "importing the statement again changes nothing");
+        Map<String, Object> cashBill = made4.apply("Lidl", "2025-07-15");
+        cashBill.put("tender", "cash");
+        eq(true, ((String) kept2.saveBill(cashBill).get("note")).contains("as cash"), "a cash bill is a cash payment");
+        eq(2L, awaiting.get(), "and does not wait for a statement");
+        // A waiting payment sent from the phone is matched here too, so the laptop does not count it twice.
+        kept2.syncWithPhone(List.of(Store.map("id", "abcdefabcdefabcdefabcdef", "date", "2025-08-01", "account", Store.AWAITING,
+                "description", "Aldi", "pence", -400L, "category", "Groceries", "manual", false, "source", "manual")),
+                Map.of(), Map.of(), List.of());
+        eq(3L, awaiting.get(), "phone bill counted while waiting");
+        kept2.add("HSBC debit", Csv.parse("02/08/2025,ALDI STORES MADEUP,-4.00\n", false));
+        eq(2L, awaiting.get(), "and swapped for the bank payment");
+        eq(400L, kept2.summary("2025-08").get("total"), "counted once");
+        eq(1000L, ((Map<?, ?>) kept2.product("Whole Milk", 2025).get("total")).get("pence"), "still counted once (plus the cash bill)");
+        kept2.renameProduct("Whole Milk", "Milk");
+        eq(1000L, ((Map<?, ?>) kept2.product("Milk", 2025).get("total")).get("pence"), "renamed");
+
+        eq("West Country Whole Milk 4 Pint", Purchases.tidy("W.Coun WholeMi1k 4PT"), "short forms and misreading");
+        eq("McVitie's Digestives", Purchases.tidy("McVitie's Digestives"), "brand names left alone");
+        eq("Bananas", Purchases.tidy("Bananas 0080008"), "codes dropped");
+        Store names = new Store(dir.resolve("names.db"));
+        names.addItems(Receipts.simple("date,store,item,quantity,total\n02/06/2025,Lidl,WholeMi1k,1,1.00\n"
+                + "03/06/2025,Tesco,Whole Milk,1,1.10\n03/06/2025,Tesco,Avocados,1,1.00\n"
+                + "04/06/2025,Lidl,Avocado,1,0.90\n"));
+        java.time.LocalDate start6 = java.time.LocalDate.of(2025, 6, 1);
+        Map<String, Object> grouped = names.bought(start6, start6.plusDays(29), Set.of(), "");
+        eq(3, ((List<?>) grouped.get("items")).size(), "mended names counted together");
+        eq(1, ((List<?>) grouped.get("alike")).size(), "near duplicate suggested, not merged");
+
+        var asked = new StringBuilder();
+        ProductLookup.fetcher = uri -> {
+            asked.append(uri);
+            return "{\"hits\":[{\"product_name\":\"Whole Milk\",\"brands\":[\"xx:Abroad\"],\"quantity\":\"1 l\"},"
+                    + "{\"product_name\":\"British Whole Milk\",\"brands\":\"Madeup Farm\","
+                    + "\"countries_tags\":[\"en:united-kingdom\"],\"_score\":10.4},{\"product_name\":\"\"}]}";
+        };
+        eq(List.of("Madeup Farm British Whole Milk", "Abroad Whole Milk 1 l"),
+                ProductLookup.search("Whole Milk: \"4\" AND 4111111111"), "suggestions, UK first");
+        eq(true, asked.toString().startsWith("https://search.openfoodfacts.org/search?")
+                && !asked.toString().contains("4111") && !asked.toString().contains("AND"), "only the plain name sent");
+        Store learnt = new Store(dir.resolve("learnt.db"));
+        learnt.addItems(Receipts.simple("date,store,item,quantity,total\n02/06/2025,Lidl,Frz Brry Mdly,1,2.99\n"));
+        learnt.renameProduct("Frz Brry Mdly", "Four Berry Medley");
+        learnt.addItems(Receipts.simple("date,store,item,quantity,total\n09/06/2025,Lidl,FRZ BRRY MDLY,2,5.98\n"));
+        eq(3L, ((Map<?, ?>) learnt.product("Four Berry Medley", 2025).get("total")).get("quantity"),
+                "the same word maps by itself next time");
+
+        Store quiet = new Store(dir.resolve("quiet.db"));
+        quiet.addItems(Receipts.simple("date,store,item,quantity,total\n02/06/2025,Lidl,Zorvik Quandle Mebb,1,2.99\n"
+                + "02/06/2025,Tesco,Blorp Krunk,1,1.00\n02/06/2025,Tesco,Whole Milk,1,1.00\n"
+                + "02/06/2025,Lidl,Bananas Loose,1,1.00\n02/06/2025,Amazon,Private Thing,1,9.00\n"));
+        var sentTo = new ArrayList<String>();
+        ProductLookup.fetcher = uri -> {
+            sentTo.add(uri.getQuery());
+            return "{\"hits\":[{\"product_name\":\"Frozen Zorvik Quandle Mebb 500g\"},{\"product_name\":\"Blorp Krunk A\"},"
+                    + "{\"product_name\":\"Blorp Krunk B\"}]}";
+        };
+        eq(true, App.checkOneProduct(quiet), "first unfamiliar product");
+        eq(true, App.checkOneProduct(quiet), "second unfamiliar product");
+        eq(false, App.checkOneProduct(quiet), "familiar names and Amazon never sent");
+        eq(false, sentTo.toString().matches("(?s).*(Private|Milk|Banana).*"), "only unfamiliar names went");
+        Map<String, Object> quietly = quiet.summary("2025-06");
+        eq(1, ((List<?>) quietly.get("autoNamed")).size(), "clear match applied");
+        eq("Blorp Krunk", ((Map<?, ?>) ((List<?>) quietly.get("toConfirm")).get(0)).get("name"), "unclear one asked");
+        quiet.renameProduct("Blorp Krunk", "Blorp Krunk");
+        eq(0, ((List<?>) quiet.summary("2025-06").get("toConfirm")).size(), "kept as it is, not asked again");
+        quiet.addItems(Receipts.simple("date,store,item,quantity,total\n09/06/2025,Tesco,Krunk Large,1,1.00\n"));
+        eq(false, App.checkOneProduct(quiet), "a word you have confirmed is now familiar");
+        quiet.undoAutoName("Zorvik Quandle Mebb");
+        eq(false, App.checkOneProduct(quiet), "not looked up again");
+
+        // Copied from a web page: tabs, wide spaces and a price on its own line.
+        Map<String, Object> pasted = Bill.fromText("""
+                Lidl
+                Plums 0080111\t0.99 A
+                Fruit Reward          -0.99
+                Frozen Prawns 2 x £2.89   5.78 A
+                Whole Milk
+                1.55 A
+
+                Melon 0080222 5.72 A
+                  5.252 kg @ £1.09/kg
+                TOTAL   13.05
+                CARD   13.05
+                Date: 07/06/25   Time: 08:57:16
+                Visa Debit
+                """);
+        eq("2025-06-07", pasted.get("date"), "pasted date");
+        eq(1305L, pasted.get("total"), "pasted total");
+        eq("card", pasted.get("tender"), "pasted tender");
+        eq(List.of("Plums 1 0", "Frozen Prawns 2 578", "Whole Milk 1 155", "Melon 1 572"),
+                ((List<?>) pasted.get("items")).stream().map(i -> ((Map<?, ?>) i).get("name") + " "
+                        + ((Map<?, ?>) i).get("quantity") + " " + ((Map<?, ?>) i).get("pence")).toList(),
+                "pasted items");
+
+        Store loose = new Store(dir.resolve("loose.db"));
+        java.util.function.BiFunction<Long, String, Map<String, Object>> misread = (price, day) -> Store.map(
+                "shop", "Lidl", "date", day, "total", 1000L, "tender", "card", "items",
+                List.of(Store.map("name", "Milk", "quantity", 1, "pence", price)));
+        eq("saved", loose.saveBill(misread.apply(400L, "2025-06-07")).get("status"), "added while it waits for a payment");
+        loose.add("HSBC debit", Csv.parse("09/06/2025,LIDL GB MADEUP,-10.00\n20/06/2025,LIDL GB MADEUP,-10.00\n", false));
+        eq(0, ((List<?>) loose.summary("").get("unmatchedBills")).size(), "linked by total though lines are short");
+        eq("already", loose.saveBill(misread.apply(400L, "2025-06-07")).get("status"), "second copy not counted");
+        eq("saved", loose.saveBill(misread.apply(1000L, "2025-06-07")).get("status"), "complete reading replaces it");
+        eq("already", loose.saveBill(misread.apply(900L, "2025-06-07")).get("status"), "a poorer one does not");
+        java.time.LocalDate june7 = java.time.LocalDate.of(2025, 6, 7);
+        eq(1000L, loose.bought(june7, june7.plusDays(2), Set.of(), "").get("pence"), "counted once, with the better lines");
+        Map<String, Object> over = loose.saveBill(misread.apply(1500L, "2025-06-20"));
+        eq("saved", over.get("status"), "linked though lines are over");
+        eq(true, ((String) over.get("note")).contains("Check the items"), "flagged to check");
+
+        Map<String, Object> phone = Bill.fromText("""
+                22:59 Vo 4G vo R4G 1.38
+                K/S 70 1.38
+                Salmon Fillet E3.49 6.98 A
+                15% off coupon -1.04
+                TOTAL 5.94
+                """);
+        eq(1, ((List<?>) phone.get("items")).size(), "status bar ignored: " + phone.get("items"));
+        Map<?, ?> salmon = (Map<?, ?>) ((List<?>) phone.get("items")).get(0);
+        eq("Salmon Fillet", salmon.get("name"), "unit price taken off the name");
+        eq(2, salmon.get("quantity"), "quantity worked out");
+        eq(594L, salmon.get("pence"), "coupon applied");
+        Map<String, Object> merged3 = Bill.fromText("""
+                Oranges 008013 x El .39 4.17 A
+                Easy Peelers3 x 2.97 A
+                Gyozas 2 X El .99 3.98 A
+                TOTAL 11.12
+                """);
+        eq(List.of("Oranges 3", "Easy Peelers 3", "Gyozas 2"), ((List<?>) merged3.get("items")).stream()
+                .map(i -> ((Map<?, ?>) i).get("name") + " " + ((Map<?, ?>) i).get("quantity")).toList(),
+                "quantities and names mended");
+        // Two readings that each lose half of a different price.
+        var one1 = List.of(new Screenshot.Line(100, 40, "Sugar"), new Screenshot.Line(100, 600, "2."),
+                new Screenshot.Line(130, 40, "Sauce"), new Screenshot.Line(130, 600, "o."),
+                new Screenshot.Line(130, 630, "59 A"), new Screenshot.Line(160, 40, "TOTAL"),
+                new Screenshot.Line(160, 600, "2.74"));
+        var one2 = List.of(new Screenshot.Line(101, 600, "2."), new Screenshot.Line(101, 630, "15 A"));
+        Map<String, Object> joined = Bill.parse(Bill.stitch(List.of(one1, one2), 720));
+        eq(274L, ((List<?>) joined.get("items")).stream().mapToLong(i -> (Long) ((Map<?, ?>) i).get("pence")).sum(),
+                "prices taken from either reading");
+
+        Map<String, Object> discounted = Bill.fromText("""
+                Lidl
+                Pizza 1.29 A
+                Free Bakery Prize -1.29
+                Loaf 1.09 A
+                TOTAL 1.09
+                Date: 24/02/26
+                TOTAL DISCOUNT 1.29
+                """);
+        eq(109L, discounted.get("total"), "total discount is not the total");
+        Map<String, Object> gratis = Bill.fromText("""
+                Lidl
+                Doughnut 0.49 A
+                Free Bakery Prize -0.49
+                TOTAL 0.00
+                27/02/26
+                You saved 0.49
+                """);
+        Store freebie = new Store(dir.resolve("free.db"));
+        eq("saved", freebie.saveBill(gratis).get("status"), "free bill needs no payment");
+        freebie.saveBill(Bill.fromText("Lidl\nDoughnut 0.49 A\nFree Bakery Prize -0.49\nTOTAL 0.00\n27/02/26\n"));
+        eq(0, ((List<?>) freebie.summary("").get("unmatchedBills")).size(), "not left waiting");
+        java.time.LocalDate feb = java.time.LocalDate.of(2026, 2, 27);
+        eq(1, ((List<?>) freebie.bought(feb, feb, Set.of(), "").get("items")).size(), "free item recorded once");
+        eq(1, freebie.bought(feb, feb, Set.of(), "").get("bills"), "one bill");
+
+        var gave = freebie.bought(feb, feb, Set.of(), "");
+        eq(49L, gave.get("saved"), "discount on a free bill kept");
+        eq(0L, gave.get("pence"), "nothing paid");
+        eq(129L, ((Map<?, ?>) ((List<?>) discounted.get("items")).get(0)).get("saved"), "money off noted on its item");
+
+        // A bill saved without discounts gains them when read again.
+        Store reread = new Store(dir.resolve("reread.db"));
+        reread.saveBill(Bill.fromText("Lidl\nDoughnut 0.00 A\nTOTAL 0.00\n27/02/26\n"));
+        reread.saveBill(gratis);
+        eq(49L, reread.bought(feb, feb, Set.of(), "").get("saved"), "free bill read again");
+
+        Map<String, Object> ell = Bill.fromText("""
+                Lidl
+                Oranges 00804 x El .89 7.56 A
+                Grapes 0080485 l. 89 A
+                Price Cut -0.50
+                TOTAL 8.95
+                23/02/26
+                """);
+        Map<?, ?> fruit = (Map<?, ?>) ((List<?>) ell.get("items")).get(0), grapes = (Map<?, ?>) ((List<?>) ell.get("items")).get(1);
+        eq("Oranges", fruit.get("name"), "unit price read with a small L is not part of the name");
+        eq(4, fruit.get("quantity"), "quantity from that unit price");
+        eq(139L, grapes.get("pence"), "price read with a small L");
+        eq(50L, grapes.get("saved"), "its discount stays with it");
+
+        Store billed = new Store(dir.resolve("billed.db"));
+        billed.add("Monzo", Csv.parse("10/11/2026,TESCO STORES,-6.05\n11/11/2026,OTHER SHOP,-40.00\n", false));
+        List<Map<String, Object>> offered = billed.paymentsFor("2026-11-10", 605);
+        eq("TESCO STORES", offered.get(0).get("description"), "closest amount offered first");
+        billed.setItems((String) offered.get(0).get("id"),
+                List.of(new Receipts.Line(any, "", "Whole Milk", 1, 165, "")), false);
+        eq(true, billed.paymentsFor("2026-11-10", 605).get(0).get("has_items"), "marked as having items");
+
+        // A stand-in for the local model server.
+        var fake = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var seen = new StringBuilder();
+        fake.createContext("/v1/chat/completions", x -> {
+            seen.append(x.getRequestHeaders().getFirst("Authorization")).append(' ')
+                    .append(new String(x.getRequestBody().readAllBytes()));
+            byte[] reply = "{\"choices\":[{\"message\":{\"content\":\"{\\\"categories\\\":[]}\"}}]}".getBytes();
+            x.sendResponseHeaders(200, reply.length);
+            x.getResponseBody().write(reply);
+            x.close();
+        });
+        fake.start();
+        Files.writeString(dir.resolve("key.txt"), "﻿made-up-key\r\n");
+        System.setProperty("llm.keyfile", dir.resolve("key.txt").toString());
+        System.setProperty("llm.url", "http://127.0.0.1:" + fake.getAddress().getPort());
+        eq("{\"categories\":[]}", Assistant.run("hello"), "local model reply");
+        eq(true, seen.toString().startsWith("Bearer made-up-key ") && seen.toString().contains("\"enable_thinking\":false"),
+                "key and settings sent");
+        fake.stop(0);
+        System.setProperty("llm.url", "http://example.com");
+        message = "";
+        try {
+            Assistant.run("hello");
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq("The model address must be on this laptop.", message, "remote address refused");
+
+        var server = App.start(reloaded, 0);
+        try {
+            String base = "http://localhost:" + server.getAddress().getPort();
+            HttpClient http = HttpClient.newHttpClient();
+            eq(200, status(http, HttpRequest.newBuilder(URI.create(base + "/api/summary"))), "summary");
+            eq(200, status(http, HttpRequest.newBuilder(URI.create(base + "/")).HEAD()), "HEAD answered without error");
+            eq(403, status(http, HttpRequest.newBuilder(URI.create(base + "/api/budget"))
+                    .POST(HttpRequest.BodyPublishers.ofString("{}"))), "post without header");
+            eq(400, status(http, HttpRequest.newBuilder(URI.create(base + "/api/budget")).header("X-Spend", "1")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"category\":\"Nope\",\"pence\":1}"))), "bad category");
+            eq(400, status(http, HttpRequest.newBuilder(URI.create(base + "/api/summary?month=x"))), "bad month");
+            eq("{\"error\":\"Enter a valid date, such as 2026-11-30.\"}", http.send(HttpRequest.newBuilder(
+                    URI.create(base + "/api/summary?month=x")).build(), HttpResponse.BodyHandlers.ofString()).body(),
+                    "bad date explained plainly");
+            eq("{\"error\":\"Enter a valid number.\"}", http.send(HttpRequest.newBuilder(
+                    URI.create(base + "/api/bill/payments?date=2026-11-01&total=abc")).build(),
+                    HttpResponse.BodyHandlers.ofString()).body(), "bad number explained plainly");
+            eq(200, status(http, HttpRequest.newBuilder(URI.create(base + "/api/ask")).header("X-Spend", "1")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"question\":\"groceries?\"}"))), "ask");
+            eq(400, status(http, HttpRequest.newBuilder(URI.create(base + "/api/budget")).header("X-Spend", "1")
+                    .POST(HttpRequest.BodyPublishers.ofString("[".repeat(100_000)))), "deeply nested JSON");
+            eq(400, status(http, HttpRequest.newBuilder(URI.create(base + "/api/import?account=Monzo"))
+                    .header("X-Spend", "1")
+                    .POST(HttpRequest.BodyPublishers.ofString("01/11/2026,X,1e999999999\n"))), "huge exponent");
+
+            var calls = new ArrayList<java.util.concurrent.CompletableFuture<HttpResponse<String>>>();
+            for (int i = 0; i < 40; i++)
+                calls.add(http.sendAsync(HttpRequest.newBuilder(URI.create(base + "/api/import?account=Monzo"))
+                        .header("X-Spend", "1")
+                        .POST(HttpRequest.BodyPublishers.ofString("15/07/2026,Parallel,-1.00\n")).build(),
+                        HttpResponse.BodyHandlers.ofString()));
+            for (var c : calls) eq(200, c.join().statusCode(), "parallel import");
+            eq(100L, reloaded.summary("2026-07").get("total"), "parallel imports add one row");
+        } finally {
+            server.stop(0);
+        }
+
+        // Savings stop at the last day every account in use is imported to.
+        Store saved = new Store(dir.resolve("savings.db"));
+        saved.add("HSBC debit", Csv.parse("""
+                01/11/2026,MADEUP EMPLOYER,2000.00
+                01/12/2026,MADEUP EMPLOYER,2000.00
+                """, false));
+        saved.add("HSBC Rewards credit card", Csv.parse("""
+                05/11/2026,TESCO STORES,-300.00
+                26/11/2026,MADEUP SHOP,-100.00
+                """, false));
+        saved.add("Monzo", Csv.parse("01/03/2026,MADEUP CAFE,-5.00\n", false)); // not used for months
+        Map<String, Object> left = saved.savings(LocalDate.parse("2026-12-05"));
+        eq("2026-11-26", left.get("to"), "savings stop where the card statement ends");
+        eq(159500L, left.get("total"), "December salary waits for December spending"); // 2000 - 400 - 5 (old Monzo)
+        eq(200000L, left.get("ahead"), "income after the cut-off reported");
+        eq(List.of("HSBC Rewards credit card"), left.get("behind"), "the account holding the date back is named");
+
+        // Sync with the phone: same ids for the same statement, hand-set categories, conflicts, deletions.
+        {
+        Store synced = new Store(dir.resolve("sync.db"));
+        synced.add("HSBC debit", Csv.parse("01/11/2026,TESCO STORES,-10.00\n02/11/2026,MADEUP GYM,-20.00\n", false));
+        String syncTesco = Store.hash("HSBC debit|2026-11-01|-1000|TESCO STORES|1");
+        String syncGym = Store.hash("HSBC debit|2026-11-02|-2000|MADEUP GYM|1");
+        synced.setCategory(syncGym, "Fitness", null);
+        String syncTyped = Store.hash("typed on the phone");
+        Map<?, ?> fromPhone = (Map<?, ?>) Json.parse("""
+                {"transactions":[
+                  {"id":"%s","date":"2026-11-03","account":"Cash","description":"Corner cafe","pence":-500,"category":"Eating out","manual":true,"source":"manual"},
+                  {"id":"%s","date":"2026-11-01","account":"HSBC debit","description":"TESCO STORES","pence":-1000,"category":"Work lunches","manual":true},
+                  {"id":"%s","date":"2026-11-02","account":"HSBC debit","description":"MADEUP GYM","pence":-2000,"category":"Health","manual":true}],
+                 "rules":{"pret a":"Work lunches"},"budgets":{"Groceries":15000},"deleted":[]}
+                """.formatted(syncTyped, syncTesco, syncGym));
+        Map<String, Object> syncBack = synced.syncWithPhone((List<?>) fromPhone.get("transactions"), (Map<?, ?>) fromPhone.get("rules"),
+                (Map<?, ?>) fromPhone.get("budgets"), List.of());
+        eq(1, syncBack.get("added"), "payment typed on the phone added");
+        eq(1, syncBack.get("recategorised"), "category set on the phone taken");
+        eq(1, syncBack.get("conflicts"), "set by hand on both: laptop kept");
+        Map<String, Map<String, Object>> syncById = new HashMap<>();
+        for (Object o : (List<?>) syncBack.get("transactions")) syncById.put((String) ((Map<?, ?>) o).get("id"), (Map<String, Object>) o);
+        eq("Work lunches", syncById.get(syncTesco).get("category"), "phone's category returned");
+        eq(true, syncById.get(syncTesco).get("manual"), "and marked as set by hand");
+        eq("Fitness", syncById.get(syncGym).get("category"), "laptop's category kept on conflict");
+        eq(3, syncById.size(), "no duplicates");
+        eq(true, syncBack.get("rules").toString().contains("pret a"), "phone rule added");
+        eq(true, syncBack.get("budgets").toString().contains("15000"), "phone budget added");
+        Map<String, Object> syncAgain = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(syncTyped, syncTesco));
+        eq(1, syncAgain.get("removed"), "deleted on the phone: only the typed-in payment goes");
+        eq(2, ((List<?>) syncAgain.get("transactions")).size(), "statement payment stays");
+        message = "";
+        try {
+            synced.syncWithPhone(List.of(Map.of("id", "x")), Map.of(), Map.of(), List.of());
+        } catch (IllegalArgumentException e) {
+            message = e.getMessage();
+        }
+        eq("A payment from the phone could not be read.", message, "bad sync data refused");
+
+        // Items read from a bill on the phone go to the laptop; a payment with items there keeps them.
+        Map<?, ?> phoneBills = (Map<?, ?>) Json.parse("""
+                [{"transaction_id":"%s","name":"Bread","quantity":1,"pence":120,"saved":0},
+                 {"transaction_id":"%s","name":"Milk","quantity":2,"pence":180,"saved":20},
+                 {"transaction_id":"%s","name":"Protein bar","quantity":1,"pence":2000}]
+                """.formatted(syncGym, syncGym, "f".repeat(24)) .replace("[", "{\"x\":[").replace("]", "]}"));
+        Map<String, Object> syncItems = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), (List<?>) phoneBills.get("x"));
+        eq(1, syncItems.get("bills"), "one bill attached on the laptop (unknown payment skipped)");
+        eq(true, syncItems.get("items").toString().contains("Milk"), "items returned to the phone");
+        Map<String, Object> syncItems2 = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(),
+                List.of(Map.of("transaction_id", syncGym, "name", "Something else", "quantity", 1L, "pence", 300L)));
+        eq(0, syncItems2.get("bills"), "laptop's items kept");
+        }
+
+        // Personal agent tools: "total bills from June 2025 to April 2026, without mobile and wifi".
+        Store agentStore = new Store(dir.resolve("agent.db"));
+        agentStore.add("HSBC debit", Csv.parse("""
+                03/05/2025,BRITISH GAS,-70.00
+                03/06/2025,BRITISH GAS,-80.00
+                06/06/2025,EE MOBILE,-22.00
+                10/06/2025,VIRGIN MEDIA BROADBAND,-35.00
+                04/07/2025,THAMES WATER,-38.50
+                01/04/2026,COUNCIL TAX MADEUP,-150.00
+                06/04/2026,EE MOBILE,-22.00
+                03/05/2026,BRITISH GAS,-90.00
+                20/06/2025,TESCO STORES,-40.00
+                01/06/2025,MADEUP EMPLOYER,2000.00
+                """, false));
+        PersonalAgent agent = new PersonalAgent(agentStore, "t".repeat(40));
+        Map<?, ?> init = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}"))).get("result");
+        eq("2025-06-18", init.get("protocolVersion"), "MCP handshake");
+        eq(null, agent.rpc(Json.parse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")), "notification needs no answer");
+        List<?> tools = (List<?>) ((Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"))).get("result")).get("tools");
+        eq(11, tools.size(), "six read-only tools and five for budgets");
+        java.util.function.Function<String, String> tool = toolArgs -> {
+            Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":" + toolArgs + "}"))).get("result");
+            return (String) ((Map<?, ?>) ((List<?>) r.get("content")).get(0)).get("text");
+        };
+        String bills = tool.apply("{\"name\":\"spending_total\",\"arguments\":{\"categories\":[\"Bills\"],"
+                + "\"from\":\"2025-06-01\",\"to\":\"2026-04-30\",\"exclude_words\":[\"ee mobile\",\"broadband\"]}}");
+        eq(true, bills.contains("\"total\":\"£268.50\""), "bills without mobile and wifi"); // 80 + 38.50 + 150
+        eq(true, bills.contains("\"payments\":3"), "three bills counted");
+        eq(true, bills.contains("imported only to 2026-05-03") == false, "range inside the imported data: no warning");
+        String byPayee = tool.apply("{\"name\":\"spending_total\",\"arguments\":{\"categories\":[\"Bills\"],\"group_by\":\"merchant\"}}");
+        eq(true, byPayee.contains("groups"), "payees listed to choose exclusions");
+        eq(true, tool.apply("{\"name\":\"spending_total\",\"arguments\":{\"categories\":[\"Nonsense\"]}}")
+                .startsWith("Error: Unknown category"), "unknown category refused, not guessed");
+        eq(true, tool.apply("{\"name\":\"spending_total\",\"arguments\":{\"to\":\"2027-01-01\"}}").contains("incomplete"),
+                "range beyond the imports is flagged");
+        eq(true, tool.apply("{\"name\":\"month_summary\",\"arguments\":{\"month\":\"2025-06\"}}").contains("\"income\":\"£2,000.00\""),
+                "month summary");
+        eq(true, tool.apply("{\"name\":\"delete_everything\",\"arguments\":{}}").startsWith("Error: Unknown tool"), "no other tools");
+
+        // The personal agent reads bills: "what chocolate did I buy at Lidl today?" (an invented bill, in a store of its own)
+        Store billStore = new Store(dir.resolve("agent-bills.db"));
+        LocalDate today = LocalDate.now();
+        billStore.addAwaiting(today.toString(), "Lidl", 402, List.of(
+                new Receipts.Line(today, "Lidl", "MILK CHOC HAZELNUT 100G", 2, 178, "", 20),
+                new Receipts.Line(today, "Lidl", "Dark Chocolate 70%", 1, 129, "", 0),
+                new Receipts.Line(today, "Lidl", "Bananas", 1, 95, "", 0)), false);
+        billStore.addAwaiting(today.minusDays(3).toString(), "Tesco", 150, List.of(
+                new Receipts.Line(today.minusDays(3), "Tesco", "Chocolate buttons", 1, 150, "", 0)), false);
+        PersonalAgent billAgent = new PersonalAgent(billStore, "t".repeat(40));
+        java.util.function.Function<String, String> billTool = toolArgs -> {
+            Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) billAgent.rpc(Json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":" + toolArgs + "}"))).get("result");
+            return (String) ((Map<?, ?>) ((List<?>) r.get("content")).get(0)).get("text");
+        };
+        String choc = billTool.apply("{\"name\":\"list_bill_items\",\"arguments\":{\"from\":\"" + today + "\",\"to\":\"" + today
+                + "\",\"shops\":[\"lidl\"],\"items\":[\"chocolate\"]}}");
+        eq(true, choc.contains("\"lines_found\":2"), "both chocolates, not the bananas or Tesco's " + choc);
+        eq(true, choc.contains("\"as_printed\":\"MILK CHOC HAZELNUT 100G\""), "till short form \"choc\" found, as printed");
+        eq(true, choc.contains("\"quantity\":2") && choc.contains("\"paid\":\"£1.78\"") && choc.contains("\"each\":\"£0.89\""),
+                "quantity, price paid and price each");
+        eq(true, choc.contains("\"money_off\":\"£0.20\""), "discount shown");
+        eq(true, choc.contains("\"total_paid\":\"£3.07\"") && choc.contains("\"total_quantity\":3"), "totals");
+        eq(true, choc.contains("\"today\":\"" + today + "\""), "today's date given for 'today' questions");
+        eq(true, choc.contains("Awaiting statement"), "the payment the bill belongs to");
+        String anyShop = billTool.apply("{\"name\":\"list_bill_items\",\"arguments\":{\"items\":\"chocolate\"}}");
+        eq(true, anyShop.contains("\"lines_found\":3") && anyShop.contains("Chocolate buttons"), "every shop when none is named");
+        eq(true, anyShop.indexOf("Hazelnut") < anyShop.indexOf("Chocolate buttons"), "newest first");
+        eq(true, billTool.apply("{\"name\":\"list_bill_items\",\"arguments\":{\"shops\":[\"aldi\"]}}").contains("No bill lines match"),
+                "nothing found is said plainly");
+        eq(true, billTool.apply("{\"name\":\"list_bill_items\",\"arguments\":{\"limit\":1}}").contains("\"shown\":1"),
+                "limit keeps totals for every match");
+
+        // Personal agent budgets: "cap my grocery spend at £300 a month", asked whether it repeats.
+        java.time.YearMonth now = java.time.YearMonth.now();
+        agentStore.add("HSBC debit", Csv.parse(LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                + ",TESCO STORES MADEUP,-280.00\n", false));
+        eq(true, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("No budgets are set"), "no budgets at first");
+        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":300}}")
+                .contains("ask the owner whether the budget repeats"), "repeating or not must be asked");
+        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"grocery\",\"amount\":300,\"recurring\":true}}")
+                .contains("Did the owner mean Groceries?"), "a near name is checked, not guessed");
+        String added = tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"groceries\",\"amount\":300,\"recurring\":true}}");
+        eq(true, added.contains("\"from\":\"" + now + "\"") && added.contains("\"to\":\"" + now.plusMonths(11) + "\""),
+                "repeating budget covers 12 months " + added);
+        eq(true, added.contains("\"left_this_month\":\"£20.00\""), "this month's use");
+        eq(true, added.contains("has used 93% of its £300.00 budget"), "close to the limit is mentioned");
+        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":200,\"recurring\":false}}")
+                .contains("already has a budget"), "no second budget for a category");
+        String updated = tool.apply("{\"name\":\"update_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":\"£250\"}}");
+        eq(true, updated.contains("\"over_by\":\"£30.00\"") && updated.contains("\"to\":\"" + now.plusMonths(11) + "\""),
+                "update keeps the months " + updated);
+        eq(true, updated.contains("Groceries is over budget this month: £280.00 spent against £250.00"), "over budget reminder");
+        eq(true, tool.apply("{\"name\":\"month_summary\",\"arguments\":{\"month\":\"" + now + "\"}}").contains("budget_notices"),
+                "reminder rides on every answer");
+        Map<?, ?> shown = (Map<?, ?>) ((List<?>) agentStore.summary(now.toString()).get("categories")).stream()
+                .filter(c -> "Groceries".equals(((Map<?, ?>) c).get("name"))).findFirst().orElseThrow();
+        eq(25000L, shown.get("budget"), "dashboard shows the personal agent's budget");
+        eq(null, ((Map<?, ?>) ((List<Object>) (List<?>) agentStore.summary(now.plusMonths(12).toString()).get("categories")).stream()
+                .filter(c -> "Groceries".equals(((Map<?, ?>) c).get("name"))).findFirst().orElse((Object) Map.of())).get("budget"),
+                "nothing after the 12 months");
+        String once = tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Shopping\",\"amount\":50,\"recurring\":false}}");
+        eq(true, once.contains("\"to\":\"" + now + "\"") && once.contains("\"repeats_monthly\":false"), "one month only");
+        eq(false, once.contains("Shopping's"), "a one-month budget is not offered an extension");
+        eq(true, tool.apply("{\"name\":\"extend_budget\",\"arguments\":{\"category\":\"Groceries\"}}")
+                .contains("\"to\":\"" + now.plusMonths(23) + "\""), "extended by 12 more months");
+        // A repeating budget made on the phone that ends this month: the personal agent is told to ask about extending.
+        agentStore.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(Map.of("category", "Eating out",
+                "pence", 6000L, "first", now.minusMonths(11).toString(), "last", now.toString(), "recurring", 1L,
+                "changed", "2026-01-01T00:00:00Z")));
+        String ending = tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}");
+        eq(true, ending.contains("Eating out's £60.00 monthly budget ends this month (" + now + "). Ask the owner whether to extend it."),
+                "ending soon " + ending);
+        eq(true, tool.apply("{\"name\":\"extend_budget\",\"arguments\":{\"category\":\"Eating out\",\"months\":6}}")
+                .contains("\"to\":\"" + now.plusMonths(6) + "\""), "extended by the months asked");
+        eq(false, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("Ask the owner whether to extend"),
+                "no question once extended");
+        eq(true, tool.apply("{\"name\":\"remove_budget\",\"arguments\":{\"category\":\"Groceries\"}}").contains("\"removed\":\"Groceries\""),
+                "removed");
+        eq(false, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("\"category\":\"Groceries\""), "gone from the list");
+        eq(true, tool.apply("{\"name\":\"remove_budget\",\"arguments\":{\"category\":\"Groceries\"}}").contains("has no budget to remove"),
+                "nothing to remove twice");
+        // The phone's older copy does not bring it back; a later change on the phone does.
+        Map<String, Object> afterSync = agentStore.syncWithPhone(List.of(), Map.of(), Map.of("Groceries", 30000L), List.of(), List.of(),
+                List.of(Map.of("category", "Groceries", "pence", 30000L, "first", now.toString(), "last", now.plusMonths(11).toString(),
+                        "recurring", 1L, "changed", "2026-01-01T00:00:00Z")));
+        eq(false, afterSync.get("budgets").toString().contains("Groceries"), "removed budget stays removed after a sync");
+        eq(true, afterSync.get("budgetList").toString().contains("category=Groceries, pence=0"), "phone is told it was removed");
+        agentStore.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(Map.of("category", "Groceries",
+                "pence", 32000L, "first", now.toString(), "last", now.plusMonths(11).toString(), "recurring", 1L,
+                "changed", "2099-01-01T00:00:00Z")));
+        eq(true, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("\"per_month\":\"£320.00\""), "newer phone change wins");
+        agentStore.setBudget("Groceries", 31000);
+        eq(true, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("\"to\":\"" + now.plusMonths(11) + "\""),
+                "changing the amount on the dashboard keeps the months");
+        eq(true, PersonalAgent.listenAddress("local").isLoopbackAddress(), "listen=local is this computer only");
+        eq(true, PersonalAgent.listenAddress(" Local ").isLoopbackAddress(), "listen setting ignores case and spaces");
+        for (String wrong : new String[] {"0.0.0.0", "all", "", "192.168.1.5"}) { // made-up addresses; private-check: ok
+            try {
+                PersonalAgent.listenAddress(wrong);
+                eq("refused", "accepted", "listen=" + wrong + " is refused");
+            } catch (java.io.IOException e) {
+                eq(true, e.getMessage().contains("wsl or local"), "listen=" + wrong + " is refused");
+            }
+        }
+        var agentServer = agent.start(new InetSocketAddress(PersonalAgent.listenAddress("local"), 0));
+        try {
+            String url = "http://127.0.0.1:" + agentServer.getAddress().getPort() + "/mcp";
+            HttpClient agentClient = HttpClient.newHttpClient();
+            eq(401, status(agentClient, HttpRequest.newBuilder(URI.create(url)).POST(HttpRequest.BodyPublishers.ofString("{}"))), "no token refused");
+            eq(200, status(agentClient, HttpRequest.newBuilder(URI.create(url)).header("Authorization", "Bearer " + "t".repeat(40))
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"))), "token accepted");
+        } finally {
+            agentServer.stop(0);
+        }
+
+        // Phone link: pairing, tokens, and a question answered with a stand-in model.
+        Path linkDir = Files.createTempDirectory("link");
+        PhoneLink link = new PhoneLink(linkDir);
+        PhoneLink.model = prompt -> "{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"categories\":[\"Groceries\"],\"direction\":\"spent\"}";
+        var linkServer = link.start(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+        try {
+            var trustAll = javax.net.ssl.SSLContext.getInstance("TLSv1.3");
+            trustAll.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+                public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) { }
+                public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) { }
+                public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+            }}, null);
+            var params = new javax.net.ssl.SSLParameters();
+            params.setEndpointIdentificationAlgorithm(null); // the linkClient pins the certificate instead
+            HttpClient linkClient = HttpClient.newBuilder().sslContext(trustAll).sslParameters(params).build();
+            String base = "https://127.0.0.1:" + linkServer.getAddress().getPort();
+            java.util.function.BiFunction<String, String, HttpResponse<String>> post = (path, json) -> {
+                try {
+                    return linkClient.send(HttpRequest.newBuilder(URI.create(base + path)).POST(HttpRequest.BodyPublishers.ofString(json)).build(),
+                            HttpResponse.BodyHandlers.ofString());
+                } catch (Exception e) { throw new RuntimeException(e); }
+            };
+            eq(401, post.apply("/hello", "{}").statusCode(), "unpaired linkClient refused");
+            String code = link.newCode().replace(" ", "");
+            eq(400, post.apply("/pair", "{\"code\":\"00000000x\"}").statusCode(), "wrong code refused");
+            HttpResponse<String> paired = post.apply("/pair", "{\"code\":\"" + code + "\"}");
+            eq(200, paired.statusCode(), "pairing");
+            String token = (String) ((Map<?, ?>) Json.parse(paired.body())).get("token");
+            eq(400, post.apply("/pair", "{\"code\":\"" + code + "\"}").statusCode(), "code works once");
+            eq(false, Files.readString(linkDir.resolve("phone-tokens.txt")).contains(token), "token itself not stored");
+            HttpResponse<String> linkAnswer = linkClient.send(HttpRequest.newBuilder(URI.create(base + "/ask")).header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"question\":\"groceries last month\",\"categories\":[\"Groceries\",\"Bills\"],\"today\":\"2026-12-05\"}")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            eq(200, linkAnswer.statusCode(), "question answered");
+            eq(true, linkAnswer.body().contains("\"categories\":[\"Groceries\"]"), "filter returned");
+            eq(true, PhoneLink.allowed(InetAddress.getByName("192.168.1.20")), "home network allowed");
+            eq(true, PhoneLink.allowed(InetAddress.getByName("100.101.102.103")), "Tailscale allowed");
+            eq(false, PhoneLink.allowed(InetAddress.getByName("8.8.8.8")), "internet refused");
+        } finally {
+            linkServer.stop(0);
+        }
+
+        var pair = KeyPairGenerator.getInstance("RSA");
+        pair.initialize(2048);
+        eq(3, BankCheck.token("app", pair.generateKeyPair().getPrivate()).split("\\.").length, "token shape");
+
+        // ---- money left at the end of a month carries into the next (made-up figures)
+        Store flow = new Store(Files.createTempDirectory("spend-flow").resolve("spend.db"));
+        flow.add("Monzo", Csv.parse("""
+                Transaction ID,Date,Name,Amount,Description
+                f1,28/10/2026,Employer,3000.00,SALARY
+                f2,29/10/2026,Tesco,-100.00,TESCO STORES
+                f3,30/10/2026,Remitly,-400.00,REMITLY
+                f4,31/10/2026,Savings pot,-500.00,TO SAVINGS ACCOUNT
+                f5,05/11/2026,Tesco,-1400.00,TESCO STORES
+                f6,06/11/2026,Friend,80.00,FROM FRIEND
+                """, false));
+        String toSavings = ((List<?>) flow.summary("2026-10").get("transactions")).stream().map(o -> (Map<?, ?>) o)
+                .filter(t -> Long.valueOf(-50000L).equals(t.get("pence"))).map(t -> (String) t.get("id")).findFirst().orElseThrow();
+        flow.setCategory(toSavings, "Savings", null);
+        Map<String, Object> oct = flow.summary("2026-10"), nov = flow.summary("2026-11");
+        eq(0L, oct.get("broughtForward"), "nothing before the first month");
+        eq(50000L, oct.get("saved"), "moved to savings in October");
+        eq(300000L - 10000 - 40000 - 50000, nov.get("broughtForward"), "October's salary, less spending, India and savings, carries into November");
+        eq(0L, nov.get("saved"), "nothing saved in November");
+        eq(false, flow.categoryList().stream().anyMatch(c -> "Savings".equals(c.get("name")) && "spend".equals(c.get("kind"))),
+                "Savings is not spending");
+
+        System.out.println("All " + checks + " checks passed.");
+    }
+
+    private interface Callable {
+        void run() throws Exception;
+    }
+
+    private static String raw(Path file) throws java.io.IOException {
+        return new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.ISO_8859_1);
+    }
+
+    private static int status(HttpClient http, HttpRequest.Builder request) throws Exception {
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode();
+    }
+}

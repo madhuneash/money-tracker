@@ -1,0 +1,136 @@
+package app.moneytracker.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.moneytracker.core.Entry
+import app.moneytracker.core.Ledger
+import app.moneytracker.core.Money
+import app.moneytracker.data.Importer
+import app.moneytracker.data.Repository
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+val ACCOUNTS = listOf("HSBC Rewards credit card", "HSBC debit", "Monzo")
+private val D = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
+
+@Composable
+fun AccountsScreen(
+    entries: List<Entry>, imports: List<Repository.Import>, results: List<Importer.Result>, busy: Boolean,
+    onPickStatements: () -> Unit, onPickCsv: (String) -> Unit,
+    bills: List<BillOutcome> = emptyList(), pending: List<Repository.Pending> = emptyList(),
+    onPickBills: () -> Unit = {}, onOpenBill: (Repository.Pending) -> Unit = {}, onTakeBill: () -> Unit = {},
+) {
+    var csvFor by remember { mutableStateOf(false) }
+    val month = YearMonth.now()
+    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+        item { TopBar("Accounts") }
+        item {
+            SectionCard {
+                Text("Import", style = MaterialTheme.typography.titleMedium)
+                Text("Statements are read on this phone and then forgotten: only the transactions are kept. Nothing is uploaded.",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text("Statements")
+                    }
+                    OutlinedButton(onClick = { csvFor = true }, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.TableChart, null); Spacer(Modifier.width(6.dp)); Text("Bank CSV")
+                    }
+                }
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = onTakeBill, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("Take photo")
+                    }
+                    OutlinedButton(onClick = onPickBills, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.AutoMirrored.Rounded.ReceiptLong, null); Spacer(Modifier.width(6.dp)); Text("Bill photos")
+                    }
+                }
+                Text("Bills: read on this phone and not kept (a camera photo is deleted as soon as it is read). " +
+                    "A bill is saved to its payment when the shop, total and date fit.",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+                Text("HSBC credit card, HSBC current account and Monzo PDFs. A statement is imported only if its rows agree with its printed totals.",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+                for (r in results) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
+                    Icon(if (r.error == null) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null,
+                        tint = if (r.error == null) Palette.Green else Palette.Red, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(r.error?.let { "${r.name}: $it" } ?: "${r.name} (${r.account}): read ${r.read}, added ${r.added} new.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                BillOutcomes(bills)
+            }
+        }
+        item { PendingBills(pending, onOpenBill) }
+        item { Text("YOUR ACCOUNTS", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp)) }
+        val accounts = (ACCOUNTS + entries.map { it.account }).distinct()
+        items(accounts) { a ->
+            val mine = entries.filter { it.account == a }
+            val last = mine.filter { !it.typedIn }.maxOfOrNull { it.date }
+            val spent = Ledger.totals(Ledger.within(mine, month.atDay(1), month.atEndOfMonth())).outcome
+            // A statement is due about a month after the last imported transaction.
+            val due = last != null && ChronoUnit.DAYS.between(last, LocalDate.now()) > 35
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Card), Alignment.Center) {
+                        Icon(accountIcon(a), null, tint = Palette.AccentLight)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(a, fontWeight = FontWeight.SemiBold)
+                        Text(when {
+                            mine.isEmpty() -> "Nothing imported yet"
+                            last == null -> "${mine.size} payments typed in"
+                            else -> "Up to ${last.format(D)} · ${mine.size} payments"
+                        }, color = if (due) Palette.Amber else Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        if (due) Text("A new statement is probably ready", color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(Money.format(-spent), color = if (spent > 0) Palette.Red else Palette.Muted, fontWeight = FontWeight.SemiBold)
+                        Text("this month", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        if (imports.isNotEmpty()) {
+            item { Text("RECENT IMPORTS", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp)) }
+            items(imports.take(10)) { i ->
+                Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                    Text("${i.account} · ${if (i.kind == "statement") "statement" else "CSV"}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Text("${i.added} new of ${i.rows} · ${i.at.take(10)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    if (csvFor) AlertDialog(onDismissRequest = { csvFor = false }, title = { Text("Which account is this CSV from?") },
+        text = {
+            Column {
+                for (a in ACCOUNTS) Text(a, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .clickable { csvFor = false; onPickCsv(a) }.padding(vertical = 12.dp, horizontal = 8.dp))
+            }
+        }, confirmButton = {}, dismissButton = { TextButton(onClick = { csvFor = false }) { Text("Cancel") } })
+}
+
+private fun accountIcon(name: String): ImageVector = when {
+    name.contains("credit", true) -> Icons.Rounded.CreditCard
+    name == "Cash" -> Icons.Rounded.Payments
+    else -> Icons.Rounded.AccountBalance
+}

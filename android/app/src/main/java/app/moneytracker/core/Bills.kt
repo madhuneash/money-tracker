@@ -1,0 +1,254 @@
+package app.moneytracker.core
+
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** One piece of text read from a photo and where it sits: [y] down the page, [x] across. */
+data class TextLine(val y: Int, val x: Int, val text: String)
+
+/** [pence] is what was paid; [saved] is the money off, so the full price is the two together. */
+data class BillItem(val name: String, val quantity: Int, val pence: Long, val saved: Long = 0)
+
+data class BillDraft(val shop: String, val date: String, val total: Long, val tender: String, val items: List<BillItem>) {
+    val sum: Long get() = items.sumOf { it.pence }
+}
+
+/**
+ * Reads a shop bill from text found on a photo, the same rules as the laptop app (Bill.java). The
+ * result is a draft for you to check; the photo itself is never kept.
+ */
+object Bills {
+    private val PRICE = Regex("(?:^|\\s)(-\\s?)?[£E]?\\s?([\\dOo]{1,4}\\s?[.,]\\s?[\\dOo]{2})\\s?(-)?(?:\\s?[A-D*])?$")
+    private val TOTAL = Regex("\\b(total|balance due|to pay|amount due)\\b", RegexOption.IGNORE_CASE)
+    private val NOT_AN_ITEM = Regex("\\b(sub\\s?total|total|balance|to pay|change|cash|visa|" +
+        "mastercard|card|contactless|vat|savings?|you saved|points|auth|merchant|tender|amount)\\b", RegexOption.IGNORE_CASE)
+    private val MANY = Regex("^(\\d{1,2})\\s?[xX@]\\s?[£E]?\\s?[\\d.,]+.*$")
+    private val PHONE_BAR = Regex("(\\bLTE\\b|\\b[KMB]/S\\b|\\bR?[45]G\\b.*\\bR?[45]G\\b|\\bVo\\b.*\\b(R?4G|5G)\\b|^\\d{1,2}:\\d{2}\\b)",
+        RegexOption.IGNORE_CASE)
+    private val UNIT = Regex("(?:\\s+[xX])?\\s+[£EQ]\\s?([\\dOolI]{1,3}\\s?[.,]\\s?[\\dOo]{2})$")
+    private val EACH = Regex("(\\d{1,2})\\s?[xX]\\s+[£EQ]?\\s?[\\dOoQlI]{0,3}\\s?[.,]\\s?[\\dOo]{2}$")
+    private val DATE = Regex("(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)")
+    private val SKIP_UNPRICED = Regex(".*(kg|/kg|@|coupon|reward|off|cut|plus).*", RegexOption.IGNORE_CASE)
+    private val BARE_COUNT = Regex("(\\d)\\s?[xX]$")
+    private val SHOPS = listOf("Tesco", "Iceland", "Argos", "Currys", "Amazon", "Asda", "Sainsbury's", "Morrisons", "Waitrose",
+        "Lidl", "Aldi", "John Lewis", "Marks & Spencer", "M&S", "IKEA", "B&Q", "Boots", "Primark", "Costa", "Deliveroo", "B&M",
+        "Co-op", "Ocado")
+
+    private fun amount(s: String) = Money.pence(s.replace(" ", "").replace(',', '.').replace('O', '0').replace('o', '0')
+        .replace('l', '1').replace('I', '1'))
+
+    /** A receipt that is already text, such as one copied from a shop's website. */
+    fun fromText(text: String): BillDraft {
+        val lines = mutableListOf<TextLine>()
+        var row = 0
+        for (raw in text.replace(' ', ' ').lines()) {
+            if (raw.isBlank()) continue
+            val clean = raw.replace('\t', ' ').replace(Regex(" {2,}"), " ").trim()
+            if (lines.isNotEmpty() && clean.matches(Regex("-?£?\\d{1,4}\\.\\d\\d-?(\\s?[A-D*])?"))) row--
+            lines.add(TextLine(row * 30, lines.size, clean))
+            row++
+        }
+        require(lines.size <= 1000) { "That is too long for one receipt." }
+        return parse(lines)
+    }
+
+    fun parse(lines: List<TextLine>, today: LocalDate = LocalDate.now()): BillDraft {
+        val rows = rows(lines)
+        val items = mutableListOf<BillItem>()
+        var total = 0L
+        var pastItems = false
+        val unpriced = mutableListOf<String>()
+        val unpricedAt = mutableListOf<Int>()
+        val unpricedSaved = mutableListOf<Long>() // money off read under each of them
+        for (text in rows) {
+            // A leading 1 read apart ("1 0.50" is 10.50), or read as a small L or capital i ("l.89").
+            val row = text.replace(Regex("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))"), "$11")
+                .replace(Regex("(?<![\\d.,])([-£E]?1) (?=\\d{1,2}[.,]\\d\\d)"), "$1")
+            if (PHONE_BAR.containsMatchIn(row)) continue
+            val price = PRICE.find(row)
+            if (price == null) {
+                if (!pastItems && items.isNotEmpty() && !NOT_AN_ITEM.containsMatchIn(row) && !SKIP_UNPRICED.matches(row)
+                    && row.count { it.isLetter() } >= 4) {
+                    unpriced.add(row)
+                    unpricedAt.add(items.size)
+                    unpricedSaved.add(0L)
+                }
+                continue
+            }
+            val pence = amount(price.groupValues[2])
+            var name = row.substring(0, price.range.first).trim()
+            val lower = name.lowercase(Locale.UK)
+            if (TOTAL.containsMatchIn(name) && "sub" !in lower && "saving" !in lower && "discount" !in lower) total = maxOf(total, pence)
+            val off = price.groupValues[1].isNotEmpty() || price.groupValues[3].isNotEmpty()
+            if (off && !pastItems && !TOTAL.containsMatchIn(name)) {
+                // Money off belongs to the item above it; under a name whose own price was not read, to that item.
+                if (unpriced.isNotEmpty() && unpricedAt.last() == items.size) {
+                    unpricedSaved[unpricedSaved.lastIndex] += pence
+                } else if (items.isNotEmpty()) {
+                    val last = items.removeAt(items.lastIndex)
+                    val taken = minOf(pence, last.pence)
+                    items.add(last.copy(pence = last.pence - taken, saved = last.saved + taken))
+                }
+                continue
+            }
+            if (NOT_AN_ITEM.containsMatchIn(name)) {
+                if (TOTAL.containsMatchIn(name) && "sub" !in lower) pastItems = true // the rest is how it was paid
+                continue
+            }
+            if (pastItems) continue
+            val many = MANY.matchEntire(name)
+            if (many != null && items.isNotEmpty()) {
+                val last = items.removeAt(items.lastIndex)
+                items.add(BillItem(last.name, many.groupValues[1].toInt(), pence, last.saved))
+                continue
+            }
+            var quantity = 1
+            val each = EACH.find(name)
+            val unit = UNIT.find(name)
+            val one = unit?.let { amount(it.groupValues[1]) } ?: 0L
+            if (each != null) {
+                quantity = each.groupValues[1].toInt()
+                name = name.substring(0, each.range.first)
+            } else if (one > 0) name = name.substring(0, unit!!.range.first)
+            if (one > 0 && pence % one == 0L && pence / one in 1..99) quantity = (pence / one).toInt()
+            BARE_COUNT.find(name.trim())?.let {
+                quantity = it.groupValues[1].toInt()
+                name = name.trim().substring(0, it.range.first)
+            }
+            // A 1 before a unit is often read as a capital i or small L ("Carrots Ikg"), and "Milk" as "Mi 1k".
+            name = name.replace(Regex("(?<=\\s)[Il](?=(kg|g|ml|l|ltr|k)\\b)"), "1").replace(Regex("\\b([Mm])i\\s?[1lI]k\\b"), "\$1ilk")
+            // Product codes mean nothing to a person.
+            name = name.replace(Regex("\\s+\\d{4,}\\b"), "").replace(Regex("\\s+[xX]$"), "").replace(Regex("\\s+00\\d*$"), "").trim()
+            if (name.count { it.isLetter() } >= 2) items.add(BillItem(mask(name.take(60)), quantity, pence))
+        }
+        // One item without a price can only be what is left of the total.
+        val left = total - items.sumOf { it.pence }
+        if (unpriced.size == 1 && left in 1 until 10_000) {
+            var name = unpriced[0].replace(Regex("\\s+\\d{1,2}\\.?$"), "").replace(Regex("\\s+\\d{6,8}\\b"), "").trim()
+            var count = 1
+            Regex("(\\d)\\s?[xX]\\b.*$").find(name)?.let { count = it.groupValues[1].toInt(); name = name.substring(0, it.range.first).trim() }
+            items.add(unpricedAt[0], BillItem(mask(name.take(60)), count, left, unpricedSaved[0]))
+        }
+        var tender = ""
+        var after = false
+        for (r in rows) {
+            val low = r.lowercase(Locale.UK)
+            if (TOTAL.containsMatchIn(low) && "sub" !in low) after = true
+            if (!after) continue
+            if (low.matches(Regex(".*(gift ?card|voucher).*"))) tender = "gift"
+            else if (tender.isEmpty() && low.matches(Regex(".*(visa|mastercard|debit|contactless).*"))) tender = "card"
+        }
+        val all = rows.joinToString("\n")
+        var date = ""
+        for (d in DATE.findAll(all)) {
+            val year = d.groupValues[3].replace(" ", "").toInt()
+            try {
+                val day = LocalDate.of(if (year < 100) 2000 + year else year, d.groupValues[2].replace(" ", "").toInt(),
+                    d.groupValues[1].replace(" ", "").toInt())
+                // Reference numbers can look like dates, so only believable ones count.
+                if (day.year >= 2015 && !day.isAfter(today.plusDays(1))) { date = day.toString(); break }
+            } catch (_: DateTimeException) { }
+        }
+        return BillDraft(shop(all), date, total, tender, items.take(100))
+    }
+
+    /** The shop named nearest the top. */
+    fun shop(text: String): String {
+        val lower = text.lowercase(Locale.UK)
+        return SHOPS.mapNotNull { s ->
+            Regex("(?<![\\p{L}])" + Regex.escape(s.lowercase(Locale.UK).replace("'s", "")) + "(?![\\p{L}])").find(lower)?.let { it.range.first to s }
+        }.minByOrNull { it.first }?.second ?: ""
+    }
+
+    /** A line that is only a price, as in the price column: "4.49 B", "-0.65", "I .99 A". */
+    private val PRICE_ONLY = Regex("^-?\\s?[£E]?\\s?[\\dOolI]{0,4}\\s?[.,]\\s?[\\dOo]{2}\\s?-?\\s?[A-D*]?$")
+    /** Words of a line that takes money off the item above. */
+    private val DISCOUNT_WORDS = Regex("(\\boff\\b|coupon|price ?cut|saving|discount|reward|\\bplus\\b|promo|multi ?buy|deal|clubcard|nectar)",
+        RegexOption.IGNORE_CASE)
+
+    /**
+     * Lines a photo's price column up with the words beside it, as the laptop does (Bill.level). A tilted
+     * or curled bill puts each price a little above or below its name, sometimes nearly half a row, and
+     * by different amounts down the page as the paper waves. Going down the prices, each is paired with a
+     * nearby line of words (or none) so that as many prices as possible have a partner, money off sits
+     * beside words such as "off" or "coupon", and the shift changes little from one price to the next.
+     * The meaning settles what geometry alone cannot: a shift of a whole row also lines everything up,
+     * but pairs names with discounts.
+     */
+    fun level(lines: List<TextLine>): List<TextLine> {
+        val loose = lines.filter { !PRICE_ONLY.matches(it.text.trim()) }
+        if (loose.isEmpty()) return lines
+        val middleX = loose.map { it.x }.sorted()[loose.size / 2]
+        val prices = lines.filter { PRICE_ONLY.matches(it.text.trim()) && it.x > middleX }.sortedBy { it.y }
+        if (prices.size < 3) return lines
+        val words = lines.filter { it !in prices }.sortedBy { it.y }
+        if (words.size < 3) return lines
+        val gaps = words.zipWithNext { a, b -> b.y - a.y }.filter { it > 4 }.sorted()
+        if (gaps.isEmpty()) return lines
+        val row = gaps[gaps.size / 2].toDouble()
+
+        // For each price, the lines of words it might sit beside (index into words), or -1 for none.
+        val options = prices.map { p -> words.indices.filter { abs(words[it].y - p.y) <= row * 0.75 } + -1 }
+        val n = prices.size
+        val cost = Array(n) { DoubleArray(options[it].size) }
+        val shiftOf = Array(n) { DoubleArray(options[it].size) } // the shift in force after price j
+        val wordOf = Array(n) { IntArray(options[it].size) }
+        val from = Array(n) { IntArray(options[it].size) }
+        for (j in 0 until n) {
+            val p = prices[j]
+            for ((k, w) in options[j].withIndex()) {
+                var reward = 0.0
+                var shift = 0.0
+                if (w >= 0) {
+                    shift = (words[w].y - p.y).toDouble()
+                    val price = p.text.trim()
+                    val off = price.startsWith("-") || price.endsWith("-")
+                    reward = 1.0 + if (off == DISCOUNT_WORDS.containsMatchIn(words[w].text)) 1.0 else 0.0
+                }
+                var best = Double.MAX_VALUE
+                var bestFrom = -1
+                var lastWord = w
+                var carried = shift
+                if (j == 0) best = -reward + if (w >= 0) abs(shift) / (row * 0.5) else 0.0
+                else for (b in options[j - 1].indices) {
+                    val last = wordOf[j - 1][b]
+                    if (w >= 0 && last >= w) continue // pairs keep their order down the page
+                    val c = cost[j - 1][b] - reward + if (w >= 0) abs(shift - shiftOf[j - 1][b]) / (row * 0.15) else 0.0
+                    if (c < best) {
+                        best = c; bestFrom = b
+                        lastWord = if (w >= 0) w else last
+                        carried = if (w >= 0) shift else shiftOf[j - 1][b]
+                    }
+                }
+                cost[j][k] = best; shiftOf[j][k] = carried; wordOf[j][k] = lastWord; from[j][k] = bestFrom
+            }
+        }
+        var k = cost[n - 1].indices.minBy { cost[n - 1][it] }
+        val shifts = DoubleArray(n)
+        for (j in n - 1 downTo 0) {
+            shifts[j] = shiftOf[j][k]
+            if (j > 0) k = from[j][k]
+        }
+        return words + prices.mapIndexed { j, p -> p.copy(y = (p.y + shifts[j]).roundToInt()) }
+    }
+
+    /** Pieces at the same height joined into one row, left to right. */
+    private fun rows(lines: List<TextLine>): List<String> {
+        val sorted = lines.sortedBy { it.y }
+        val gaps = sorted.zipWithNext { a, b -> b.y - a.y }.filter { it > 8 }.sorted()
+        val near = if (gaps.isEmpty()) 12 else maxOf(8, gaps[gaps.size / 2] * 2 / 5)
+        val out = mutableListOf<String>()
+        val row = mutableListOf<TextLine>()
+        for (l in sorted) {
+            if (row.isNotEmpty() && l.y - row[0].y > near) { out.add(join(row)); row.clear() }
+            row.add(l)
+        }
+        if (row.isNotEmpty()) out.add(join(row))
+        return out
+    }
+
+    private fun join(row: List<TextLine>) = row.sortedBy { it.x }.joinToString(" ") { it.text.trim() }
+}

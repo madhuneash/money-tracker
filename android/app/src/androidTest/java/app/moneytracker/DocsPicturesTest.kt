@@ -1,0 +1,140 @@
+package app.moneytracker
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.core.Csv
+import app.moneytracker.data.Repository
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import kotlin.random.Random
+
+/**
+ * Takes the phone pictures in docs/images, from invented data. Skipped unless run with the argument
+ * pictures=true (see screenshots.ps1), and like every device test it erases the app's data, so it is
+ * only ever run on the emulator.
+ */
+@RunWith(AndroidJUnit4::class)
+class DocsPicturesTest {
+    @get:org.junit.Rule val compose = createEmptyComposeRule()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val app = context.applicationContext as MoneyTrackerApp
+
+    private fun reset() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.lock() }
+        Repository.delete(context)
+        app.session.vault.destroy()
+    }
+
+    private fun see(text: String) =
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
+
+    private fun tab(name: String) {
+        compose.onNodeWithContentDescription(name).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        Thread.sleep(700)
+        val bitmap = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap()
+        val dir = File(context.getExternalFilesDir(null), "docs-pictures").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun pictures() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pictures") == "true")
+        reset()
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            see("Choose a PIN")
+            shot("phone-pin")
+            repeat(2) { for (d in "123456") tap(d.toString()); tap("OK"); compose.waitForIdle() }
+            compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+
+            val repo = app.session.repo!!
+            repo.add("Monzo", Csv.parse(current()), "statement")
+            repo.add("HSBC Rewards credit card", Csv.parse(card()), "statement")
+            repo.setBudget("Groceries", 30000)
+            repo.setBudget("Eating out", 12000)
+            repo.setBudget("Transport", 8000)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
+            scenario.recreate() // opens on the latest month with payments
+
+            tab("Stats"); see("DEBITS")
+            if (YearMonth.now() > months.last()) { // show the last invented month
+                repeat(YearMonth.now().monthValue - months.last().monthValue + 12 * (YearMonth.now().year - months.last().year)) {
+                    compose.onNodeWithTag("month swipe").performTouchInput { swipeRight() }
+                    compose.waitForIdle()
+                }
+            }
+            see("November")
+            shot("phone-stats")
+            tap("Budget"); see("Tap a budget")
+            shot("phone-budget")
+            tab("Transactions")
+            tap("Weekly")
+            shot("phone-transactions")
+            tap("Calendar")
+            shot("phone-calendar")
+            compose.onNodeWithContentDescription("Add a payment").performClick()
+            see("Amount debited")
+            for (k in listOf("1", "2", ".", "5", "0")) compose.onAllNodesWithText(k).onLast().performClick()
+            shot("phone-add")
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            tab("Accounts")
+            shot("phone-accounts")
+            tab("Settings")
+            shot("phone-settings")
+        } finally {
+            scenario.close()
+            reset()
+        }
+    }
+
+    private val day = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+    private fun line(b: StringBuilder, d: LocalDate, what: String, pence: Long) {
+        b.append(d.format(day)).append(',').append(what).append(',')
+            .append(if (pence < 0) "-" else "").append(kotlin.math.abs(pence) / 100).append('.')
+            .append(String.format(java.util.Locale.UK, "%02d", kotlin.math.abs(pence) % 100)).append('\n')
+    }
+
+    private val months = listOf(YearMonth.of(2026, 9), YearMonth.of(2026, 10), YearMonth.of(2026, 11))
+
+    private fun current() = StringBuilder("Date,Description,Amount\n").also { b ->
+        val r = Random(3)
+        for (m in months) {
+            line(b, m.atDay(25), "ACME LTD SALARY", 285000)
+            line(b, m.atDay(1), "RENT LANDLORD SO", -95000)
+            line(b, m.atDay(2), "COUNCIL TAX", -15400)
+            line(b, m.atDay(3), "OCTOPUS ENERGY", -(7800L + r.nextInt(2500)))
+            line(b, m.atDay(5), "EE LIMITED", -2000)
+            line(b, m.atDay(8), "NETFLIX.COM", -1099)
+            line(b, m.atDay(12), "PUREGYM", -2499)
+        }
+    }.toString()
+
+    private fun card() = StringBuilder("Date,Description,Amount\n").also { b ->
+        val r = Random(5)
+        val shops = listOf("TESCO STORES", "SAINSBURYS S/MKTS", "LIDL GB", "ALDI STORES")
+        val eating = listOf("DELIVEROO", "PRET A MANGER", "NANDOS", "COSTA COFFEE")
+        for (m in months) for (week in 0 until 4) {
+            val d = m.atDay(3 + week * 7)
+            line(b, d, shops[r.nextInt(shops.size)], -(1800L + r.nextInt(4200)))
+            line(b, d.plusDays(2), eating[r.nextInt(eating.size)], -(1900L + r.nextInt(3200)))
+            line(b, d.plusDays(4), "TFL TRAVEL CH", -(280L + r.nextInt(900)))
+            if (week == 2) line(b, d.plusDays(1), "AMAZON.CO.UK MARKETPLACE", -(1500L + r.nextInt(5000)))
+        }
+    }.toString()
+}

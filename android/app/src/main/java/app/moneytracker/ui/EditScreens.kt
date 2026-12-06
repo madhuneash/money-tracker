@@ -1,0 +1,221 @@
+package app.moneytracker.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.moneytracker.core.Categories
+import app.moneytracker.core.Entry
+import app.moneytracker.core.Money
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val PICKED = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)", Locale.UK)
+
+/** Adding a payment by hand, such as cash, with the calculator pad from the design. */
+@Composable
+fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> Unit,
+              onSave: (LocalDate, String, String, Long, String, String) -> Unit) {
+    var income by remember { mutableStateOf(false) }
+    var date by remember { mutableStateOf(LocalDate.now()) }
+    var expression by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("") }
+    var account by remember { mutableStateOf("Cash") }
+    var payee by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var picking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val value = remember(expression) { Calculator.evaluate(expression) }
+    val choices = if (income) listOf(Categories.INCOME) + categories.filter { it == Categories.TRANSFER }
+        else categories.filter { it != Categories.INCOME }
+
+    Column(Modifier.fillMaxSize().background(Palette.Background).systemBarsPadding()) {
+        TopBar("Transaction", left = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } })
+        Row(Modifier.fillMaxWidth().background(Palette.Surface)) {
+            for ((label, isIncome) in listOf("Debit" to false, "Credit" to true)) {
+                val bg by animateColorAsState(if (income == isIncome) Palette.CardHigh else Color.Transparent, label = "tab")
+                Box(Modifier.weight(1f).background(bg).clickable { income = isIncome; category = "" }.padding(vertical = 13.dp), Alignment.Center) {
+                    Text(label, color = if (income == isIncome) Palette.Text else Palette.Muted)
+                }
+            }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Field("Select date") {
+                Row(Modifier.clickable { picking = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(16.dp), tint = Palette.Muted)
+                    Spacer(Modifier.width(6.dp)); Text(date.format(PICKED))
+                }
+            }
+            Field(if (income) "Amount credited (£)" else "Amount debited (£)") {
+                Text(expression.ifEmpty { "0" }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                if (value != null && expression.any { it in "+-×" }) Text("= " + Money.format(value), color = Palette.AccentLight, style = MaterialTheme.typography.bodySmall)
+            }
+            Field("Category") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    for (c in choices) FilterChip(category == c, { category = c }, { Text(c, fontSize = 12.sp) },
+                        leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
+                }
+            }
+            Field("Account") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (a in (listOf("Cash") + accounts).distinct()) FilterChip(account == a, { account = a }, { Text(a, fontSize = 12.sp) })
+                }
+            }
+            Field("Payee or shop") { Plain(payee, { payee = it.take(60) }, "e.g. Corner shop") }
+            Field("Notes") { Plain(note, { note = it.take(200) }, "Optional") }
+            if (error.isNotEmpty()) Text(error, color = Palette.Red, modifier = Modifier.padding(vertical = 6.dp))
+        }
+        Keypad(
+            onKey = { k -> error = ""; expression = Calculator.press(expression, k) },
+            onReset = { expression = "" },
+            onDone = {
+                val pence = value
+                when {
+                    pence == null || pence <= 0 -> error = "Enter an amount above zero."
+                    category.isEmpty() -> error = "Choose a category."
+                    else -> onSave(date, account, payee.trim(), if (income) pence else -pence, category, note.trim())
+                }
+            })
+    }
+    if (picking) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
+        DatePickerDialog(onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+                    picking = false
+                }) { Text("OK") }
+            }) { DatePicker(state) }
+    }
+}
+
+@Composable
+private fun Field(label: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(label, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        content()
+        HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun Plain(value: String, onChange: (String) -> Unit, hint: String) {
+    TextField(value, onChange, placeholder = { Text(hint, color = Palette.Muted) }, singleLine = true,
+        colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun Keypad(onKey: (String) -> Unit, onReset: () -> Unit, onDone: () -> Unit) {
+    val rows = listOf(listOf("+", "-", "×"), listOf("7", "8", "9"), listOf("4", "5", "6"), listOf("1", "2", "3"), listOf(".", "0", "⌫"))
+    Column(Modifier.background(Palette.Surface).padding(6.dp)) {
+        for (row in rows) Row {
+            for (k in row) Box(Modifier.weight(1f).height(50.dp).padding(2.dp).clip(RoundedCornerShape(10.dp)).clickable { onKey(k) }, Alignment.Center) {
+                Text(k, fontSize = if (k in "+-×") 18.sp else 20.sp, color = if (k in "+-×⌫") Palette.AccentLight else Palette.Text)
+            }
+        }
+        Row(Modifier.padding(top = 4.dp)) {
+            Button(onClick = onReset, colors = ButtonDefaults.buttonColors(containerColor = Palette.Red.copy(alpha = 0.8f)),
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(50.dp).padding(2.dp)) { Text("Reset") }
+            Button(onClick = onDone, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(2f).height(50.dp).padding(2.dp)) { Text("Save") }
+        }
+    }
+}
+
+/** The keypad's sums: + - × on amounts in pounds, worked out in pence. */
+object Calculator {
+    fun press(expr: String, key: String): String = when {
+        key == "⌫" -> expr.dropLast(1)
+        key in "+-×" -> if (expr.isEmpty() || expr.last() in "+-×.") expr else expr + key
+        key == "." -> if (expr.takeLastWhile { it !in "+-×" }.contains('.')) expr else expr + key
+        else -> {
+            val part = expr.takeLastWhile { it !in "+-×" }
+            if (part.substringAfter('.', "").length >= 2 && part.contains('.')) expr else if (expr.length >= 24) expr else expr + key
+        }
+    }
+
+    fun evaluate(expr: String): Long? {
+        if (expr.isEmpty()) return null
+        val tokens = Regex("[+\\-×]|[\\d.]+").findAll(expr).map { it.value }.toList()
+        return runCatching {
+            // × first, then + and -.
+            val terms = mutableListOf<Pair<String, java.math.BigDecimal>>()
+            var sign = "+"
+            var i = 0
+            while (i < tokens.size) {
+                var value = java.math.BigDecimal(tokens[i]); i++
+                while (i + 1 < tokens.size && tokens[i] == "×") { value = value.multiply(java.math.BigDecimal(tokens[i + 1])); i += 2 }
+                terms.add(sign to value)
+                if (i < tokens.size) { sign = tokens[i]; i++ }
+            }
+            val total = terms.fold(java.math.BigDecimal.ZERO) { acc, (s, v) -> if (s == "+") acc + v else acc - v }
+            total.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+        }.getOrNull()
+    }
+}
+
+/** Opened by tapping a payment: change its category, add a note, or delete one you typed in. */
+@Composable
+fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
+               onCategory: (String, Boolean) -> Unit, onNote: (String) -> Unit, onDelete: () -> Unit,
+               items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {}) {
+    var similar by remember { mutableStateOf(true) }
+    var newName by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf(entry.note) }
+    ModalBottomSheet(onDismissRequest = { if (note != entry.note) onNote(note); onDismiss() }, containerColor = Palette.Surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CategoryBadge(entry.category)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(entry.description, fontWeight = FontWeight.SemiBold)
+                    Text("${entry.date.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK))} · ${entry.account}" +
+                        (if (entry.manual) " · set by you" else "") + (if (entry.matched) " · transfer between your accounts" else ""),
+                        color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold)
+            }
+            ItemsList(items, onRemoveItems)
+            Spacer(Modifier.height(18.dp))
+            Text("Category", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (c in categories) FilterChip(c == entry.category, { if (c != entry.category) onCategory(c, similar) }, { Text(c, fontSize = 12.sp) },
+                    leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                OutlinedTextField(newName, { newName = it.take(40) }, singleLine = true, label = { Text("New category") }, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(onClick = { if (newName.isNotBlank()) onCategory(newName.trim(), similar) }) { Text("Use") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { similar = !similar }.padding(vertical = 8.dp)) {
+                Switch(similar, { similar = it })
+                Spacer(Modifier.width(10.dp))
+                Text("Also move similar payments, now and in later imports", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedTextField(note, { note = it.take(200) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
+            if (entry.typedIn) TextButton(onClick = onDelete, modifier = Modifier.padding(top = 8.dp)) {
+                Icon(Icons.Rounded.Delete, null, tint = Palette.Red); Spacer(Modifier.width(6.dp)); Text("Delete this payment", color = Palette.Red)
+            }
+        }
+    }
+}

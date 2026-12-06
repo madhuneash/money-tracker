@@ -1,0 +1,70 @@
+# How your documents and data are handled
+
+[← Back to README](../README.md)
+
+In short: every document you give the app is **read and then thrown away**. Only the payments, items
+and amounts taken from it are kept, on your own computer or phone.
+
+## Each kind of document
+
+| What you give it | Laptop | Phone | What is kept |
+|---|---|---|---|
+| **Statement PDF** | Uploaded from your browser to the app on this computer and read in memory with PDFBox. Never written to disk by the app | Read in memory with PdfBox-Android. Never saved | Date, description (masked), amount and account of each payment, plus the file name (masked) so you can see what was imported |
+| **Bank CSV** | Read in memory | Read in memory | The same as for a statement |
+| **Bill photo** | Written to a new temporary folder only while the Windows text reader runs (a few seconds), then deleted with the folder. The reader runs on this computer | Read in memory with ML Kit's on-device model. A photo from the camera app is written to the app's private cache, read, overwritten and deleted | Shop, date, total and the item lines (name, quantity, price). Not the photo |
+| **Receipt PDF or pasted text** | Read in memory | — | The same as for a bill photo |
+| **Gift card screenshot** | Like a bill photo: a temporary file while it is read, then deleted | — | Shop, value, date and order number that you confirm. **Card numbers and PINs are never stored** |
+| **Amazon order history or a receipt CSV** | Read in memory | — | Date, shop, item, quantity and price |
+
+Where you keep your own copies of statements is up to you. `data\statements\` is a handy folder for
+them, and git ignores it. The app does not need the files after importing.
+
+## Masking
+
+Before anything is saved, every run of **6 or more digits** (spaces and dashes allowed in between) is
+replaced by `[number]`. This covers card numbers, account numbers, references and phone numbers in
+payment descriptions and file names. Names inside descriptions (such as a person you paid) are **not**
+removed.
+
+## Where your data lives
+
+Running from source, the laptop paths below are inside the project folder. The installed Windows app
+keeps them in `%LOCALAPPDATA%\Money tracker` instead.
+
+| Data | Laptop | Phone |
+|---|---|---|
+| Payments, categories, budgets, bills, gift cards | `data\spend.db` (SQLite, **not encrypted**) | App-private SQLCipher database (encrypted) |
+| Previous save, for undoing a wrong import | `data\spend.db.bak` | — |
+| Key for the local model, if it needs one | `data\llm-key.txt` | — |
+| Phone link certificate and paired phones (token hashes only) | `data\` | The laptop's address, pinned certificate and token, encrypted |
+| Assistant token, if you set it up | `data\personal-agent-token.txt` | — |
+| Your settings | `money-tracker.properties` | Inside the encrypted database |
+
+Everything in this table is ignored by git.
+
+## What leaves your computer
+
+| What | To where | When | How to stop it |
+|---|---|---|---|
+| An unfamiliar **grocery product name** (for example "BRKFST PUDS 4PK"), alone, one at a time | Open Food Facts (`world.openfoodfacts.org`) | When a grocery bill has a name the app can't recognise | Set `lookup=off` in `money-tracker.properties` |
+| Nothing else | — | — | — |
+
+Questions go to the model server on **your own computer**. The app refuses any other address. Only the
+question and your category names are sent, never payments.
+
+Between your phone and laptop, data travels only over your home network or Tailscale, encrypted with
+TLS ([SECURITY.md](SECURITY.md#phone-link-laptop--phone)).
+
+## Deleting your data
+
+- **Laptop:** stop the app and delete the `data` folder (for the installed app, the whole `%LOCALAPPDATA%\Money tracker` folder). That removes everything.
+- **Phone:** Settings → **Erase everything** in the app, or uninstall it. The encryption key is
+  destroyed with it, so nothing can be recovered.
+- **One import:** see [Undoing a wrong import](USING.md#things-to-know).
+
+## Before sharing anything
+
+- The `pdf-layout` and `describe` commands print a file's shape with letters and digits replaced. Still
+  read their output before you share it.
+- When reporting a bug, invent the details: copy a line, then change the shop, amounts and dates.
+- Run `check-private-data.ps1` before pushing code ([CONTRIBUTING.md](../CONTRIBUTING.md)).

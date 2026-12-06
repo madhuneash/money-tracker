@@ -1,0 +1,152 @@
+package app.moneytracker
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.data.Repository
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * Uses the app as a person would, from first start: choose a PIN, add a cash payment, look at every
+ * tab, lock and unlock, then erase everything. Made-up data only.
+ */
+@RunWith(AndroidJUnit4::class)
+class ScreensOnDeviceTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val app = context.applicationContext as MoneyTrackerApp
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    @Before fun freshStart() {
+        reset()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+    }
+
+    @After fun tidy() {
+        scenario?.close()
+        reset()
+    }
+
+    private fun reset() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.lock() }
+        Repository.delete(context)
+        app.session.vault.destroy()
+        File(context.filesDir, "test-fail-keys").delete()
+    }
+
+    private fun see(text: String, timeout: Long = 10_000) {
+        compose.waitUntil(timeout) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
+
+    private fun pin(digits: String) {
+        for (d in digits) tap(d.toString())
+        tap("OK")
+    }
+
+    @Test fun firstStartToErase() {
+        // ---- choosing a PIN
+        see("Choose a PIN")
+        pin("123")
+        see("Use at least 6 digits.")
+        pin("123456")
+        see("Enter it again")
+        pin("654321")
+        see("The PINs did not match")
+        see("Choose a PIN")
+        pin("123456")
+        see("Enter it again")
+        pin("123456")
+        compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+
+        // ---- a cash payment typed in
+        compose.onNodeWithContentDescription("Add a payment").performClick()
+        see("Amount debited")
+        for (k in listOf("1", "2", ".", "5", "0")) compose.onAllNodesWithText(k).onLast().performClick()
+        tap("Save")
+        see("Choose a category.")
+        tap("Groceries")
+        compose.onNodeWithText("e.g. Corner shop").performTextInput("Market stall")
+        tap("Save")
+        // Opens on the chart; the typed payment is on the Transactions tab, on its day.
+        compose.onNodeWithContentDescription("Transactions").performClick()
+        see("Market stall")
+        see("12.50")
+
+        // ---- every tab opens
+        for (tab in listOf("Stats", "Accounts", "Settings", "Transactions")) {
+            compose.onNodeWithContentDescription(tab).performClick()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithContentDescription("Stats").performClick()
+        see("DEBITS")
+
+        // ---- a category with two payments opens on the chart to list them
+        compose.onNodeWithContentDescription("Add a payment").performClick()
+        see("Amount debited")
+        compose.onAllNodesWithText("3").onLast().performClick()
+        tap("Save")
+        see("Choose a category.")
+        compose.onAllNodesWithText("Groceries").onLast().performClick() // the add screen is drawn over the chart
+        compose.onNodeWithText("e.g. Corner shop").performTextInput("Village shop")
+        tap("Save")
+        see("2 payments")
+        compose.onNodeWithContentDescription("Show Groceries payments").performClick()
+        see("Village shop")
+        see("Market stall")
+        compose.onNodeWithContentDescription("Hide Groceries payments").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Village shop").fetchSemanticsNodes().isEmpty() }
+
+        // ---- swiping moves one month each time, as far as you like, both ways
+        val now = java.time.YearMonth.now()
+        fun name(m: java.time.YearMonth) = m.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.UK)
+        fun swipe(times: Int, back: Boolean) = repeat(times) {
+            compose.onNodeWithTag("month swipe").performTouchInput { if (back) swipeRight() else swipeLeft() }
+            compose.waitForIdle()
+        }
+        swipe(3, back = true)
+        see(name(now.minusMonths(3)))
+        swipe(5, back = false)
+        see(name(now.plusMonths(2)))
+        swipe(2, back = true)
+        see(name(now))
+        compose.onNodeWithContentDescription("Accounts").performClick()
+        see("Bill photos")
+        compose.onNodeWithContentDescription("Settings").performClick()
+        see("Change PIN")
+
+        // ---- deleting the typed payment
+        compose.onNodeWithContentDescription("Transactions").performClick()
+        tap("Market stall")
+        see("Delete this payment")
+        tap("Delete this payment")
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Market stall").fetchSemanticsNodes().isEmpty() }
+
+        // ---- locking and unlocking
+        compose.onNodeWithContentDescription("Settings").performClick()
+        tap("Lock now")
+        see("Enter your PIN")
+        pin("999999")
+        see("Wrong PIN", 15_000)
+        pin("123456")
+        compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+
+        // ---- erasing everything starts again from the beginning
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Erase everything"))
+        tap("Erase everything")
+        see("Erase everything?")
+        tap("Erase")
+        see("Choose a PIN")
+        check(!Repository.exists(context)) { "database file left behind" }
+        check(!app.session.vault.isSetUp) { "keys left behind" }
+    }
+}

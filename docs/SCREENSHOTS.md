@@ -1,0 +1,79 @@
+# A tour in pictures
+
+[← Back to README](../README.md)
+
+Every picture here was taken from **invented data**: a made-up household with a made-up salary and shop
+visits. None of it is anyone's real spending. To take them again after changing the look, run
+`.\screenshots.ps1` ([how](TESTING.md#pictures-for-the-docs)).
+
+## Laptop dashboard
+
+### Overview
+Money brought forward from earlier months, this month's income and expenses, what is carried forward,
+the savings rate, and six months of spending at a glance. Click a bar to open that month.
+
+![Overview page of the dashboard](images/laptop-overview.png)
+
+The same page in the light theme (🌓 switches):
+
+![Overview page in the light theme](images/laptop-overview-light.png)
+
+### Spending
+Each category against last month and its budget. Here, eating out is over its budget. Regular bills
+are found by themselves, with a warning when one goes up.
+
+![Spending page with budgets and regular bills](images/laptop-spending.png)
+
+### Transactions
+Every payment, searchable, with its category. Change a category and tick **Also move similar
+payments** to make a rule. Transfers between your own accounts are matched and left out of spending.
+
+![Transactions page](images/laptop-transactions.png)
+
+### Groceries
+Add bill photos or receipt PDFs. Each grocery payment shows the items from its bill. One without a bill
+says so, and you can type what you remember.
+
+![Groceries page with items from bills](images/laptop-groceries.png)
+
+### Gift cards
+Buying a gift card isn't spending. What you pay counts when you use the card, and the discount shows as
+saving. Cards can be read from screenshots.
+
+![Gift cards page](images/laptop-gifts.png)
+
+### Goals and net worth
+Balances and savings goals you type in yourself, with how much a month a goal needs.
+
+![Goals and net worth page](images/laptop-goals.png)
+
+### Insights
+Ask in plain English. A model on your own computer turns the question into a filter, and the app does
+the maths.
+
+![Insights page answering a question](images/laptop-insights.png)
+
+### Import
+Statement PDFs, bank CSVs and receipt files, with a list of what has been imported.
+
+![Import page](images/laptop-import.png)
+
+## Phone app
+
+<table>
+<tr>
+<td align="center" width="25%"><img src="images/phone-pin.png" alt="Choosing a PIN" width="200"><br><b>PIN lock</b><br>A 6–12 digit PIN, with fingerprint or face as an option. The database is encrypted.</td>
+<td align="center" width="25%"><img src="images/phone-stats.png" alt="Stats with ring chart" width="200"><br><b>Stats</b><br>Spending by category for the month, with a warning when a budget is exceeded. Swipe for other months.</td>
+<td align="center" width="25%"><img src="images/phone-budget.png" alt="Budgets" width="200"><br><b>Budget</b><br>Each budget's progress. Tap one to change it, or add another.</td>
+<td align="center" width="25%"><img src="images/phone-transactions.png" alt="Weekly transactions" width="200"><br><b>Transactions</b><br>Daily, weekly, monthly or calendar views, with search.</td>
+</tr>
+<tr>
+<td align="center"><img src="images/phone-calendar.png" alt="Calendar view" width="200"><br><b>Calendar</b><br>Each day's total. Tap a day to see its payments.</td>
+<td align="center"><img src="images/phone-add.png" alt="Adding a payment" width="200"><br><b>Add a payment</b><br>A keypad for cash spending, with simple sums.</td>
+<td align="center"><img src="images/phone-accounts.png" alt="Accounts and import" width="200"><br><b>Accounts</b><br>Import statements or CSVs, and photograph bills. Nothing is uploaded.</td>
+<td align="center"><img src="images/phone-settings.png" alt="Settings" width="200"><br><b>Settings</b><br>Security, how your data is protected, and pairing with the laptop.</td>
+</tr>
+</table>
+
+The phone app blocks screenshots on a real phone (`FLAG_SECURE`). These were taken inside the app's own
+test on an emulator.

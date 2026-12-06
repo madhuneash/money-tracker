@@ -1,0 +1,31 @@
+# ---- Your data: never commit any of this
+data/
+money-tracker.properties
+*.db
+*.db-*
+*.bak
+*.pdf
+*.csv
+!test/fixtures/*.csv
+*.heic
+*.pem
+*.p12
+*.key
+*token*.txt
+*-key.txt
+private-words.txt
+
+# ---- Build output and downloaded libraries
+build/
+spend.jar
+lib/*.jar
+*.apk
+dist/
+*.aab
+mapping*.txt
+
+# ---- Local tool settings
+.claude/
+.idea/
+.vscode/
+*.iml

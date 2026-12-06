@@ -1,0 +1,112 @@
+# Phone app (Android)
+
+[← Back to README](../README.md)
+
+The phone app works on its own, with its own encrypted database. You can import statements and bills
+on the phone, add cash payments, and see the same charts and budgets. It can also sync with the laptop
+app over your home Wi-Fi. There is no iPhone version.
+
+## What you need
+
+- **Android Studio** (it includes the Android SDK and the Java it needs to build).
+- An **Android phone with Android 9 or later**, with fingerprint, face or at least a screen lock.
+- A USB cable, with **USB debugging** turned on on the phone (Settings → About phone → tap **Build
+  number** seven times, then Settings → System → Developer options → USB debugging).
+
+## Build
+
+1. Open the `android` folder in Android Studio once. It downloads what it needs and writes
+   `android\local.properties` with your SDK's location. That file is personal and git ignores it.
+2. Build from a terminal:
+
+```powershell
+$env:JAVA_HOME = "$env:ProgramFiles\Android\Android Studio\jbr"
+cd android
+.\gradlew.bat assembleRelease
+```
+
+The app is written to `android\app\build\outputs\apk\release\app-release.apk`.
+
+### Signing
+
+Android only installs an update over an app signed with the **same key**.
+
+- **No key of your own:** the release build is signed with Android Studio's debug key. That is fine for
+  your own phone, but the debug key is different on every computer.
+- **Your own key** (recommended if you keep using the app): create it once, outside the project:
+
+```powershell
+$dir = "$env:USERPROFILE\.money-tracker-signing"
+New-Item -ItemType Directory -Force $dir | Out-Null
+& "$env:ProgramFiles\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -keystore "$dir\release.p12" `
+    -storetype PKCS12 -alias moneytracker -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Money tracker"
+```
+
+Then put the password you chose in `%USERPROFILE%\.money-tracker-signing\password.txt`. The build uses
+the key automatically when it finds it. **Back up that folder privately.** If you lose it, updates can't
+be installed over the app, and you would have to uninstall it (which erases its data) and start again.
+Never commit it: `.gitignore` leaves out `*.p12`, and `check-private-data.ps1` warns about it.
+
+## Install
+
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r android\app\build\outputs\apk\release\app-release.apk
+```
+
+`-r` keeps the app's data when updating.
+
+## First start
+
+1. Choose a **PIN** of 6 to 12 digits. Then turn on fingerprint or face if you like.
+2. The app starts on **Stats**. Use the bottom tabs for Transactions, Accounts, Budget and Settings.
+
+The security details are in [SECURITY.md](SECURITY.md#phone-app).
+
+## Adding data on the phone
+
+- **Statements:** Accounts → import a statement PDF or bank CSV. It is read in memory and never saved.
+- **Cash payments:** press **+**, type the amount on the keypad and choose a category.
+- **Bills:** Accounts → **Take photo** opens your camera app, or **Bill photos** picks up to 10 photos you
+  already have. They are read on the phone with ML Kit (no internet) and never kept. Matching works as
+  on the laptop: a bill with no bank payment yet is added as **"Awaiting statement"** and matched when
+  the statement arrives. Bills paid by gift card are left for the laptop, which tracks gift cards.
+
+## Syncing with the laptop
+
+1. On the laptop, start the phone link (keep it running only while you want it):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1 phone-link
+```
+
+   Or double-click **Phone link.cmd**. It prints the laptop's address, a certificate fingerprint and an
+   8-digit pairing code.
+2. On the phone: Settings → **Laptop**. It looks for the laptop on your Wi-Fi and fills in its address
+   (check it, or type it in).
+3. Check that the **certificate fingerprint** on the phone matches the laptop's, then type the **pairing
+   code**.
+
+After pairing, the phone syncs each time you unlock it while the link is running, or when you press
+**Sync now**. What syncs, and which side wins a conflict, is in
+[HOW-IT-WORKS.md](HOW-IT-WORKS.md#phone-and-laptop-sync). Questions typed on the phone go through the
+link too: only the question and category names are sent, and the phone works out the answer itself.
+
+**Sync by itself:** run `.\phone-link-autostart.ps1` once on the laptop. The link then starts at every
+Windows login with no window, so the phone syncs each time you unlock it, with no **Sync now**. To pair
+another phone, run `.\phone-link-autostart.ps1 -Remove`, pair with **Phone link.cmd**, close it, then run
+`.\phone-link-autostart.ps1` again.
+
+The phone link uses port **8443**, and the laptop must be on the same home network or on Tailscale.
+When Windows asks whether Java may use the network, allow **private networks only**.
+
+## Changing the app
+
+| To change | Look in |
+|---|---|
+| Colours and fonts | `ui/Theme.kt` |
+| Logo | `android/icon/money-tracker-logo.jpg`, then make the launcher sizes into `res/drawable-*dpi/ic_launcher_foreground.png` (108 dp, with the picture inside the middle 72 dp) |
+| Built-in categories and keyword rules | `core/Categories.kt`. Keep it the same as the laptop's `Categories.java` ([why](CONFIGURATION.md#categories-and-keyword-rules)) |
+| Statement layouts | `core/Statements.kt`, `core/Csv.kt` |
+| Bill reading and matching | `core/Bills.kt`, `data/BillReader.kt`, `data/Repository.kt` |
+| Screens | `ui/` |
+| App name and version | `app/build.gradle.kts` (`versionCode` must go up for each update) and `res/values` |

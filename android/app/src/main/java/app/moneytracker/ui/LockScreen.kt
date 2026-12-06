@@ -1,0 +1,281 @@
+package app.moneytracker.ui
+
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import app.moneytracker.Session
+import app.moneytracker.security.Vault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.crypto.Cipher
+
+fun biometricsAvailable(activity: FragmentActivity) =
+    BiometricManager.from(activity).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+
+/**
+ * Shows the system fingerprint prompt. [done] gets the unlocked cipher (or null when [cipher] was null).
+ * Anything the prompt or [done] throws comes back through [failed] instead of closing the app.
+ */
+fun askBiometric(activity: FragmentActivity, title: String, cipher: Cipher?, done: (Cipher?) -> Unit, failed: (Throwable) -> Unit) {
+    try {
+        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                try {
+                    val unlocked = result.cryptoObject?.cipher
+                    if (cipher != null && unlocked == null) throw IllegalStateException("The fingerprint check returned no key")
+                    done(unlocked)
+                } catch (e: Throwable) { failed(e) }
+            }
+            override fun onAuthenticationError(code: Int, message: CharSequence) {
+                if (code != BiometricPrompt.ERROR_NEGATIVE_BUTTON && code != BiometricPrompt.ERROR_USER_CANCELED &&
+                    code != BiometricPrompt.ERROR_CANCELED) failed(PromptError(message.toString()))
+            }
+        })
+        val info = BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle("Money tracker")
+            .setAllowedAuthenticators(BIOMETRIC_STRONG).setNegativeButtonText("Use PIN").build()
+        if (cipher != null) prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher)) else prompt.authenticate(info)
+    } catch (e: Throwable) { failed(e) }
+}
+
+/** The prompt's own message (too many tries, sensor busy...), shown as it is. */
+class PromptError(message: String) : Exception(message)
+
+/** What to show when a fingerprint step fails: the prompt's own words, or the error's kind. */
+fun fingerprintTrouble(t: Throwable) = when {
+    t is PromptError -> t.message ?: ""
+    // Seen on an Infinix (Android 13): the phone's key store was never set up with the screen lock,
+    // so it refuses every fingerprint-locked key. Setting the screen lock again sets it up.
+    generateSequence(t) { it.cause }.any { it.message?.contains("Keystore not initialized") == true } ->
+        "This phone's secure key store isn't ready for fingerprint keys. In Android Settings → Security → " +
+            "Screen lock, set your screen lock again (the same PIN is fine), then turn this on again. Your app PIN still works."
+    else -> "Fingerprint did not work (${describe(t)}). Use your PIN."
+}
+
+@Composable
+fun LockScreen(session: Session) {
+    val activity = LocalContext.current as FragmentActivity
+    val scope = rememberCoroutineScope()
+    val vault = session.vault
+    // A PIN stored but no database: an earlier setup stopped part-way, so it starts again cleanly.
+    remember { if (vault.isSetUp && !app.moneytracker.data.Repository.exists(activity)) vault.destroy() }
+    var firstRun by remember { mutableStateOf(!vault.isSetUp) }
+    /** Something went wrong that is not a wrong PIN: shown in full, with a way to start again. */
+    var problem by remember { mutableStateOf("") }
+    var confirmErase by remember { mutableStateOf(false) }
+    val crashNote = remember { (activity.application as app.moneytracker.MoneyTrackerApp).takeCrashNote() }
+    LaunchedEffect(Unit) { if (crashNote != null) problem = "The app stopped last time. Please tell me this: $crashNote" }
+
+    var pin by remember { mutableStateOf("") }
+    var firstPin by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var lockedUntil by remember { mutableLongStateOf(vault.lockedOutUntil()) }
+    val shake = remember { Animatable(0f) }
+
+    suspend fun wrong(text: String) {
+        message = text
+        pin = ""
+        for (x in listOf(18f, -14f, 10f, -6f, 0f)) shake.animateTo(x, tween(55))
+    }
+
+    fun biometricUnlock() {
+        val cipher = try { vault.biometricUnlockCipher() } catch (e: Exception) {
+            message = "Fingerprints changed. Use your PIN, then turn fingerprint on again in Settings."; return
+        }
+        askBiometric(activity, "Unlock", cipher, done = { c ->
+            // Straight away: a timed key only works for a few seconds after the touch.
+            val key = vault.finishBiometricUnlock(c)
+            scope.launch {
+                busy = true
+                runCatching { withContext(Dispatchers.IO) { session.open(key) } }
+                    .onFailure { problem = "Could not open your data: ${describe(it)}" }
+                busy = false
+            }
+        }, failed = { message = fingerprintTrouble(it) })
+    }
+
+    // Offered straight away when it is set up.
+    LaunchedEffect(Unit) { if (!firstRun && vault.biometricEnabled && lockedUntil == 0L) biometricUnlock() }
+    LaunchedEffect(lockedUntil) {
+        while (lockedUntil > System.currentTimeMillis()) { delay(1000); if (vault.lockedOutUntil() == 0L) lockedUntil = 0 }
+        if (lockedUntil != 0L) { lockedUntil = 0; message = "" }
+    }
+
+    fun submit() {
+        val entered = pin
+        if (firstRun) {
+            when {
+                entered.length < 6 -> scope.launch { wrong("Use at least 6 digits.") }
+                firstPin == null -> { firstPin = entered; pin = ""; message = "" }
+                firstPin != entered -> { firstPin = null; scope.launch { wrong("The PINs did not match. Start again.") } }
+                else -> scope.launch {
+                    busy = true
+                    try {
+                        val key = withContext(Dispatchers.IO) { vault.create(entered.toCharArray()) }
+                        withContext(Dispatchers.IO) { session.open(key) }
+                    } catch (t: Throwable) {
+                        // Nothing is stored yet, so undo the half-made setup and let you try again.
+                        withContext(Dispatchers.IO) { runCatching { session.eraseAll() } }
+                        firstPin = null
+                        pin = ""
+                        problem = "Setting up failed: ${describe(t)}"
+                    }
+                    busy = false
+                }
+            }
+            return
+        }
+        scope.launch {
+            busy = true
+            try {
+                when (val result = withContext(Dispatchers.IO) { vault.unlock(entered.toCharArray()) }) {
+                    is Vault.PinResult.Unlocked -> withContext(Dispatchers.IO) { session.open(result.key) }
+                    is Vault.PinResult.Wrong -> wrong("Wrong PIN. ${result.triesBeforeLockout} tries before a pause.")
+                    is Vault.PinResult.LockedOut -> { lockedUntil = result.untilMillis; wrong("Too many wrong PINs.") }
+                }
+            } catch (t: Throwable) {
+                pin = ""
+                problem = "Could not open your data: ${describe(t)}"
+            }
+            busy = false
+        }
+    }
+
+    val locked = lockedUntil > System.currentTimeMillis()
+    Column(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Surface, Palette.Background)))
+            .systemBarsPadding().padding(horizontal = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.weight(0.6f))
+        Box(Modifier.size(64.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = 0.2f)), Alignment.Center) {
+            Icon(Icons.Rounded.Lock, null, tint = Palette.AccentLight, modifier = Modifier.size(30.dp))
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(if (firstRun) "WELCOME TO MONEY TRACKER" else "WELCOME BACK", color = Palette.AccentLight, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            when {
+                !firstRun -> "Enter your PIN"
+                firstPin == null -> "Choose a PIN"
+                else -> "Enter it again"
+            },
+            style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (firstRun) "6 to 12 digits. It protects your data on this phone, which is encrypted and never leaves it."
+            else "Your data is encrypted and stays on this phone.",
+            color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(26.dp))
+        Row(Modifier.graphicsLayer { translationX = shake.value }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(maxOf(6, pin.length)) { i ->
+                val filled = i < pin.length
+                val scale by animateFloatAsState(if (filled) 1f else 0.7f, spring(Spring.DampingRatioMediumBouncy), label = "dot")
+                Box(Modifier.size(14.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+                    .background(if (filled) Palette.Accent else Palette.Card).border(1.dp, Palette.Line, CircleShape))
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            if (locked) "Try again in ${((lockedUntil - System.currentTimeMillis()) / 1000).coerceAtLeast(1)} s" else message,
+            color = Palette.Red, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.heightIn(min = 34.dp),
+        )
+        if (busy) Text(if (firstRun) "Setting up the encryption…" else "Opening…", color = Palette.Muted,
+            style = MaterialTheme.typography.bodySmall)
+        if (problem.isNotEmpty()) Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.Card).padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(problem, color = Palette.Amber, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            if (firstRun) Text("Nothing was saved. Choose your PIN again; if it keeps failing, tell me the message above.",
+                color = Palette.Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            else TextButton(onClick = { confirmErase = true }) { Text("Erase and start again", color = Palette.Red) }
+        }
+        Spacer(Modifier.weight(0.3f))
+        PinPad(
+            enabled = !busy && !locked,
+            onDigit = { if (pin.length < 12) { pin += it; message = "" } },
+            onDelete = { pin = pin.dropLast(1) },
+            onDone = ::submit,
+        )
+        Spacer(Modifier.height(16.dp))
+        if (!firstRun && vault.biometricEnabled && biometricsAvailable(activity)) {
+            OutlinedButton(onClick = ::biometricUnlock, enabled = !busy && !locked, shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Icon(Icons.Rounded.Fingerprint, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Unlock with fingerprint or face")
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+    if (confirmErase) AlertDialog(onDismissRequest = { confirmErase = false },
+        title = { Text("Erase everything on this phone?") },
+        text = { Text("Your data here cannot be opened, so it is deleted with its keys. Anything synced to the laptop stays there and comes back at the next sync.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmErase = false
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { session.eraseAll() } }
+                    problem = ""; message = ""; pin = ""; firstPin = null; firstRun = true
+                }
+            }) { Text("Erase", color = Palette.Red) }
+        },
+        dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Cancel") } })
+}
+
+/** The error's kind and message, for you to read out if something goes wrong. */
+fun describe(t: Throwable): String {
+    val root = generateSequence(t) { it.cause }.last()
+    val own = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+    return if (root === t) own else "$own [${root.javaClass.simpleName}: ${root.message ?: ""}]".take(300)
+}
+
+@Composable
+private fun PinPad(enabled: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onDone: () -> Unit) {
+    val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "OK"))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (row in rows) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            for (key in row) {
+                val ok = key == "OK"
+                Box(
+                    Modifier.size(width = 84.dp, height = 58.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (ok) Palette.Accent else Palette.Card)
+                        .clickable(enabled) { when (key) { "⌫" -> onDelete(); "OK" -> onDone(); else -> onDigit(key) } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (key == "⌫") Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = Palette.Text)
+                    else Text(key, fontSize = if (ok) 16.sp else 22.sp, color = Palette.Text)
+                }
+            }
+        }
+    }
+}

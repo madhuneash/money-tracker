@@ -1,0 +1,246 @@
+package app.moneytracker
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.core.BillDraft
+import app.moneytracker.core.BillItem
+import app.moneytracker.core.Csv
+import app.moneytracker.data.Repository
+import app.moneytracker.security.KeyStoreProblem
+import app.moneytracker.security.Vault
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.LocalDate
+
+/**
+ * The encrypted database and the PIN lock, on a real Android key store (run on the emulator).
+ * Only made-up payments are used. Each test starts from nothing and leaves nothing behind.
+ */
+@RunWith(AndroidJUnit4::class)
+class DataOnDeviceTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val app = context.applicationContext as MoneyTrackerApp
+    private val vault get() = app.session.vault
+    private var repo: Repository? = null
+
+    private val statement = """
+        Date,Description,Amount
+        01/11/2026,TESCO STORES 1234,-45.20
+        01/11/2026,TESCO STORES 1234,-45.20
+        03/11/2026,ACME LTD SALARY,2500.00
+        08/11/2026,EE LIMITED,-20.00
+        10/11/2026,COSTA COFFEE,-3.10
+        12/11/2026,MYSTERY PAYEE,-7.00
+    """.trimIndent()
+
+    @Before fun clean() = reset()
+    @After fun tidy() = reset()
+
+    private fun reset() {
+        app.session.lock()
+        repo?.close()
+        repo = null
+        Repository.delete(context)
+        vault.destroy()
+        File(context.filesDir, "test-fail-keys").delete()
+    }
+
+    private fun open(): Repository = Repository.open(context, ByteArray(32) { it.toByte() }).also { repo = it }
+
+    // ------------------------------------------------------------ the database
+
+    @Test fun importIsCountedOnce() {
+        val r = open()
+        assertEquals(6, r.add("Monzo", Csv.parse(statement), "statement"))
+        assertEquals("the same statement again adds nothing", 0, r.add("Monzo", Csv.parse(statement), "statement"))
+        val entries = r.entries()
+        assertEquals(6, entries.size)
+        assertEquals("two identical purchases are both kept", 2, entries.count { it.description == "TESCO STORES 1234" })
+        assertEquals("Groceries", entries.first { it.description.startsWith("TESCO") }.category)
+        assertEquals("Income", entries.first { it.description.startsWith("ACME") }.category)
+        assertEquals("both tries are in the history", listOf(0, 6), r.imports().map { it.added })
+    }
+
+    @Test fun dataIsEncryptedAtRest() {
+        open().add("Monzo", Csv.parse(statement), "statement")
+        repo!!.close(); repo = null
+        val bytes = File(context.noBackupFilesDir, "money.db").readBytes()
+        val text = String(bytes, Charsets.ISO_8859_1)
+        assertFalse("payee names are not readable in the file", text.contains("TESCO") || text.contains("SQLite format"))
+        val wrong = runCatching { Repository.open(context, ByteArray(32) { 7 }).entries() }
+        assertTrue("a wrong key cannot open it", wrong.isFailure)
+        assertEquals("the right key still can", 6, open().entries().size)
+    }
+
+    @Test fun categoriesRulesAndBudgets() {
+        val r = open()
+        r.add("Monzo", Csv.parse(statement), "statement")
+        val mystery = r.entries().first { it.description == "MYSTERY PAYEE" }
+        val moved = r.setCategory(mystery.id, "Hobbies", similar = true)
+        assertEquals("Hobbies", moved.category)
+        assertEquals("mystery payee", moved.keyword)
+        assertTrue("new category offered", "Hobbies" in r.categories())
+        assertEquals("Hobbies", r.rules()["mystery payee"])
+        // A later import follows the rule.
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n20/11/2026,MYSTERY PAYEE,-9.00"), "statement")
+        assertEquals(2, r.entries().count { it.category == "Hobbies" })
+        r.removeRule("mystery payee")
+        assertTrue(r.rules().isEmpty())
+        assertThrows(IllegalArgumentException::class.java) { r.setCategory(mystery.id, "x", false) }
+        assertThrows(IllegalArgumentException::class.java) { r.setCategory("nope", "Hobbies", false) }
+        r.setBudget("Groceries", 20000)
+        assertEquals(20000L, r.budgets()["Groceries"])
+        r.setBudget("Groceries", 0)
+        assertNull(r.budgets()["Groceries"])
+        assertThrows(IllegalArgumentException::class.java) { r.setBudget("Groceries", -1) }
+        // The removal is sent to the laptop, so the laptop's copy goes too instead of coming back.
+        val sent = r.syncPayload().getJSONArray("budgetList").getJSONObject(0)
+        assertEquals("Groceries", sent.getString("category"))
+        assertEquals(0L, sent.getLong("pence"))
+        assertTrue(sent.getString("changed").isNotEmpty())
+    }
+
+    @Test fun budgetMonthsFromTheLaptop() {
+        val r = open()
+        val now = java.time.YearMonth.now()
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("budgetList", JSONArray()
+            .put(JSONObject().put("category", "Groceries").put("pence", 30000).put("first", now.toString())
+                .put("last", now.plusMonths(11).toString()).put("recurring", 1).put("changed", "2026-12-05T10:00:00Z"))
+            .put(JSONObject().put("category", "Shopping").put("pence", 0).put("first", JSONObject.NULL)
+                .put("last", JSONObject.NULL).put("recurring", 1).put("changed", "2026-12-05T10:00:00Z"))
+            .put(JSONObject().put("category", "Eating out").put("pence", 5000).put("first", now.minusMonths(12).toString())
+                .put("last", now.minusMonths(1).toString()).put("recurring", 1).put("changed", "2026-12-05T10:00:00Z"))))
+        assertEquals(mapOf("Groceries" to 30000L), r.budgets())
+        assertEquals(now.plusMonths(11), r.budgetList().first { it.category == "Groceries" }.last)
+        // Changing the amount here keeps the personal agent's twelve months.
+        r.setBudget("Groceries", 25000)
+        assertEquals(now.plusMonths(11), r.budgetList().first { it.category == "Groceries" }.last)
+        assertEquals(25000L, r.budgets()["Groceries"])
+    }
+
+    @Test fun typedPaymentsAndDeleting() {
+        val r = open()
+        r.add("Monzo", Csv.parse(statement), "statement")
+        val id = r.addManual(LocalDate.of(2026, 11, 15), "Cash", "Market stall card 4929123456789012", -550, "Groceries", "apples")
+        val typed = r.entries().first { it.id == id }
+        assertEquals(-550L, typed.pence)
+        assertFalse("card numbers are never stored", typed.description.contains("4929"))
+        r.deleteManual(id)
+        assertNull(r.entries().firstOrNull { it.id == id })
+        assertEquals("the laptop is told it was deleted", listOf(id), r.syncPayload().getJSONArray("deleted").let { a -> (0 until a.length()).map { a.getString(it) } })
+        val fromStatement = r.entries().first().id
+        r.deleteManual(fromStatement)
+        assertNotNull("statement payments cannot be deleted", r.entries().firstOrNull { it.id == fromStatement })
+        assertEquals("and are not reported as deleted", 1, r.syncPayload().getJSONArray("deleted").length())
+    }
+
+    @Test fun mergingTheLaptopsReply() {
+        val r = open()
+        r.add("Monzo", Csv.parse(statement), "statement")
+        val tesco = r.entries().first { it.description.startsWith("TESCO") }
+        val typed = r.addManual(LocalDate.of(2026, 11, 2), "Cash", "Bakery", -300, "Groceries", "")
+        r.deleteManual(typed)
+        val reply = JSONObject()
+            .put("transactions", JSONArray()
+                .put(JSONObject().put("id", tesco.id).put("date", "2026-11-01").put("account", "Monzo")
+                    .put("description", "TESCO STORES 1234").put("pence", -4520).put("category", "Household").put("manual", true))
+                .put(JSONObject().put("id", "aaaaaaaaaaaaaaaaaaaaaaaa").put("date", "2026-10-30").put("account", "HSBC debit")
+                    .put("description", "NETFLIX.COM").put("pence", -1099).put("category", "Subscriptions").put("manual", false))
+                .put(JSONObject().put("id", typed).put("date", "2026-11-02").put("account", "Cash")
+                    .put("description", "Bakery").put("pence", -300).put("category", "Groceries").put("manual", true))
+                .put(JSONObject().put("id", "not-an-id").put("date", "2026-11-02").put("account", "Cash")
+                    .put("description", "Junk").put("pence", -1).put("category", "Groceries").put("manual", true)))
+            .put("rules", JSONArray().put(JSONObject().put("keyword", "netflix").put("category", "Fun")))
+            .put("budgets", JSONArray().put(JSONObject().put("category", "Groceries").put("pence", 15000)))
+            .put("items", JSONArray().put(JSONObject().put("transaction_id", tesco.id).put("name", "Milk").put("quantity", 2).put("pence", 250)))
+        val s = r.mergeFromLaptop(reply)
+        assertEquals("only the new laptop payment is added", 1, s.added)
+        assertEquals("the laptop's hand-set category wins", "Household", r.entries().first { it.id == tesco.id }.category)
+        assertEquals("the laptop's rule applies", "Fun", r.entries().first { it.description == "NETFLIX.COM" }.category)
+        assertNull("a payment deleted here stays deleted", r.entries().firstOrNull { it.id == typed })
+        assertNull("bad ids are ignored", r.entries().firstOrNull { it.description == "Junk" })
+        assertEquals(15000L, r.budgets()["Groceries"])
+        assertEquals(listOf(BillItem("Milk", 2, 250)), r.itemsOf(tesco.id))
+        assertEquals("merging twice changes nothing", 0, r.mergeFromLaptop(reply).added)
+        assertNotNull(r.setting("laptop.lastSync"))
+    }
+
+    @Test fun billsFindTheirPayment() {
+        val r = open()
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n01/11/2026,TESCO STORES 1234,-4.50"), "statement")
+        val bill = BillDraft("Tesco", "2026-11-01", 450, "card", listOf(BillItem("Bread", 1, 150), BillItem("Cheese", 1, 300)))
+        assertEquals("saved", r.saveBill(bill).status)
+        assertEquals(2, r.itemsOf(r.entries().first().id).size)
+        assertEquals("already", r.saveBill(bill).status)
+        val lidl = BillDraft("Lidl", "2026-11-05", 999, "card", listOf(BillItem("Fruit", 1, 999)))
+        // No statement yet: the bill is a payment now, so its spending shows, and nothing waits to check.
+        val waiting = r.saveBill(lidl)
+        assertEquals("saved", waiting.status)
+        assertTrue(waiting.note.contains(Repository.AWAITING))
+        assertEquals(0, r.pendingBills().size)
+        val held = r.entries().single { it.account == Repository.AWAITING }
+        assertEquals(-999L, held.pence)
+        assertEquals("Groceries", held.category)
+        assertEquals(listOf(BillItem("Fruit", 1, 999)), r.itemsOf(held.id))
+        assertEquals("the same bill again is not counted twice", "already", r.saveBill(lidl).status)
+        assertEquals(1, r.entries().count { it.account == Repository.AWAITING })
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n06/11/2026,LIDL GB LONDON,-9.99"), "statement")
+        assertNull("swapped for the bank's payment when the statement arrives", r.entries().firstOrNull { it.account == Repository.AWAITING })
+        val bank = r.entries().single { it.description.startsWith("LIDL") }
+        assertEquals("the bill's items move across", listOf(BillItem("Fruit", 1, 999)), r.itemsOf(bank.id))
+        assertEquals("the laptop is told to drop its copy", held.id,
+            r.syncPayload().getJSONArray("deleted").getString(0))
+        // Paid in cash: final straight away.
+        assertEquals("saved", r.saveBill(BillDraft("Market", "2026-11-07", 300, "cash", listOf(BillItem("Apples", 1, 300)))).status)
+        assertEquals("Cash", r.entries().single { it.description == "Market" }.account)
+        val nothing = r.saveBill(BillDraft("", "", 0, "", emptyList()))
+        assertEquals("an unreadable photo is not kept", "error", nothing.status)
+        assertEquals(0, r.pendingBills().size)
+    }
+
+    // ------------------------------------------------------------ the PIN lock
+
+    @Test fun pinLock() {
+        assertFalse(vault.isSetUp)
+        val key = vault.create("123456".toCharArray())
+        assertTrue(vault.isSetUp)
+        assertTrue("a key kind was chosen", vault.keyKind.isNotEmpty())
+        val ok = vault.unlock("123456".toCharArray())
+        assertTrue(ok is Vault.PinResult.Unlocked)
+        assertArrayEquals("the same database key comes back", key, (ok as Vault.PinResult.Unlocked).key)
+        val wrong = vault.unlock("000000".toCharArray())
+        assertTrue(wrong is Vault.PinResult.Wrong)
+        vault.changePin(key, "654321".toCharArray())
+        assertTrue("old PIN no longer works", vault.unlock("123456".toCharArray()) !is Vault.PinResult.Unlocked)
+        assertTrue("new PIN works", vault.unlock("654321".toCharArray()) is Vault.PinResult.Unlocked)
+        vault.destroy()
+        assertFalse(vault.isSetUp)
+    }
+
+    @Test fun wrongPinsLockOut() {
+        vault.create("123456".toCharArray())
+        var last: Vault.PinResult? = null
+        repeat(5) { last = vault.unlock("111111".toCharArray()) }
+        assertTrue("locked out after five wrong tries", last is Vault.PinResult.LockedOut)
+        assertTrue(vault.lockedOutUntil() > System.currentTimeMillis() + 20_000)
+        assertTrue("even the right PIN waits", vault.unlock("123456".toCharArray()) is Vault.PinResult.LockedOut)
+    }
+
+    @Test fun keyStoreFallbacks() {
+        // As on phones whose key store refuses the stricter kinds of key (the 0.4 crash).
+        File(context.filesDir, "test-fail-keys").writeText("2")
+        val key = vault.create("123456".toCharArray())
+        assertEquals("secure hardware", vault.keyKind)
+        assertArrayEquals(key, (vault.unlock("123456".toCharArray()) as Vault.PinResult.Unlocked).key)
+        vault.destroy()
+        File(context.filesDir, "test-fail-keys").writeText("3")
+        assertThrows(KeyStoreProblem::class.java) { vault.create("123456".toCharArray()) }
+        assertFalse("nothing half set up is left", vault.isSetUp)
+    }
+}

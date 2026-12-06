@@ -1,0 +1,147 @@
+<p align="center"><img src="android/icon/money-tracker-logo.jpg" alt="Money tracker logo" width="180"></p>
+
+# Money tracker
+
+A private, **read-only** spend tracker for UK bank accounts that runs on your own computer, with an
+optional Android app. You import your bank statements and bill photos; it categorises every payment,
+tracks budgets, gift cards and grocery items, and answers questions with a language model running on
+your own machine. Nothing goes to the cloud. It cannot pay, move or change money anywhere.
+
+| | |
+|---|---|
+| **Laptop app** | Windows 10 or 11, a dashboard in your browser at `http://localhost:8420` |
+| **Phone app** | Android 9 or later, encrypted, works on its own or syncs with the laptop over your home Wi-Fi |
+| **Your data** | Stays on your computer and phone. No account, no server, no tracking |
+
+## What it looks like
+
+All pictures use invented data. More in the **[tour in pictures](docs/SCREENSHOTS.md)**.
+
+![Dashboard overview: income, expenses, money carried forward and six months of spending](docs/images/laptop-overview.png)
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/laptop-spending.png" alt="Spending by category with budgets"><br><b>Spending</b>: categories against budgets, regular bills</td>
+<td width="50%"><img src="docs/images/laptop-groceries.png" alt="Grocery payments with items from bills"><br><b>Groceries</b>: items read from bill photos</td>
+</tr>
+<tr>
+<td><img src="docs/images/laptop-transactions.png" alt="Transactions list"><br><b>Transactions</b>: search, categories and rules</td>
+<td><img src="docs/images/laptop-insights.png" alt="A question answered"><br><b>Insights</b>: questions answered on your own computer</td>
+</tr>
+</table>
+
+**Phone app**
+
+<p>
+<img src="docs/images/phone-stats.png" alt="Phone: monthly spending ring chart" width="190">
+<img src="docs/images/phone-budget.png" alt="Phone: budgets" width="190">
+<img src="docs/images/phone-transactions.png" alt="Phone: weekly transactions" width="190">
+<img src="docs/images/phone-add.png" alt="Phone: adding a cash payment" width="190">
+</p>
+
+## Download and install
+
+No programming tools needed. Get the files from the [**Releases**](../../releases) page:
+
+- **Windows:** download `MoneyTracker-<version>-setup.exe` and run it. It installs for your account only, with
+  no administrator rights needed, and includes everything it needs, Java too. Start **Money tracker** from
+  the Start menu, and the dashboard opens in your browser. Prefer not to install? Use the `-windows.zip`,
+  unzip it and run `Money tracker.exe`.
+- **Android:** download `MoneyTracker-<version>.apk` on your phone, open it and allow installing from that
+  source.
+- Check a download against `SHA256SUMS.txt` ([how](docs/RELEASING.md#checking-a-download-for-users)).
+  Windows SmartScreen and Android may warn that the app is from an unknown publisher
+  ([why](docs/RELEASING.md#windows-smartscreen-and-android-warnings)).
+
+Your data is kept in `%LOCALAPPDATA%\Money tracker` on Windows, and encrypted inside the app on Android.
+
+To build from the source code instead, see [Installing](docs/INSTALL.md).
+
+## Documentation
+
+Each topic has a short summary here and a full page in [`docs/`](docs).
+
+### 1. [Installing from source](docs/INSTALL.md)
+To build it yourself, you need Windows 10 or 11, **Java 25** (Microsoft Build of OpenJDK) and **Git**. Clone the repo, run
+`get-libs.ps1` (downloads two libraries and checks their fingerprints), then `build.ps1` and
+`start.ps1`. The phone app also needs Android Studio. A local language model is optional.
+
+### 2. [Using the app](docs/USING.md)
+Step by step: importing **statement PDFs** (HSBC credit card, HSBC current account, Monzo) or any
+bank's **CSV**, photographing **bills**, reading **gift card screenshots**, categories and rules,
+budgets, savings goals, transfers between your accounts, and asking questions. A bill with no bank
+payment yet appears straight away as "Awaiting statement" and is matched when the statement arrives.
+
+### 3. [How it works](docs/HOW-IT-WORKS.md)
+A small Java web server on `localhost` with an SQLite database, and a single-page dashboard. The
+phone app is Kotlin and Jetpack Compose with an SQLCipher database. Covers categorising, transfer
+detection, bill matching, sync between phone and laptop, and the database layout.
+
+### 4. [Security](docs/SECURITY.md)
+Read-only by design. The dashboard only answers this computer. The phone link uses TLS with a pinned
+certificate and a one-time pairing code. The phone database is encrypted, with its key protected by
+your PIN and the phone's secure hardware. Questions go only to a model on your own computer. Also
+lists what is **not** protected, such as the laptop database not being encrypted.
+
+### 5. [How your documents and data are handled](docs/DATA-HANDLING.md)
+Statements, bill photos and screenshots are read and then thrown away; only the extracted
+payments and items are kept. Card and account numbers are masked on import. The only thing that
+ever leaves your computer is an unfamiliar grocery product name sent to Open Food Facts, and you can
+switch that off.
+
+### 6. [Phone app](docs/PHONE-APP.md)
+Building, signing and installing the Android app, the PIN and fingerprint lock, bill photos on the
+phone, pairing with the laptop, and what syncs.
+
+### 7. [Local AI assistant](docs/ASSISTANT.md)
+Typed questions ("groceries by month this year") use any OpenAI-compatible server on your machine
+(llama.cpp, vLLM, Ollama, LM Studio). Optional MCP tools let an assistant in WSL read your totals and
+manage budgets. Bank data stays read-only.
+
+### 8. [Configuration and customising](docs/CONFIGURATION.md)
+Ports, data folder, model and lookups are set in `money-tracker.properties`, without changing the
+code. The page also shows where to change categories and keyword rules, add another bank's statement
+layout, or change the look.
+
+### 9. [Testing](docs/TESTING.md)
+`test-all.ps1` runs every test for both apps with made-up data only. It includes a browser walk-through
+of the dashboard and on-device tests that run only on an emulator.
+
+### 10. [Contributing and publishing safely](CONTRIBUTING.md)
+Code style, how to add a feature, and the **private data check** (`check-private-data.ps1`) to run
+before every push.
+
+### 11. [Making a release](docs/RELEASING.md)
+`release.ps1` builds the Windows installer, a zip that runs without installing, and the APK, with SHA-256
+fingerprints, ready to attach to a GitHub release.
+
+### 12. [A tour in pictures](docs/SCREENSHOTS.md)
+Every dashboard page and the main phone screens, all from invented data. `screenshots.ps1` takes them again.
+
+## Quick start (from source)
+
+```powershell
+git clone <this repository> money-tracker
+cd money-tracker
+powershell -ExecutionPolicy Bypass -File .\get-libs.ps1
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Then open http://localhost:8420 and import your first statement under **Import**.
+
+## Status
+
+This is a personal project shared as it is. It reads the statement layouts its author's banks use; other
+banks work through CSV export, and new PDF layouts can be added ([how](docs/CONFIGURATION.md#adding-another-banks-statement-pdf)).
+Amounts are in pounds sterling. It is **not financial advice**.
+
+## Licence
+
+[MIT](LICENSE). Use it, change it and share it freely. It comes with no warranty.
+
+## Third-party software
+
+Apache PDFBox and sqlite-jdbc (laptop); Jetpack Compose, SQLCipher, ML Kit text recognition and
+PdfBox-Android (phone). Product names are looked up on [Open Food Facts](https://world.openfoodfacts.org)
+(open data, ODbL). Each keeps its own licence.

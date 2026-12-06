@@ -1,0 +1,190 @@
+package app.moneytracker.ui
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.moneytracker.core.Entry
+import app.moneytracker.core.Mode
+import app.moneytracker.core.Money
+import app.moneytracker.core.Period
+import app.moneytracker.core.Totals
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val DAY = DateTimeFormatter.ofPattern("EEEE", Locale.UK)
+private val DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
+private val SHORT = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
+private val MONTH = DateTimeFormatter.ofPattern("MMMM", Locale.UK)
+
+/** Counts up or down to a new figure, so changes are easy to follow. */
+@Composable
+fun AnimatedMoney(pence: Long, color: Color, size: Int = 16, sign: Boolean = false, modifier: Modifier = Modifier) {
+    val shown by animateFloatAsState(pence.toFloat(), tween(550, easing = FastOutSlowInEasing), label = "money")
+    Text(Money.format(shown.toLong(), sign), color = color, fontSize = size.sp, fontWeight = FontWeight.Bold,
+        maxLines = 1, modifier = modifier)
+}
+
+@Composable
+fun TopBar(title: String, left: (@Composable () -> Unit)? = null, right: (@Composable RowScope.() -> Unit)? = null) {
+    Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp)) {
+        Box(Modifier.align(Alignment.CenterStart)) { left?.invoke() }
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.Center))
+        Row(Modifier.align(Alignment.CenterEnd)) { right?.invoke(this) }
+    }
+}
+
+/** "Tuesday / 24 Dec 2026" with arrows; swipe sideways on the list does the same. */
+@Composable
+fun PeriodHeader(period: Period, onStep: (Long) -> Unit) {
+    val (small, big) = when (period.mode) {
+        Mode.DAILY -> period.anchor.format(DAY) to period.anchor.format(DATE)
+        Mode.WEEKLY -> "Week" to "${period.from.format(SHORT)} – ${period.to.format(SHORT)}"
+        Mode.MONTHLY -> "Jan – Dec" to period.anchor.year.toString()
+        Mode.CALENDAR -> period.anchor.format(MONTH) to period.anchor.year.toString()
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center) {
+        IconButton(onClick = { onStep(-1) }) { Icon(Icons.Rounded.ChevronLeft, "Earlier", tint = Palette.Muted) }
+        AnimatedContent(small to big, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "period",
+            modifier = Modifier.widthIn(min = 170.dp)) { (s, b) ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CalendarMonth, null, tint = Palette.Muted, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s, color = Palette.Text, style = MaterialTheme.typography.bodyMedium)
+                }
+                Text(b, style = MaterialTheme.typography.headlineMedium)
+            }
+        }
+        IconButton(onClick = { onStep(1) }) { Icon(Icons.Rounded.ChevronRight, "Later", tint = Palette.AccentLight) }
+    }
+}
+
+@Composable
+fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        for (o in options) {
+            val chosen = o == selected
+            val bg by animateColorAsState(if (chosen) Palette.CardHigh else Color.Transparent, label = "pill")
+            Text(label(o), color = if (chosen) Palette.Text else Palette.Muted, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).clickable { onSelect(o) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+    }
+}
+
+/** Credits (money in), debits (money out) and the net of the two, side by side. */
+@Composable
+fun SummaryStrip(t: Totals) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(Palette.Surface).height(IntrinsicSize.Min)) {
+        Cell("CREDITS", Icons.Rounded.Download, t.income, Palette.Green, Modifier.weight(1f))
+        VerticalDivider(color = Palette.Line)
+        Cell("DEBITS", Icons.Rounded.Upload, -t.outcome, Palette.Red, Modifier.weight(1f))
+        Cell("NET", Icons.Rounded.AccountBalanceWallet, t.total, Palette.Text, Modifier.weight(1f).background(Palette.CardHigh))
+    }
+}
+
+@Composable
+private fun Cell(label: String, icon: ImageVector, pence: Long, color: Color, modifier: Modifier) {
+    Column(modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Palette.Muted, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(label, color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
+        }
+        Spacer(Modifier.height(4.dp))
+        AnimatedMoney(pence, color, 17)
+    }
+}
+
+@Composable
+fun CategoryBadge(category: String, tint: Color = Palette.Text) {
+    Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Card), Alignment.Center) {
+        Icon(categoryIcon(category), null, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** One transaction: category and account on the left, the payee in a pill, the amount on the right. */
+@Composable
+fun EntryRow(e: Entry, hasItems: Boolean = false, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        CategoryBadge(e.category)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(0.9f)) {
+            Text(e.category, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (hasItems) Icon(Icons.AutoMirrored.Rounded.ReceiptLong, "Has items", tint = Palette.AccentLight, modifier = Modifier.size(13.dp).padding(end = 3.dp))
+                Text(e.account, color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text(e.note.ifBlank { e.description }, color = Palette.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.1f).clip(RoundedCornerShape(6.dp)).background(Palette.Card).padding(horizontal = 8.dp, vertical = 5.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(Money.format(e.pence, sign = true), color = amountColour(e), fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(min = 76.dp), maxLines = 1)
+    }
+}
+
+fun amountColour(e: Entry) = when {
+    e.matched || e.category == app.moneytracker.core.Categories.TRANSFER -> Palette.Muted
+    e.pence > 0 -> Palette.Green
+    else -> Palette.Red
+}
+
+@Composable
+fun Empty(icon: ImageVector, title: String, hint: String) {
+    Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(64.dp).clip(CircleShape).background(Palette.Card), Alignment.Center) {
+            Icon(icon, null, tint = Palette.AccentLight, modifier = Modifier.size(30.dp))
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(hint, color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+/** Sideways swipes step the period, like the arrows. */
+/**
+ * Swipe right for the previous period, left for the next. The gesture handler lives as long as the
+ * screen, so it always calls the latest [onStep]: an old one would step from the period first shown.
+ */
+fun Modifier.swipeToStep(onStep: (Long) -> Unit): Modifier = composed {
+    val step by rememberUpdatedState(onStep)
+    pointerInput(Unit) {
+        var total = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { total = 0f },
+            onDragEnd = { if (total > 120) step(-1) else if (total < -120) step(1) },
+            onHorizontalDrag = { _, x -> total += x },
+        )
+    }
+}
+
+@Composable
+fun SectionCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
+        .background(Palette.Surface).padding(16.dp), content = content)
+}

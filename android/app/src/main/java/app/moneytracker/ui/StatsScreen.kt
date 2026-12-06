@@ -1,0 +1,276 @@
+package app.moneytracker.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.moneytracker.core.*
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
+
+private val DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.UK)
+
+private enum class StatsTab(val label: String) { STATS("Stats"), BUDGET("Budget"), ASK("Ask") }
+
+@Composable
+fun StatsScreen(
+    entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
+    onSetBudget: (String, Long) -> Unit, ask: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
+) {
+    var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
+    var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
+    val ym = YearMonth.parse(month)
+    val step: (Long) -> Unit = { month = ym.plusMonths(it).toString() }
+    val inMonth = remember(entries, month) { Ledger.within(entries, ym.atDay(1), ym.atEndOfMonth()) }
+
+    Column(Modifier.fillMaxSize()) {
+        // Tabs across the top, as in the design.
+        Row(Modifier.fillMaxWidth().background(Palette.Surface)) {
+            for (t in StatsTab.entries) {
+                val chosen = t == tab
+                Box(Modifier.weight(1f).clickable { tab = t }.background(if (chosen) Palette.CardHigh else Color.Transparent)
+                    .padding(vertical = 14.dp), Alignment.Center) {
+                    Text(t.label, color = if (chosen) Palette.Text else Palette.Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if (tab == StatsTab.ASK) { ask(); return@Column }
+        PeriodHeader(Period(Mode.CALENDAR, ym.atDay(1)), step)
+        val totals = Ledger.totals(inMonth)
+        Row(Modifier.fillMaxWidth().background(Palette.Surface).padding(vertical = 12.dp)) {
+            Text("⬇ CREDITS  ${Money.format(totals.income)}", color = Palette.Muted, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("⬆ DEBITS  ${Money.format(-totals.outcome)}", color = Palette.Text, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        // Money left at the end of each month carries on, until it is spent, saved or sent to India.
+        val brought = remember(entries, month) { Ledger.broughtForward(entries, ym) }
+        val carried = brought + totals.total
+        Row(Modifier.fillMaxWidth().background(Palette.Surface).padding(bottom = 12.dp)) {
+            Text("↪ BROUGHT FORWARD  ${Money.format(brought)}", color = Palette.Muted, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("↩ CARRIED FORWARD  ${Money.format(carried)}", color = if (carried < 0) Palette.Red else Palette.Green,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        if (totals.india > 0 || totals.saved > 0) Text(
+            listOfNotNull(totals.india.takeIf { it > 0 }?.let { "Sent to India ${Money.format(it)}" },
+                totals.saved.takeIf { it > 0 }?.let { "Moved to savings ${Money.format(it)}" }).joinToString(" · "),
+            color = Palette.Muted, style = MaterialTheme.typography.labelSmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().background(Palette.Surface).padding(bottom = 10.dp))
+        // A reminder when a category has gone over its budget this month; tap to see the budgets.
+        val warnings = remember(entries, month, budgets) { BudgetCheck.warnings(Ledger.budgetUse(entries, ym, budgets)) }
+        if (warnings.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable { tab = StatsTab.BUDGET }
+            .background(Palette.Red.copy(alpha = 0.15f)).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Warning, null, tint = Palette.Red, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(warnings.take(2).joinToString("\n") + if (warnings.size > 2) "\nand ${warnings.size - 2} more" else "",
+                color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+        }
+        Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
+            when (tab) {
+                StatsTab.STATS -> Breakdown(inMonth, ym, onOpen)
+                StatsTab.BUDGET -> Budgets(entries, ym, budgets, categories, onSetBudget)
+                StatsTab.ASK -> {}
+            }
+        }
+    }
+}
+
+@Composable
+private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit) {
+    val shares = remember(inMonth) { Ledger.byCategory(inMonth) }
+    var ascending by rememberSaveable { mutableStateOf(false) }
+    // Closed again when the month changes.
+    val expanded = remember(month) { mutableStateListOf<String>() }
+    val total = shares.sumOf { it.pence }
+    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+        item {
+            if (shares.isEmpty()) Empty(Icons.Rounded.DonutLarge, "No spending this month", "Swipe sideways to see another month.")
+            else Ring(shares, total, month)
+        }
+        if (shares.isNotEmpty()) item {
+            Pills(listOf(true, false), ascending, { if (it) "Ascending" else "Descending" }, { ascending = it },
+                Modifier.padding(vertical = 8.dp))
+        }
+        items(if (ascending) shares.reversed() else shares, key = { it.name }) { s ->
+            val colour = Palette.Slices[shares.indexOf(s).coerceAtMost(Palette.Slices.size - 1)]
+            // A category with several payments opens to list them; tap again to close.
+            val many = s.count > 1
+            val open = s.name in expanded
+            Column(Modifier.animateContentSize()) {
+                Row(Modifier.fillMaxWidth()
+                    .clickable(enabled = many) { if (open) expanded.remove(s.name) else expanded.add(s.name) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(Money.percent(s.share), color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(colour).padding(horizontal = 8.dp, vertical = 3.dp).widthIn(min = 30.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Text(s.accounts.joinToString(", ") + " · ${s.count} " + (if (s.count == 1) "payment" else "payments"), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("-" + Money.format(s.pence), color = Palette.Red, style = MaterialTheme.typography.bodyMedium)
+                    if (many) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        if (open) "Hide ${s.name} payments" else "Show ${s.name} payments", tint = Palette.Muted,
+                        modifier = Modifier.padding(start = 4.dp).size(20.dp))
+                }
+                if (open) {
+                    val payments = Ledger.paymentsIn(inMonth, s.name)
+                    Column(Modifier.fillMaxWidth().padding(start = 58.dp, end = 16.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(Palette.Card)) {
+                        for (e in payments) Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(e.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(44.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(e.description, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(e.account, color = Palette.Muted, fontSize = 11.sp)
+                            }
+                            // A refund in the category shows as money back.
+                            Text(Money.format(e.pence, sign = true), color = if (e.pence > 0) Palette.Green else Palette.Text,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The glowing ring from the design, drawn in segments that sweep in. */
+@Composable
+private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth) {
+    val sweep = remember(shares) { Animatable(0f) }
+    LaunchedEffect(shares) { sweep.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
+    val density = LocalDensity.current
+    Box(Modifier.fillMaxWidth().height(290.dp), Alignment.Center) {
+        // Soft glow behind the ring.
+        // Soft glow behind the ring (a gradient, so it looks the same on every Android version).
+        Box(Modifier.size(260.dp).background(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.45f), Color.Transparent))))
+        Canvas(Modifier.size(230.dp)) {
+            val stroke = with(density) { 18.dp.toPx() }
+            val radius = (size.width - stroke) / 2
+            // Rounded ends reach past the arc by half the stroke each side; leave room so the gaps show.
+            val capDegrees = Math.toDegrees((stroke / 2 / radius).toDouble()).toFloat()
+            val gap = 4f
+            var start = -90f
+            val inset = stroke / 2
+            for ((i, s) in shares.withIndex()) {
+                val slice = 360f * s.share.toFloat()
+                val round = slice > 2 * capDegrees + gap + 1
+                val angle = (if (round) slice - 2 * capDegrees - gap else (slice - 1.5f).coerceAtLeast(0.8f)) * sweep.value
+                val from = if (round) start + capDegrees + gap / 2 else start + 0.75f
+                drawArc(Palette.Slices[i.coerceAtMost(Palette.Slices.size - 1)], from, angle, false,
+                    topLeft = Offset(inset, inset), size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(stroke, cap = if (round) StrokeCap.Round else StrokeCap.Butt))
+                start += slice
+            }
+        }
+        // Percentage tags around the ring for the larger slices.
+        var start = -90f
+        for ((i, s) in shares.withIndex()) {
+            val mid = Math.toRadians((start + 180f * s.share).toDouble())
+            start += 360f * s.share.toFloat()
+            if (s.share < 0.06) continue
+            val r = 128
+            Text(Money.percent(s.share), fontSize = 10.sp, color = Palette.Text,
+                modifier = Modifier.offset((r * cos(mid)).dp, (r * sin(mid)).dp).clip(RoundedCornerShape(50))
+                    .background(Palette.CardHigh).padding(horizontal = 6.dp, vertical = 2.dp))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Spend this ${month.month.getDisplayName(TextStyle.FULL, Locale.UK)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            AnimatedMoney(-total, Palette.Text, 26)
+        }
+    }
+}
+
+@Composable
+private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit) {
+    val use = remember(entries, month, budgets) { Ledger.budgetUse(entries, month, budgets) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
+        if (use.isEmpty()) item { Empty(Icons.Rounded.Savings, "No budgets yet", "Set a monthly limit for a category below.") }
+        items(use, key = { it.category }) { (name, spent, budget, last) ->
+            val fraction = spent.toFloat() / budget
+            val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(700), label = "budget")
+            val colour = when { fraction > 1 -> Palette.Red; fraction > 0.8 -> Palette.Amber; else -> Palette.Green }
+            SectionCard(Modifier.clickable { editing = name }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CategoryBadge(name)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(name, fontWeight = FontWeight.SemiBold)
+                        Text(if (fraction > 1) "Over by ${Money.format(spent - budget)}" else "${Money.format(budget - spent)} left",
+                            color = if (fraction > 1) Palette.Red else Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        if (last != null) Text("Until ${last.month.getDisplayName(TextStyle.SHORT, Locale.UK)} ${last.year}",
+                            color = if (last <= month.plusMonths(1)) Palette.Amber else Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("${Money.format(spent)} / ${Money.format(budget)}", style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Card)) {
+                    Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colour))
+                }
+            }
+        }
+        item {
+            val choices = categories.filter { it !in Categories.NOT_SPENDING }
+            Text("Tap a budget to change it, or add one:", color = Palette.Muted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(16.dp))
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (c in choices.filter { c -> use.none { it.category == c } }) AssistChip(onClick = { editing = c }, label = { Text(c) },
+                    leadingIcon = { Icon(Icons.Rounded.Add, null, Modifier.size(16.dp)) })
+            }
+        }
+    }
+    editing?.let { name ->
+        AmountDialog("Monthly budget for $name", use.firstOrNull { it.category == name }?.budget ?: 0, onDismiss = { editing = null }) { pence -> onSet(name, pence); editing = null }
+    }
+}
+
+@Composable
+fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
+    var text by remember { mutableStateOf(if (initial > 0) (initial / 100).toString() else "") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(text, { text = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, singleLine = true,
+                    prefix = { Text("£") }, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                Text("0 or empty removes it.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(runCatching { Money.pence(text.ifBlank { "0" }) }.getOrDefault(0)) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Suppress("unused") private val today: LocalDate get() = LocalDate.now()

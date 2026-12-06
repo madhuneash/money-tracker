@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Only for asking the laptop on home Wi-Fi; see res/xml/network_security.xml. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Brought in by Google's usage reporting (removed below); not needed. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
+    <!--
+      allowBackup/fullBackupContent/dataExtractionRules: nothing leaves the phone in backups or
+      device-to-device transfers. No storage or camera permission: files and photos are picked by
+      you through Android's own picker and read in memory only.
+    -->
+    <application
+        android:name=".MoneyTrackerApp"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/no_backup"
+        android:networkSecurityConfig="@xml/network_security"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="Money tracker"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MoneyTracker">
+        <!--
+          ML Kit reads bills on the phone. Its bundled usage reporting to Google ("datatransport") is
+          removed, so nothing about the app or its use is sent anywhere.
+        -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:node="remove" />
+        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:node="remove" />
+
+        <!-- Lets the camera app write one bill photo into the app's private cache (see data/Capture.kt). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="app.moneytracker.capture"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/capture_paths" />
+        </provider>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
