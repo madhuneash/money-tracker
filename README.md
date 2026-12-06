@@ -132,6 +132,21 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 Then open http://localhost:8420 and import your first statement under **Import**.
 
+## Works with a personal assistant
+
+Money tracker works fully on its own. If you run a local AI agent, it can also answer questions about
+your money by voice or chat. [Personal assistant](../../../personal-assistant) is a
+private voice and chat assistant for your own PC and phone. Add this app's MCP bridge to it (or to any
+agent that supports MCP tools) and ask "how much did I spend on groceries this month?". The tools are
+read-only, off until you set them up, and refuse to work with a cloud model. See
+[docs/ASSISTANT.md](docs/ASSISTANT.md#2-tools-for-an-assistant-advanced-optional).
+
+## Bugs and suggestions
+
+Open an [issue](../../issues/new/choose): there are forms for bugs and for ideas. **Never attach a real
+statement or a screenshot of your accounts.** A made-up copy with invented names and amounts is
+enough. New bank layouts are welcome: see [docs/CONTRIBUTING-BANKS.md](docs/CONTRIBUTING-BANKS.md).
+
 ## Status
 
 This is a personal project shared as it is. It reads the statement layouts its author's banks use; other
