@@ -126,6 +126,8 @@
   section > details > summary { font-size:15px; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
   .chips button { border-radius:16px; font-size:13px; padding:4px 12px; }
+  .chips button[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .types { color:var(--muted); font-size:13px; }
   .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
   .toolbar input[type=search] { flex:1 1 220px; }
   .steps { margin:0 0 12px; padding-left:20px; color:var(--muted); font-size:13px; }
@@ -323,6 +325,7 @@
             <input type="search" id="itemSearch" placeholder="Find a product" aria-label="Find a product">
           </div>
           <div class="row" id="shopChoice"></div>
+          <div class="chips" id="typeChoice" role="group" aria-label="Food type"></div>
           <p class="muted" id="boughtTotal"></p>
           <p class="good" id="savedTotal"></p>
           <div class="scroll"><table id="bought"></table></div>
@@ -1300,6 +1303,11 @@ function renderExtras(d) {
 
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const chosenShops = new Set();
+// Rough kinds of food, from the item names (an item can be more than one); you can change any item's types
+const FOOD_TYPES = { protein: 'Protein', greens: 'Greens', vegetables: 'Vegetables', fruit: 'Fruit', dairy: 'Dairy',
+  drinks: 'Drinks', grains: 'Grains', bakery: 'Bakery', snacks: 'Snacks and sweets', household: 'Household', other: 'Other' };
+const typeNames = types => types.map(t => FOOD_TYPES[t] || t).join(', ');
+let chosenType = '';
 
 // The first and last day of the week (Monday to Sunday), month or year holding the chosen date.
 function range() {
@@ -1326,7 +1334,15 @@ async function loadBought() {
   if (!$('periodDate').value) $('periodDate').value = iso(new Date());
   const r = range();
   const d = await call('/api/purchases?' + new URLSearchParams(
-    { from: r.from, to: r.to, q: $('itemSearch').value, shops: [...chosenShops].join('|') }));
+    { from: r.from, to: r.to, q: $('itemSearch').value, shops: [...chosenShops].join('|'), type: chosenType }));
+  const chip = (type, text) => {
+    const b = el('button', text);
+    b.setAttribute('aria-pressed', String(chosenType === type));
+    b.onclick = () => { chosenType = chosenType === type ? '' : type; loadBought().catch(fail); };
+    return b;
+  };
+  $('typeChoice').replaceChildren(chip('', 'All types'),
+    ...d.types.map(t => chip(t.type, `${FOOD_TYPES[t.type] || t.type} ${money(t.pence)}`)));
   $('shopChoice').replaceChildren(...d.allShops.map(shop => {
     const label = el('label'), box = el('input');
     box.type = 'checkbox';
@@ -1358,13 +1374,14 @@ async function loadBought() {
 
   const table = $('bought');
   table.replaceChildren();
-  header(table, ['Product', 'Bought', 'Spent', 'Saved', 'Bills', 'Shops']);
+  header(table, ['Product', 'Type', 'Bought', 'Spent', 'Saved', 'Bills', 'Shops']);
   for (const i of d.items) {
     const name = el('button', i.name);
     name.onclick = () => showProduct(i.name, r.year).catch(fail);
-    row(table, [name, num(String(i.quantity)), num(money(i.pence)), num(i.saved ? money(i.saved) : ''), num(String(i.bills)), num(i.shops.join(', '))]);
+    row(table, [name, { text: typeNames(i.types), cls: 'types' }, num(String(i.quantity)), num(money(i.pence)),
+      num(i.saved ? money(i.saved) : ''), num(String(i.bills)), num(i.shops.join(', '))]);
   }
-  if (!d.items.length) row(table, ['Nothing from bills in this period.']);
+  if (!d.items.length) row(table, [chosenType ? 'Nothing of this type in this period.' : 'Nothing from bills in this period.']);
 }
 
 async function showProduct(name, year) {
@@ -1391,7 +1408,36 @@ async function showProduct(name, year) {
     } catch (e) { fail(e); }
   };
   rename.append(to, keep, el('span', 'Use the same name as another product to count them together.', 'muted'));
-  view.replaceChildren(el('h2', name + ' in ' + d.year), table, years, rename);
+
+  // Food types: tick any that fit; "Other" is none of them
+  const types = el('fieldset'), boxes = el('div', undefined, 'row');
+  types.append(el('legend', 'Food type'));
+  for (const [key, label] of Object.entries(FOOD_TYPES).filter(([k]) => k !== 'other')) {
+    const tick = el('label'), box = el('input');
+    box.type = 'checkbox';
+    box.value = key;
+    box.checked = d.types.includes(key);
+    tick.append(box, ' ' + label);
+    boxes.append(tick);
+  }
+  const saveTypes = el('button', 'Save food type'), suggested = el('button', 'Use the suggested type');
+  saveTypes.onclick = async () => {
+    try {
+      await post('/api/product/types', { name, types: [...boxes.querySelectorAll('input:checked')].map(b => b.value) });
+      await loadBought();
+      await showProduct(name, year);
+    } catch (e) { fail(e); }
+  };
+  suggested.onclick = async () => {
+    try { await post('/api/product/types', { name, types: null }); await loadBought(); await showProduct(name, year); } catch (e) { fail(e); }
+  };
+  const note = el('span', d.typesSetByYou
+    ? 'Set by you. Suggested from the name: ' + (typeNames(d.typesSuggested) || 'Other') + '.'
+    : 'Suggested from the name. Change it if it is wrong.', 'muted');
+  const actions = el('div', undefined, 'row');
+  actions.append(saveTypes, ...(d.typesSetByYou ? [suggested] : []), note);
+  types.append(boxes, actions);
+  view.replaceChildren(el('h2', name + ' in ' + d.year), table, years, rename, types);
 }
 
 for (const id of ['period', 'periodDate']) $(id).onchange = () => { $('productView').replaceChildren(); loadBought().catch(fail); };

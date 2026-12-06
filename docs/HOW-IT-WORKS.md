@@ -46,7 +46,7 @@ Each feature is a package on the laptop and has the same name on the phone where
 | Starting the app, dashboard actions, commands | `App.java`, `Json.java`, `Settings.java`; `web/index.html` | `MainActivity.kt`, `Session.kt`, `ui/MainScreen.kt` | `ApiTest`, `WebTest` |
 | **Statements and CSVs**: reading PDFs and bank downloads | `statements/`: `Statements.java` (which bank is which), `PdfText.java` (text and passwords), `Csv.java`, one reader per bank (`HsbcCard`, `HsbcCurrent`, `MonzoStatement`, `HdfcStatement`, `CubStatement`), `Narration.java` (cleans Indian narrations), `Describe.java`, `BankCheck.java` | `core/Statements.kt`, `core/IndiaStatements.kt`, `core/Csv.kt`, `data/Importer.kt`, `ui/AccountsScreen.kt` | `SpendTest`, `ContractTest`, `SharedFixtureTest`, `CoreTest` |
 | **Money**: payments, countries, categories, budgets, transfers, totals | `money/`: `Store.java` (all reading and writing), `Database.java` (tables), `Country.java`, `Categories.java`, `Budgets.java`, `Transfers.java`, `Extras.java` (gift cards, reminders), `Query.java` | `core/Ledger.kt` (totals, brought forward), `core/Categories.kt`, `core/Country.kt`, `core/Budget.kt`, `data/Repository.kt`, `ui/StatsScreen.kt`, `ui/TransactionsScreen.kt`, `ui/EditScreens.kt` | `SpendTest`, `OpeningViewTest`, `UiLogicTest` |
-| **Bills and receipts**: photos, gift card screenshots, matching to payments | `bills/`: `Bill.java`, `BillMatch.java`, `Purchases.java`, `Receipts.java`, `Screenshot.java`, `ProductLookup.java` | `core/Bills.kt`, `data/BillReader.kt`, `data/Capture.kt`, `ui/BillScreens.kt` | `SpendTest`, `BillsTest`, `ContractTest` (curled bill) |
+| **Bills and receipts**: photos, gift card screenshots, matching to payments | `bills/`: `Bill.java`, `BillMatch.java`, `Purchases.java`, `FoodTypes.java`, `Receipts.java`, `Screenshot.java`, `ProductLookup.java` | `core/Bills.kt`, `data/BillReader.kt`, `data/Capture.kt`, `ui/BillScreens.kt` | `SpendTest`, `BillsTest`, `ContractTest` (curled bill) |
 | **Phone link**: pairing and sync | `phone/PhoneLink.java` | `ui/laptop/` (`LaptopLink.kt`, `LaptopFinder.kt`, `LaptopScreens.kt`) | `SpendTest`, `LaptopFinderTest` |
 | **Assistant**: questions, savings review, MCP tools | `assistant/`: `Assistant.java` (local model), `Advice.java`, `PersonalAgent.java`; `personal-agent/` | Ask panel in `ui/StatsScreen.kt` (asks the laptop) | `SpendTest`, `personal-agent/test_bridge.py` |
 | **Security** | TLS and tokens in `phone/PhoneLink.java`; `scripts/check-private-data.ps1` | `security/Vault.kt`, `ui/LockScreen.kt`, `ui/SettingsScreen.kt` | `SpendTest`, `DataOnDeviceTest` |
@@ -120,7 +120,7 @@ your payments, and it does no maths, so the figures can't be invented.
 | `categories`, `category_rules`, `merchants`, `transfers` | Categories with their groups, your rules, payees and matched transfers |
 | `budgets` | Budgets, with first and last month and whether they repeat |
 | `bills`, `receipts`, `receipt_items`, `no_bill` | Bills and receipts with their items |
-| `products`, `product_names`, `product_checks` | Product names and lookups |
+| `products`, `product_names`, `product_checks`, `product_types` | Product names, lookups and the food types you set |
 | `gift_cards`, `gift_uses`, `gift_pending`, `gift_refs` | Gift cards and their use |
 | `balances`, `goals` | Net worth and savings goals you type in |
 | `openings` | Each account's balance before its earliest statement, where the statement prints it |

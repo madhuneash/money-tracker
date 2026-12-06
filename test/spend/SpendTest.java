@@ -1336,6 +1336,69 @@ public final class SpendTest {
         eq(true, billTool.apply("{\"name\":\"list_bill_items\",\"arguments\":{\"limit\":1}}").contains("\"shown\":1"),
                 "limit keeps totals for every match");
 
+        // Food types: rough kinds of food from the item names, more than one where both fit
+        java.util.function.Function<String, List<String>> kind = FoodTypes::of;
+        eq(List.of("protein"), kind.apply("Chicken Thighs 1kg"), "meat is protein");
+        eq(List.of("protein"), kind.apply("CHKN BRST FILLETS"), "till short form of chicken");
+        eq(List.of("protein"), kind.apply("Free Range Eggs x12"), "eggs are protein");
+        eq(List.of("protein"), kind.apply("Salmon Fillets"), "fish is protein");
+        eq(List.of("greens", "vegetables"), kind.apply("Baby Spinach 200g"), "leafy greens are vegetables too");
+        eq(List.of("greens", "vegetables"), kind.apply("Methi Leaves"), "methi");
+        eq(List.of("vegetables"), kind.apply("Baked Beans 4pk"), "beans are vegetables");
+        eq(List.of("vegetables"), kind.apply("Green Beans"), "green beans are not leafy greens");
+        eq(List.of("dairy", "drinks"), kind.apply("WHOLE MILK 4 PINT"), "milk is dairy and a drink");
+        eq(List.of("dairy"), kind.apply("Firm Tofu"), "tofu counts as dairy");
+        eq(List.of("grains"), kind.apply("Red Lentils 1kg"), "lentils are grains");
+        eq(List.of("grains"), kind.apply("Basmati Rice 5kg"), "rice");
+        eq(List.of("grains", "bakery"), kind.apply("Wholemeal Bread"), "bread is bakery and grains");
+        eq(List.of("fruit"), kind.apply("Peaches"), "a plural with es");
+        eq(List.of("snacks"), kind.apply("MILK CHOC HAZELNUT 100G"), "milk chocolate is not milk");
+        eq(List.of("snacks"), kind.apply("Cheese & Onion Crisps"), "flavoured crisps are only snacks");
+        eq(List.of("dairy", "snacks"), kind.apply("Chocolate Yoghurt"), "but chocolate yoghurt is still dairy");
+        eq(List.of("drinks"), kind.apply("Oat Milk 1L"), "oat milk is a drink, not dairy");
+        eq(List.of("grains"), kind.apply("Chicken Flavour Noodles"), "a flavour is not protein");
+        eq(List.of("household"), kind.apply("Lemon Washing Up Liquid"), "household, whatever it smells of");
+        eq(List.of(), kind.apply("Tomato Ketchup"), "ketchup: other");
+        eq(List.of(), kind.apply("Gift Bag"), "unknown: other");
+
+        // "how much protein did I buy last month?": items, quantities and spend, never grams
+        Store foodStore = new Store(dir.resolve("agent-food.db"));
+        LocalDate lastMonth = today.minusMonths(1).withDayOfMonth(10);
+        foodStore.addAwaiting(lastMonth.toString(), "Lidl", 1235, List.of(
+                new Receipts.Line(lastMonth, "Lidl", "Chicken Thighs 1kg", 2, 600, "", 0),
+                new Receipts.Line(lastMonth, "Lidl", "Free Range Eggs x12", 1, 285, "", 0),
+                new Receipts.Line(lastMonth, "Lidl", "Baby Spinach 200g", 1, 95, "", 0),
+                new Receipts.Line(lastMonth, "Lidl", "Whole Milk 4 Pint", 1, 155, "", 0),
+                new Receipts.Line(lastMonth, "Lidl", "Gift Bag", 1, 100, "", 0)), false);
+        PersonalAgent foodAgent = new PersonalAgent(foodStore, "t".repeat(40));
+        java.util.function.Function<String, String> foodTool = toolArgs -> {
+            Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) foodAgent.rpc(Json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"list_bill_items\",\"arguments\":"
+                            + toolArgs + "}}"))).get("result");
+            return (String) ((Map<?, ?>) ((List<?>) r.get("content")).get(0)).get("text");
+        };
+        String protein = foodTool.apply("{\"types\":[\"protein\"]}");
+        eq(true, protein.contains("\"lines_found\":2") && protein.contains("Chicken Thighs") && protein.contains("Eggs")
+                && !protein.contains("Spinach"), "protein: the meat and eggs only " + protein);
+        eq(true, protein.contains("\"total_paid\":\"£8.85\"") && protein.contains("\"total_quantity\":3"), "protein spend and count");
+        String greens = foodTool.apply("{\"types\":[\"Greens\"]}");
+        eq(true, greens.contains("\"lines_found\":1") && greens.contains("Spinach"), "greens, however it is written");
+        eq(true, foodTool.apply("{\"types\":[\"drinks\"]}").contains("Whole Milk"), "milk among drinks");
+        eq(true, foodTool.apply("{\"types\":[\"dairy\"]}").contains("Whole Milk"), "and among dairy");
+        eq(true, foodTool.apply("{\"types\":[\"other\"]}").contains("Gift Bag"), "other: items not recognised");
+        String everything = foodTool.apply("{}");
+        eq(true, everything.contains("{\"type\":\"protein\",\"lines\":2,\"quantity\":3,\"paid\":\"£8.85\"}"),
+                "spend for each type " + everything);
+        eq(true, everything.contains("\"types\":[\"greens\",\"vegetables\"]"), "each line's types");
+        eq(true, foodTool.apply("{\"types\":[\"steak\"]}").startsWith("Error: Unknown food type"), "an unknown type is explained");
+        foodStore.setFoodTypes("Gift Bag", List.of("household"));
+        eq(true, foodTool.apply("{\"types\":[\"household\"]}").contains("Gift Bag"), "the owner's type wins");
+        foodStore.renameProduct("Gift Bag", "Paper gift bag");
+        eq(true, foodTool.apply("{\"types\":[\"household\"]}").contains("Paper gift bag"), "and follows a rename");
+        Map<String, Object> boughtProtein = foodStore.bought(lastMonth.withDayOfMonth(1), lastMonth.withDayOfMonth(28), Set.of(), "", "protein");
+        eq(885L, boughtProtein.get("pence"), "the dashboard's protein total");
+        eq(true, boughtProtein.get("types").toString().contains("type=greens"), "other types still offered to choose");
+
         // Personal agent budgets: "cap my grocery spend at £300 a month", asked whether it repeats.
         java.time.YearMonth now = java.time.YearMonth.now();
         agentStore.add("HSBC debit", Csv.parse(LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
