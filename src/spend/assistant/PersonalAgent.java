@@ -232,6 +232,12 @@ public final class PersonalAgent {
             "direction", Store.map("type", "string", "enum", List.of(SPENT, RECEIVED),
                     "description", "spent (default): spending, without transfers, gift card purchases or (UK) money sent to India unless those categories are asked for. received: income."));
 
+    /** Every tool takes a country: the UK by default, or India. Their money is never added together.
+     *  Declared before TOOLS, which uses it: static fields are set in order, and a later one would still be null. */
+    private static final Map<String, Object> COUNTRY = Store.map("type", "string", "enum", List.of("uk", "in"),
+            "description", "uk (default): UK accounts, in pounds. in: Indian accounts, in rupees. Each country is separate; "
+                    + "never add their amounts together.");
+
     public static final List<Object> TOOLS = List.of(
             tool("list_categories", "Category names, accounts, and the dates each account is imported from and to. Call first when unsure of names.",
                     Map.of()),
@@ -244,7 +250,10 @@ public final class PersonalAgent {
             tool("list_bill_items", "What was bought, line by line, from the owner's bills and receipts: item name, quantity, "
                             + "price paid, price each and money off, with the shop and date (newest first). Use for questions such as "
                             + "\"what chocolate did I buy at Lidl today\" or \"how much milk this month\". Bank payments alone have no items; "
-                            + "only bills the owner added do. The reply gives today's date.",
+                            + "only bills the owner added do. The reply gives today's date. Bills hold names, quantities and prices only: "
+                            + "no protein, calories, other nutrition or ingredients. For those, list the items and say the bill doesn't "
+                            + "record it; at most give one short rough estimate from general knowledge, called an estimate, without "
+                            + "working through every item. Item words go in items (not words or query).",
                     Store.map("from", prop("string", "First day, YYYY-MM-DD. Omit for all bills."),
                             "to", prop("string", "Last day, YYYY-MM-DD. For one day, give the same date as from."),
                             "shops", list("Only these shops, by any word of their name, e.g. [\"lidl\"]."),
@@ -470,11 +479,6 @@ public final class PersonalAgent {
             return true;
         }
     }
-
-    /** Every tool takes a country: the UK by default, or India. Their money is never added together. */
-    private static final Map<String, Object> COUNTRY = Store.map("type", "string", "enum", List.of("uk", "in"),
-            "description", "uk (default): UK accounts, in pounds. in: Indian accounts, in rupees. Each country is separate; "
-                    + "never add their amounts together.");
 
     private static Map<String, Object> withCountry(Map<String, Object> properties) {
         Map<String, Object> out = new LinkedHashMap<>(properties);

@@ -1280,6 +1280,9 @@ public final class SpendTest {
         List<?> tools = (List<?>) ((Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"))).get("result")).get("tools");
         eq(11, tools.size(), "six read-only tools and five for budgets");
+        String toolsJson = Json.write(tools);
+        eq(false, toolsJson.contains(":null"), "no empty values in the tool schemas (agents reject every tool for one)");
+        eq(11, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
         java.util.function.Function<String, String> tool = toolArgs -> {
             Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":" + toolArgs + "}"))).get("result");
