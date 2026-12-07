@@ -5,10 +5,15 @@ import app.moneytracker.core.Categories
 import app.moneytracker.core.Country
 import app.moneytracker.core.TextLine
 import app.moneytracker.core.Csv
+import app.moneytracker.core.Cub
+import app.moneytracker.core.Hdfc
+import app.moneytracker.core.HdfcYearly
+import app.moneytracker.core.Unreadable
 import app.moneytracker.core.Statements
 import app.moneytracker.core.idsFor
 import app.moneytracker.core.mask
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -47,14 +52,14 @@ class SharedFixtureTest {
         assertEquals(expected, actual)
     }
 
-    /** Made-up HDFC and CUB statements, as text from their PDFs, read exactly as the laptop reads them. */
+    /** Made-up HDFC (monthly and yearly) and CUB statements, as text from their PDFs, read exactly as the laptop reads them. */
     @Test fun indiaStatementsLikeTheLaptop() {
-        for ((name, account) in listOf("hdfc" to "HDFC savings", "cub" to "CUB savings")) {
+        for ((name, account) in listOf("hdfc" to "HDFC savings", "hdfc-yearly" to "HDFC savings", "cub" to "CUB savings")) {
             val text = File(fixtures, "$name-statement.txt").readText()
             val read = Statements.read(text) { text }
             assertEquals(account, read.account)
             assertEquals(Country.INDIA, read.country)
-            assertEquals(if (name == "hdfc") 100000L else 5000000L, read.opening)
+            assertEquals(mapOf("hdfc" to 100000L, "hdfc-yearly" to 2500000L, "cub" to 5000000L)[name], read.opening)
             val ids = idsFor(account, read.rows)
             val actual = read.rows.mapIndexed { i, r ->
                 val description = mask(r.description)
@@ -63,6 +68,18 @@ class SharedFixtureTest {
             }
             assertEquals(File(fixtures, "$name-statement-expected.txt").readLines().filter { it.isNotBlank() }, actual)
         }
+    }
+
+    /** The yearly HDFC layout is told apart from the others and refused when it does not add up, as on the laptop. */
+    @Test fun hdfcYearlyRefusals() {
+        val yearly = File(fixtures, "hdfc-yearly-statement.txt").readText()
+        assertEquals(true, HdfcYearly.matches(yearly) && !Hdfc.matches(yearly) && !Cub.matches(yearly))
+        assertEquals(false, HdfcYearly.matches(File(fixtures, "hdfc-statement.txt").readText()))
+        fun refused(text: String): String = try { HdfcYearly.parse(text); "" } catch (e: Unreadable) { e.message ?: "" }
+        assertTrue(refused(yearly.replace("25,000.00 7 3 16,155.50", "25,000.00 7 3 16,155.60")).contains("summary"))
+        assertTrue(refused(yearly.replace("845.00 0.00 1,32,776.50", "845.00 0.00 1,32,777.50")).contains("does not follow"))
+        assertTrue(refused(yearly.replace("450.00 0.00 24,550.00", "0.00 450.00 24,550.00")).contains("does not follow"))
+        assertTrue(refused(yearly.substring(0, yearly.indexOf("STATEMENT SUMMARY"))).contains("summary"))
     }
 
     @Test fun moneyInEachCountry() {

@@ -1613,6 +1613,30 @@ public final class SpendTest {
         eq("Income", Categories.categorise(Country.INDIA, "INTEREST PAID TILL 30-NOV-2026", 21200, Map.of()),
                 "bank interest paid to you is income");
         eq(100000L, HdfcStatement.read(hdfc).opening(), "HDFC opening balance, from its summary");
+
+        String yearly = Files.readString(Path.of("test/fixtures/hdfc-yearly-statement.txt"));
+        eq(true, HdfcYearlyStatement.matches(yearly) && !HdfcStatement.matches(yearly) && !CubStatement.matches(yearly),
+                "an HDFC yearly statement is known as that layout only");
+        eq(false, HdfcYearlyStatement.matches(hdfc) || HdfcYearlyStatement.matches(cub), "monthly HDFC and CUB are not the yearly layout");
+        rows = HdfcYearlyStatement.parse(yearly);
+        eq(10, rows.size(), "HDFC yearly rows, across page breaks");
+        eq("UPI-SWIGGY LIMITED-UPI", rows.get(0).description(), "HDFC yearly narration above its date is joined to it");
+        eq("UPI-MADEUP ELECTRICITY BOARD-ELECTRICITY BILL", rows.get(2).description(),
+                "HDFC yearly narration cut mid-word on both sides of its date is joined without spaces");
+        eq(true, rows.get(1).description().endsWith("SALARY JAN 2025"), "HDFC yearly narration below its date stays with its row");
+        eq("NWD-MADE0001-MADEUP ATM", rows.get(3).description(), "HDFC yearly one-line row takes nothing from its neighbours");
+        eq("INTEREST PAID TILL 31-MAR-2025", rows.get(6).description(), "HDFC yearly row with no reference");
+        eq(12000000L, rows.get(1).pence(), "HDFC yearly money in, from the deposit column");
+        eq(-124050L, rows.get(2).pence(), "HDFC yearly money out, from the withdrawal column");
+        eq(2500000L, HdfcYearlyStatement.read(yearly).opening(), "HDFC yearly opening balance, from its summary");
+        refused(() -> HdfcYearlyStatement.parse(yearly.replace("25,000.00 7 3 16,155.50", "25,000.00 7 3 16,155.60")), "summary",
+                "HDFC yearly statement whose totals disagree with its summary");
+        refused(() -> HdfcYearlyStatement.parse(yearly.replace("845.00 0.00 1,32,776.50", "845.00 0.00 1,32,777.50")), "does not follow",
+                "HDFC yearly statement with a broken running balance");
+        refused(() -> HdfcYearlyStatement.parse(yearly.replace("450.00 0.00 24,550.00", "0.00 450.00 24,550.00")), "does not follow",
+                "HDFC yearly statement with a withdrawal in the deposit column");
+        refused(() -> HdfcYearlyStatement.parse(yearly.substring(0, yearly.indexOf("STATEMENT SUMMARY"))), "summary",
+                "HDFC yearly statement with no summary");
         eq(5000000L, CubStatement.read(cub).opening(), "CUB opening balance, from its first row");
     }
 

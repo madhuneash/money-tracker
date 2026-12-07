@@ -20,6 +20,7 @@ object Statements {
     /** Works out the bank from the text. [withPaidIn] gives the text with paid-in amounts marked. */
     fun read(text: String, withPaidIn: () -> String): Read = when {
         Hdfc.matches(text) -> Hdfc.read(text).let { Read("HDFC savings", it.rows, Country.INDIA, it.opening) }
+        HdfcYearly.matches(text) -> HdfcYearly.read(text).let { Read("HDFC savings", it.rows, Country.INDIA, it.opening) }
         Cub.matches(text) -> Cub.read(text).let { Read("CUB savings", it.rows, Country.INDIA, it.opening) }
         Monzo.matches(text) -> Monzo.read(text).let { Read("Monzo", it.rows, Country.UK, it.opening) }
         HsbcCurrent.matches(text) -> Read("HSBC debit", HsbcCurrent.parse(withPaidIn()), Country.UK, HsbcCurrent.opening(text))
