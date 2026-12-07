@@ -51,13 +51,29 @@ object Hdfc {
     fun parse(text: String): List<Row> = read(text).rows
 
     /** The rows, and the balance before the first of them (the statement's opening balance). */
+    /** The STATEMENT SUMMARY line, which the monthly and yearly HDFC statements both print. */
+    internal class Summary(val opening: Long, val debitCount: Int, val creditCount: Int, val debits: Long, val credits: Long, val closing: Long) {
+        /** Refuses the statement unless the rows read add up to this summary. */
+        fun check(balance: Long, out: Long, inn: Long, outs: Int, ins: Int) {
+            if (balance != closing || out != debits || inn != credits || outs != debitCount || ins != creditCount)
+                throw unreadable("the rows do not agree with the statement summary ($outs debits of ${rupees(out)} and $ins credits of ${rupees(inn)} read; " +
+                    "the summary says $debitCount of ${rupees(debits)} and $creditCount of ${rupees(credits)})")
+        }
+
+        companion object {
+            fun of(text: String): Summary {
+                val at = text.indexOf("STATEMENT SUMMARY")
+                val s = (if (at >= 0) SUMMARY.find(text.substring(at)) else null)
+                    ?: throw unreadable("its summary (opening balance and totals) could not be found")
+                return Summary(Money.pence(s.groupValues[1]), s.groupValues[2].toInt(), s.groupValues[3].toInt(),
+                    Money.pence(s.groupValues[4]), Money.pence(s.groupValues[5]), Money.pence(s.groupValues[6]))
+            }
+        }
+    }
+
     fun read(text: String): Parsed {
-        val at = text.indexOf("STATEMENT SUMMARY")
-        val s = (if (at >= 0) SUMMARY.find(text.substring(at)) else null)
-            ?: throw unreadable("its summary (opening balance and totals) could not be found")
-        val opening = Money.pence(s.groupValues[1]); val debits = Money.pence(s.groupValues[4])
-        val credits = Money.pence(s.groupValues[5]); val closing = Money.pence(s.groupValues[6])
-        val debitCount = s.groupValues[2].toInt(); val creditCount = s.groupValues[3].toInt()
+        val summary = Summary.of(text)
+        val opening = summary.opening
 
         val lines = mutableListOf<IndiaLine>()
         var header = false
@@ -92,10 +108,100 @@ object Hdfc {
             balance = l.balance
             rows += Row(l.date, Narration.clean(l.text.toString()), pence)
         }
-        if (balance != closing || out != debits || inn != credits || outs != debitCount || ins != creditCount)
-            throw unreadable("the rows do not agree with the statement summary ($outs debits of ${rupees(out)} and $ins credits of ${rupees(inn)} read; " +
-                "the summary says $debitCount of ${rupees(debits)} and $creditCount of ${rupees(credits)})")
+        summary.check(balance, out, inn, outs, ins)
         return Parsed(rows, opening)
+    }
+}
+
+/**
+ * HDFC Bank savings account statement in the layout NetBanking gives for a long period such as a year,
+ * read as the laptop reads it (HdfcYearlyStatement): "Page 1 of 9" headers, four-digit years, separate
+ * withdrawal and deposit columns, and narrations cut every 40 characters with the date on the middle
+ * line, so a narration's first line comes above its date and its last may come below.
+ */
+object HdfcYearly {
+    private val ROW = Regex("^(\\d\\d/\\d\\d/\\d{4})\\s+(.*?)\\s*(\\d\\d/\\d\\d/\\d{4})\\s+([\\d,]+\\.\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)$")
+    private val PAGE = Regex("^Page \\d+ of \\d+$")
+    private val PERIOD = Regex("^Statement \\S+\\s*:\\s*\\d\\d/\\d\\d/\\d{2,4}")
+    private val GENERATED = Regex("\\bDate\\s*:\\s*\\d\\d-[A-Za-z]{3}-\\d\\d\\b")
+    private val HEADINGS = Regex("Chq\\.\\s*/\\s*Ref\\.?\\s*No\\.")
+    private val REF = Regex("\\s+(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{8,}$")
+    private const val WIDTH = 40
+    private val DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK)
+
+    private class Line(val date: LocalDate, val text: StringBuilder, val out: Long, val inn: Long, val balance: Long) {
+        fun add(more: String) { val joined = join(text.toString(), more); text.setLength(0); text.append(joined) }
+    }
+
+    fun matches(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        return ("hdfcbank" in lower || "hdfc bank" in lower) && "Narration" in text && HEADINGS.containsMatchIn(text) &&
+            "Withdrawal Amount" in text && "Deposit Amount" in text && "STATEMENT SUMMARY" in text
+    }
+
+    fun parse(text: String): List<Row> = read(text).rows
+
+    /** The rows, and the balance before the first of them (the statement's opening balance). */
+    fun read(text: String): Parsed {
+        val summary = Hdfc.Summary.of(text)
+        val lines = mutableListOf<Line>()
+        // Lines read since the last row: the end of its narration, then the start of the next one's.
+        val pending = mutableListOf<String>()
+        fun finish() { lines.lastOrNull()?.let { last -> pending.forEach(last::add) }; pending.clear() }
+        var header = false
+        var footer = false
+        for (raw in text.lines()) {
+            val line = raw.trim()
+            if (PAGE.matches(line)) { finish(); header = true; footer = false; continue }
+            if (line.startsWith("STATEMENT SUMMARY")) { finish(); break }
+            val m = ROW.matchEntire(line)
+            if (header) {
+                // The account details repeat at the top of every page, down to the statement's period.
+                if (PERIOD.containsMatchIn(line)) header = false
+                if (m == null) continue
+                header = false
+            }
+            if (line.startsWith("Date ") && "Narration" in line) continue
+            if (GENERATED.containsMatchIn(line) || line.equals("HDFC BANK LIMITED", ignoreCase = true) ||
+                line.startsWith("*Closing Balance") || line.startsWith("**END OF STATEMENT")) { finish(); footer = true; continue }
+            if (footer || line.isEmpty()) continue
+            if (m == null) { pending += line; continue }
+
+            // The first full-width line starts this row's narration; any before it end the last row's.
+            var start = 0
+            lines.lastOrNull()?.let { last ->
+                while (start < pending.size && pending[start].length < WIDTH) start++
+                pending.subList(0, start).forEach(last::add)
+            }
+            var narration = ""
+            for (before in pending.subList(start, pending.size)) narration = join(narration, before)
+            narration = join(narration, REF.replaceFirst(m.groupValues[2], ""))
+            pending.clear()
+            lines += Line(LocalDate.parse(m.groupValues[1], DATE), StringBuilder(narration),
+                Money.pence(m.groupValues[4]), Money.pence(m.groupValues[5]), Money.pence(m.groupValues[6]))
+        }
+        if (lines.isEmpty()) throw unreadable("no transactions found")
+
+        val rows = mutableListOf<Row>()
+        var balance = summary.opening
+        var out = 0L; var inn = 0L; var outs = 0; var ins = 0
+        for (l in lines) {
+            if (balance - l.out + l.inn != l.balance)
+                throw unreadable("the balance after the payment on ${l.date} does not follow from the one before (${rupees(balance)} then ${rupees(l.balance)})")
+            if (l.out > 0) { out += l.out; outs++ }
+            if (l.inn > 0) { inn += l.inn; ins++ }
+            balance = l.balance
+            rows += Row(l.date, Narration.clean(l.text.toString()), l.inn - l.out)
+        }
+        summary.check(balance, out, inn, outs, ins)
+        return Parsed(rows, summary.opening)
+    }
+
+    /** A full line was cut mid-word, so the next one joins it without a space. */
+    private fun join(first: String, next: String): String = when {
+        next.isEmpty() -> first
+        first.length >= WIDTH -> first + next
+        else -> Narration.join(first, next)
     }
 }
 
