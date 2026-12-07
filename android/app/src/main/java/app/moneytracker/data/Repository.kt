@@ -171,14 +171,32 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     // ------------------------------------------------------------ changing
 
-    /** Returns how many rows were new. Importing the same or an overlapping statement again adds nothing. */
+    /**
+     * The bank's payments already held, by [paymentKey]: rows from statements, CSVs and the laptop, but not
+     * payments typed in here or bills waiting for a statement. [account] limits it to one account.
+     */
+    private fun bankRows(account: String?): Map<String, Set<String>> {
+        val held = HashMap<String, MutableSet<String>>()
+        db.rawQuery("SELECT id, account, date, pence FROM transactions WHERE source <> 'manual'" + (if (account == null) "" else " AND account = ?"),
+            if (account == null) emptyArray() else arrayOf(account)).use { c ->
+            while (c.moveToNext()) held.getOrPut(paymentKey(c.getString(1), c.getString(2), c.getLong(3))) { HashSet() } += c.getString(0)
+        }
+        return held
+    }
+
+    /**
+     * Returns how many rows were new. Importing the same or an overlapping statement again adds nothing, and
+     * neither does a statement in another layout for payments already imported (see [repeats]).
+     */
     fun add(account: String, rows: List<Row>, kind: String): Int = transaction {
         val ids = idsFor(account, rows)
+        val repeats = repeats(bankRows(account), rows.map { paymentKey(account, it.date.toString(), it.pence) }, ids)
         var added = 0
         db.execSQL("INSERT INTO imports (at, kind, account, rows, added) VALUES (?, ?, ?, ?, 0)",
             arrayOf<Any>(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString(), kind, account, rows.size))
         val importId = db.rawQuery("SELECT last_insert_rowid()", emptyArray<String>()).use { it.moveToFirst(); it.getLong(0) }
         for ((r, id) in rows.zip(ids)) {
+            if (id in repeats) continue
             val description = mask(r.description)
             val values = ContentValues().apply {
                 put("id", id); put("date", r.date.toString()); put("account", account); put("description", description)
@@ -449,10 +467,16 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         var added = 0
         var changed = 0
         val list = reply.getJSONArray("transactions")
+        // The laptop's rows for payments this phone already read from another statement layout.
+        val offered = (0 until list.length()).map { list.getJSONObject(it) }
+            .filter { it.optString("id") !in deleted && it.has("account") && it.has("date") && it.has("pence") }
+        val repeats = repeats(bankRows(null), offered.map { paymentKey(it.getString("account").take(40), it.getString("date"), it.getLong("pence")) },
+            offered.map { it.getString("id") })
         for (i in 0 until list.length()) {
             val t = list.getJSONObject(i)
             val id = t.getString("id")
             if (id in deleted || !Regex("[0-9a-f]{24}").matches(id)) continue
+            if (id in repeats) continue
             val manual = t.optBoolean("manual")
             val category = t.getString("category")
             val values = ContentValues().apply {
