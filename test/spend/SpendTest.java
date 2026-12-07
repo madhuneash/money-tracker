@@ -1640,6 +1640,40 @@ public final class SpendTest {
         eq(5000000L, CubStatement.read(cub).opening(), "CUB opening balance, from its first row");
     }
 
+    /** A payment read from two statement layouts, or from the phone and the laptop, is kept once. Made-up rows only. */
+    private static void statementRepeats(Path dir) throws Exception {
+        Store s = new Store(dir.resolve("repeats-in.db"), Country.INDIA);
+        List<Csv.Row> monthly = HdfcStatement.parse(Files.readString(Path.of("test/fixtures/hdfc-statement.txt")));
+        eq(6, s.add("HDFC savings", monthly, "statement", ""), "monthly statement");
+        // The same payments in the yearly layout, wrapped differently: other descriptions, so other ids.
+        List<Csv.Row> yearly = new ArrayList<>();
+        for (Csv.Row r : monthly) yearly.add(new Csv.Row(r.date(), r.description().replace("-", " - "), r.pence(), ""));
+        yearly.add(new Csv.Row(LocalDate.of(2026, 12, 2), "UPI-MADEUP CAFE", -12000, ""));
+        eq(1, s.add("HDFC savings", yearly, "statement", ""), "a yearly statement adds only the payments not imported already");
+        eq(0, s.add("HDFC savings", yearly, "statement", ""), "and nothing when imported again");
+        eq(7, s.allLines().size(), "each payment held once");
+
+        Csv.Row tea = new Csv.Row(LocalDate.of(2026, 12, 3), "UPI-MADEUP TEA STALL", -2000, "");
+        eq(2, s.add("HDFC savings", List.of(tea, tea), "statement", ""), "two equal payments on one day are both kept");
+        Csv.Row other = new Csv.Row(LocalDate.of(2026, 12, 3), "UPI-MADEUP TEA - STALL", -2000, "");
+        eq(1, s.add("HDFC savings", List.of(other, other, other), "statement", ""), "a third in another layout is added once");
+        eq(1, s.add("CUB savings", List.of(tea), "statement", ""), "the same payment in another account is its own");
+
+        // The phone read the same payment from its own statement layout: the laptop keeps its own row.
+        Map<String, Object> synced = s.syncWithPhone(List.of(
+                Store.map("id", "abcdefabcdefabcdef000001", "date", "2026-12-02", "account", "HDFC savings",
+                        "description", "UPI-MADEUP - CAFE", "pence", -12000L, "category", "Eating out", "manual", false, "source", "statement"),
+                Store.map("id", "abcdefabcdefabcdef000002", "date", "2026-12-05", "account", "HDFC savings",
+                        "description", "UPI-MADEUP BAKERY", "pence", -9000L, "category", "Eating out", "manual", false, "source", "statement"),
+                Store.map("id", "abcdefabcdefabcdef000003", "date", "2026-12-02", "account", "HDFC savings",
+                        "description", "Cafe again", "pence", -12000L, "category", "Eating out", "manual", true, "source", "manual")),
+                Map.of(), Map.of(), List.of());
+        eq(2L, ((Number) synced.get("added")).longValue(), "the phone's copy of a payment is not added; a new one and a typed one are");
+
+        eq(Set.of("d"), Store.repeats(Map.of("k", Set.of("a", "b")), List.of("k", "k", "k"), List.of("a", "c", "d")),
+                "two held rows, one of them offered again: room for one more of the three");
+    }
+
     /** Brought forward starts from the money already in an account when its statements begin. */
     private static void openings(Path dir) throws Exception {
         Store s = new Store(dir.resolve("openings-in.db"), Country.INDIA);
@@ -1685,6 +1719,7 @@ public final class SpendTest {
         eq(dir.resolve("spend-in.db"), Country.INDIA.dataFile(dir.resolve("spend.db")), "India data sits beside it");
 
         indiaStatements();
+        statementRepeats(dir);
         openings(dir);
 
         // An Indian bank export: account details first, a separator, Dr/Cr and two-digit years, a summary after.

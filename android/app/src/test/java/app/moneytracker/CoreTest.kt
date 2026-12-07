@@ -26,6 +26,16 @@ class CoreTest {
         assertEquals(0, Csv.parse("01/11/2026,CARD CHECK,0.00\n").size)
     }
 
+    /** The same rule as the laptop's Store.repeats: a payment read from two statement layouts is kept once. */
+    @Test fun statementRepeats() {
+        val k = paymentKey("HDFC savings", "2026-12-03", -2000)
+        assertEquals(setOf("y1", "y2"), repeats(mapOf(k to setOf("m1", "m2")), listOf(k, k), listOf("y1", "y2")))
+        assertEquals(emptySet<String>(), repeats(emptyMap(), listOf(k, k), listOf("a", "b")))
+        assertEquals(emptySet<String>(), repeats(mapOf(k to setOf("a", "b")), listOf(k, k, k, k), listOf("a", "b", "x", "c")))
+        assertEquals(setOf("d"), repeats(mapOf(k to setOf("a", "b")), listOf(k, k, k), listOf("a", "c", "d")))
+        assertEquals(emptySet<String>(), repeats(mapOf(k to setOf("m1")), listOf(paymentKey("CUB savings", "2026-12-03", -2000)), listOf("c1")))
+    }
+
     @Test fun hsbcCard() {
         val statement = """
             Previous Balance 100.00
