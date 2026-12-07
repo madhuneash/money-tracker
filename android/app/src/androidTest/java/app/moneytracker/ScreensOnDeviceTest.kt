@@ -87,7 +87,7 @@ class ScreensOnDeviceTest {
             compose.waitForIdle()
         }
         compose.onNodeWithContentDescription("Stats").performClick()
-        see("DEBITS")
+        see("Spend this") // the credits and debits row is on Transactions now
 
         // ---- a category with two payments opens on the chart to list them
         compose.onNodeWithContentDescription("Add a payment").performClick()

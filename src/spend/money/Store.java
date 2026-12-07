@@ -828,21 +828,10 @@ public final class Store {
         String where = label(shop);
         change(() -> {
             Map<String, Object> card = card(id);
-            long face = (Long) card.get("face"), paid = (Long) card.get("paid"), left = (Long) card.get("left");
-            if (value > left)
-                throw new IllegalArgumentException("Only " + money(left) + " is left on this card.");
-            if (day.compareTo((String) card.get("date")) < 0)
-                throw new IllegalArgumentException("That is before the card was bought.");
             long categoryId = named(category);
             if (db.number("SELECT COUNT(*) FROM categories WHERE id = ? AND kind = 'spend'", categoryId) == 0)
                 throw new IllegalArgumentException("Choose a spending category.");
-            // The last purchase takes whatever is left of the price, so rounding never loses a penny.
-            long already = (Long) card.get("used") - (Long) card.get("saved");
-            long cost = value == left ? paid - already : Math.round((double) value * paid / face);
-            // Fix the card as it stands, so later rules cannot move it or change its value.
-            db.run("INSERT OR REPLACE INTO gift_cards (transaction_id, face, label) VALUES (?, ?, ?)",
-                    id, face, card.get("label"));
-            db.run("UPDATE transactions SET categorised_by = 'user' WHERE id = ?", id);
+            long cost = takeFromCard(card, day, value);
             String use = hash("gift|" + id + "|" + day + "|" + where + "|" + value + "|" + System.nanoTime());
             insert(use, day, -cost, where, account(GIFT_ACCOUNT), categoryId, null, "user");
             db.run("INSERT INTO gift_uses (transaction_id, card_id, value, shop) VALUES (?, ?, ?, ?)",
@@ -851,11 +840,62 @@ public final class Store {
         });
     }
 
+    /**
+     * Checks that [value] can come off the card on [day] and returns what it cost you: the card's
+     * price shared out by value. The last purchase takes whatever is left of the price, so rounding
+     * never loses a penny. The card is fixed as it stands, so later rules cannot move it or change its value.
+     */
+    private long takeFromCard(Map<String, Object> card, String day, long value) {
+        long face = (Long) card.get("face"), paid = (Long) card.get("paid"), left = (Long) card.get("left");
+        if (value > left)
+            throw new IllegalArgumentException("Only " + money(left) + " is left on this card.");
+        if (day.compareTo((String) card.get("date")) < 0)
+            throw new IllegalArgumentException("That is before the card was bought.");
+        long already = (Long) card.get("used") - (Long) card.get("saved");
+        long cost = value == left ? paid - already : Math.round((double) value * paid / face);
+        db.run("INSERT OR REPLACE INTO gift_cards (transaction_id, face, label) VALUES (?, ?, ?)",
+                card.get("id"), face, card.get("label"));
+        db.run("UPDATE transactions SET categorised_by = 'user' WHERE id = ?", card.get("id"));
+        return cost;
+    }
+
+    /**
+     * Payments made with a gift card whose card is not chosen yet, such as a bill paid by gift card.
+     * They count as spending at their full value until they are linked to a card.
+     */
+    public synchronized List<Map<String, Object>> unlinkedGiftPayments() {
+        return db.rows("SELECT s.id, s.date, s.description AS shop, -s.pence AS value, s.category FROM spend_lines s "
+                + "WHERE s.account = ? AND s.pence < 0 AND s.id NOT IN (SELECT transaction_id FROM gift_uses) "
+                + "ORDER BY s.date DESC, s.id", GIFT_ACCOUNT);
+    }
+
+    /** A payment made by gift card becomes one of that card's purchases; it then costs your share of its price. */
+    public synchronized void linkGiftPayment(String paymentId, String cardId) throws IOException {
+        change(() -> {
+            var payment = unlinkedGiftPayments().stream().filter(p -> p.get("id").equals(paymentId)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown gift card payment."));
+            long value = (Long) payment.get("value");
+            long cost = takeFromCard(card(cardId), (String) payment.get("date"), value);
+            String shop = mask((String) payment.get("shop")).strip();
+            db.run("UPDATE transactions SET pence = ? WHERE id = ?", -cost, paymentId);
+            db.run("INSERT INTO gift_uses (transaction_id, card_id, value, shop) VALUES (?, ?, ?, ?)",
+                    paymentId, cardId, value, shop.substring(0, Math.min(40, shop.length())));
+            return null;
+        });
+    }
+
+    /**
+     * Undoes a purchase recorded from a card. A payment that came from a bill or the phone stays a
+     * payment, at its full value, waiting to be linked again; one typed in here is removed.
+     */
     public synchronized void undoGiftUse(String useId) throws IOException {
         change(() -> {
-            if (db.run("DELETE FROM gift_uses WHERE transaction_id = ?", useId) == 0)
-                throw new IllegalArgumentException("Unknown purchase.");
-            db.run("DELETE FROM transactions WHERE id = ?", useId);
+            Object value = db.value("SELECT value FROM gift_uses WHERE transaction_id = ?", useId);
+            if (!(value instanceof Long v)) throw new IllegalArgumentException("Unknown purchase.");
+            db.run("DELETE FROM gift_uses WHERE transaction_id = ?", useId);
+            if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ? AND import_id IS NOT NULL", useId) > 0)
+                db.run("UPDATE transactions SET pence = ? WHERE id = ?", -v, useId);
+            else db.run("DELETE FROM transactions WHERE id = ?", useId);
             return null;
         });
     }
@@ -892,12 +932,24 @@ public final class Store {
 
     /** A bill as a payment of its own: in cash it is final; otherwise it waits for the statement. */
     public synchronized String addAwaiting(String date, String shop, long total, List<Receipts.Line> lines, boolean cash) throws IOException {
+        return addBillPayment(date, shop, total, lines, cash ? "Cash" : AWAITING);
+    }
+
+    /**
+     * A bill paid by gift card as a payment of its own, so it counts straight away at its full value.
+     * Linking it to its card later ([linkGiftPayment]) brings it down to your share of the card's price.
+     */
+    public synchronized String addGiftPayment(String date, String shop, long total, List<Receipts.Line> lines) throws IOException {
+        return addBillPayment(date, shop, total, lines, GIFT_ACCOUNT);
+    }
+
+    private String addBillPayment(String date, String shop, long total, List<Receipts.Line> lines, String account) throws IOException {
         LocalDate.parse(date);
         if (total <= 0 || total > 100_000_000) throw new IllegalArgumentException("The bill's total could not be read.");
         return change(() -> {
             String id = hash("bill-payment|" + shop + "|" + date + "|" + total + "|" + lines.size());
             long importId = newImport("bill", null, "bill");
-            finishImport(importId, insert(id, date, -total, mask(shop), account(cash ? "Cash" : AWAITING),
+            finishImport(importId, insert(id, date, -total, mask(shop), account(account),
                     categoryId(Categories.OTHER), importId, "prediction"));
             if (!lines.isEmpty() && db.number("SELECT COUNT(*) FROM receipts WHERE transaction_id = ?", id) == 0)
                 extras.setItems(id, lines, false, true);
@@ -1122,7 +1174,7 @@ public final class Store {
 
         String total = "SELECT -SUM(pence) FROM spend_lines WHERE kind = 'spend' AND month = ?";
         return map("month", month, "months", months, "overview", overview(), "savings", savings(LocalDate.now()),
-                "suspects", suspects(), "giftCards", giftCards(),
+                "suspects", suspects(), "giftCards", giftCards(), "giftUnlinked", unlinkedGiftPayments(),
                 "pendingCards", extras.pending(), "unmatchedBills", purchases.unmatched(), "toConfirm", purchases.toConfirm(), "autoNamed", purchases.autoNamed(), "reminders", extras.reminders(LocalDate.now()),
                 "groceries", extras.groceries(month),
                 "balances", db.rows("SELECT name, kind, pence, updated FROM balances ORDER BY kind, pence DESC"),
@@ -1197,6 +1249,8 @@ public final class Store {
                 if (o instanceof String id && SYNC_ID.matcher(id).matches())
                     counts[3] += db.run("DELETE FROM transactions WHERE id = ? AND import_id IN "
                             + "(SELECT id FROM imports WHERE kind = 'phone')", id);
+            // A gift card payment removed on the phone gives its card's value back.
+            db.run("DELETE FROM gift_uses WHERE transaction_id NOT IN (SELECT id FROM transactions)");
             // Typed in on the phone ("phone": may be deleted from there) or read from a statement there.
             long typedImport = newImport("phone", null, "phone sync"), statementImport = newImport("phone-statement", null, "phone sync");
             int typed = 0;

@@ -199,6 +199,20 @@ class DataOnDeviceTest {
         // Paid in cash: final straight away.
         assertEquals("saved", r.saveBill(BillDraft("Market", "2026-11-07", 300, "cash", listOf(BillItem("Apples", 1, 300)))).status)
         assertEquals("Cash", r.entries().single { it.description == "Market" }.account)
+        // Paid by gift card: a "Gift card" payment at full value, not a bill left to check.
+        val gift = r.saveBill(BillDraft("Morrisons", "2026-11-08", 600, "gift", listOf(BillItem("Milk", 1, 600))))
+        assertEquals("saved", gift.status)
+        assertTrue(gift.note.contains(Repository.GIFT_ACCOUNT))
+        val paid = r.entries().single { it.description == "Morrisons" }
+        assertEquals(Repository.GIFT_ACCOUNT, paid.account)
+        assertEquals(-600L, paid.pence)
+        assertEquals(0, r.pendingBills().size)
+        // Linked to a card bought at 20% off on the laptop, it costs the phone's copy 4.80 too.
+        val reply = org.json.JSONObject().put("transactions", org.json.JSONArray().put(org.json.JSONObject()
+            .put("id", paid.id).put("date", paid.date.toString()).put("account", Repository.GIFT_ACCOUNT)
+            .put("description", "Morrisons").put("pence", -480L).put("category", paid.category).put("manual", false)))
+        r.mergeFromLaptop(reply)
+        assertEquals(-480L, r.entries().single { it.id == paid.id }.pence)
         val nothing = r.saveBill(BillDraft("", "", 0, "", emptyList()))
         assertEquals("an unreadable photo is not kept", "error", nothing.status)
         assertEquals(0, r.pendingBills().size)

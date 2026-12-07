@@ -363,6 +363,10 @@ public final class App {
                 store.useGiftCard(text(m, "id"), date, text(m, "shop"), whole(m, "value"),
                         text(m, "category"));
             }
+            case "/api/giftcard/link" -> {
+                Map<?, ?> m = object(body);
+                store.linkGiftPayment(text(m, "payment"), text(m, "card"));
+            }
             case "/api/giftcard/points" -> {
                 Map<?, ?> m = object(body);
                 if (!(m.get("date") instanceof String date)) throw new IllegalArgumentException("A date is needed.");
