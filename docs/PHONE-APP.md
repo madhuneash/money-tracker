@@ -69,7 +69,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 - **Bills:** Accounts → **Take photo** opens your camera app, or **Bill photos** picks up to 10 photos you
   already have. They are read on the phone with ML Kit (no internet) and never kept. Matching works as
   on the laptop: a bill with no bank payment yet is added as **"Awaiting statement"** and matched when
-  the statement arrives. Bills paid by gift card are left for the laptop, which tracks gift cards.
+  the statement arrives. A bill paid by gift card is added straight away as a **"Gift card"** payment at its
+  full value. After a sync, link it to its card on the laptop (**Gift cards**), and the phone then shows
+  what it really cost you.
 
 ## Syncing with the laptop
 

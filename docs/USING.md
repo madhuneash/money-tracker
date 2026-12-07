@@ -134,6 +134,9 @@ can show any product month by month.
      **"Awaiting statement"**, so the spend is counted. When you import the statement later, it is swapped
      for the bank's payment, which takes the items. Nothing is counted twice.
    - **Paid in cash:** saved as a cash payment.
+   - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
+     Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
+     waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
    - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
      correct the lines and choose the payment.
 
@@ -193,6 +196,12 @@ instead of spending, because buying a card is not spending. When you record a pu
 card, your share of the price counts as spending on that day, and the discount counts as saving. A
 card is assumed to have been bought at 20% off until you enter its real value (PerksAtWork cards are
 full price).
+
+**Bills paid by gift card:** a bill photo that shows it was paid by gift card is added to your payments
+straight away (on the laptop or the phone), at its full value. Under **Gift cards → Paid by gift card:
+choose the card**, pick the card it was paid with (the shop's own card is suggested) and press **Link to
+card**. It then counts only your share of the card's price, and comes off the card's balance. **Undo** on
+the card puts it back in that list, at its full value.
 
 **Screenshots:** under **Gift cards**, choose a PNG or JPEG screenshot of a card or a purchase history
 and press **Read screenshot**. Only the shop, amount, date and order number you confirm are kept. The

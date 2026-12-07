@@ -894,6 +894,40 @@ public final class SpendTest {
         eq(2, ((List<?>) ((Map<?, ?>) ((List<?>) after3.get("giftCards")).get(0)).get("uses")).size(), "entry split");
         eq(true, Json.write(after3.get("groceries")).contains("Bread"), "items on the gift card purchase");
 
+        // Paid by gift card with no card for that shop: a payment straight away, linked to a card later.
+        auto.add("HSBC debit", Csv.parse("05/06/2025,VOUCHERSTORE,-8.00\n", false)); // £10 card bought at 20% off
+        long beforeGift = (Long) auto.summary("2025-06").get("total");
+        Map<String, Object> giftBill = auto.saveBill(made3.apply("Morrisons", "gift"));
+        eq("saved", giftBill.get("status"), "a gift card bill is added, not left to check");
+        eq(true, ((String) giftBill.get("note")).contains(Store.GIFT_ACCOUNT), "and says it was paid by gift card");
+        eq(beforeGift + 600, auto.summary("2025-06").get("total"), "counted at its full value until linked");
+        List<?> unlinked = (List<?>) auto.summary("2025-06").get("giftUnlinked");
+        eq(1, unlinked.size(), "waiting to be linked to a card");
+        eq(1L, auto.allLines().stream().filter(l -> Store.GIFT_ACCOUNT.equals(l.get("account"))
+                && "Morrisons".equals(l.get("description"))).count(), "in the transactions as a gift card payment");
+        String giftPayment = (String) ((Map<?, ?>) unlinked.get(0)).get("id");
+        Map<?, ?> voucherCard = ((List<?>) auto.summary("2025-06").get("giftCards")).stream().map(c -> (Map<?, ?>) c)
+                .filter(c -> c.get("date").equals("2025-06-05")).findFirst().orElseThrow();
+        eq("already", auto.saveBill(made3.apply("Morrisons", "gift")).get("status"), "the same bill again is already saved");
+        eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "still one payment");
+        auto.linkGiftPayment(giftPayment, (String) voucherCard.get("id"));
+        eq(beforeGift + 480, auto.summary("2025-06").get("total"), "linked: costs your share of the card's price");
+        eq(0, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "nothing left to link");
+        Map<?, ?> linkedCard = ((List<?>) auto.summary("2025-06").get("giftCards")).stream().map(c -> (Map<?, ?>) c)
+                .filter(c -> c.get("id").equals(voucherCard.get("id"))).findFirst().orElseThrow();
+        eq(400L, linkedCard.get("left"), "taken off the card's balance");
+        eq(true, Json.write(auto.summary("2025-06").get("groceries")).contains("Bread"), "the bill's items stay with it");
+        String linkedTwice = "";
+        try {
+            auto.linkGiftPayment(giftPayment, (String) voucherCard.get("id"));
+        } catch (IllegalArgumentException e) {
+            linkedTwice = e.getMessage();
+        }
+        eq(false, linkedTwice.isEmpty(), "not linked twice");
+        auto.undoGiftUse(giftPayment);
+        eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "undo: waiting to be linked again");
+        eq(beforeGift + 600, auto.summary("2025-06").get("total"), "undo: back at its full value, not removed");
+
         Store kept2 = new Store(dir.resolve("kept.db"));
         java.util.function.BiFunction<String, String, Map<String, Object>> made4 = (shop, day) -> Store.map(
                 "shop", shop, "date", day, "total", 250L, "tender", "card", "items",

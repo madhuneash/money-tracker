@@ -20,6 +20,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     companion object {
         const val AWAITING = "Awaiting statement" // a bill's payment until its statement is imported
+        const val GIFT_ACCOUNT = "Gift card" // paid with a gift card; the laptop links it to the card
         private const val VERSION = 5 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
@@ -261,7 +262,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     /**
      * Saves a bill against its payment only when there is no doubt: same shop, the bill's total paid
      * from a day before to four days after, and exactly one such payment. Otherwise it waits for you
-     * to check, and is tried again after each import or sync. Paid by gift card: the laptop handles those.
+     * to check, and is tried again after each import or sync. Paid by gift card, it is added as a "Gift card"
+     * payment, which is linked to its card on the laptop.
      */
     fun saveBill(draft: BillDraft): BillResult = transaction {
         // Nothing priced and no total: not a receipt. Keeping it would only leave an empty bill to check.
@@ -272,29 +274,34 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             result.status != "review" -> result
             awaitable(draft, result.note) -> {
                 addAwaiting(draft)
-                BillResult("saved", if (draft.tender == "cash") "Added to your payments as cash."
-                    else "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported.")
+                BillResult("saved", when (draft.tender) {
+                    "cash" -> "Added to your payments as cash."
+                    "gift" -> "Added to your payments as paid by \"$GIFT_ACCOUNT\". Link it to its card on the laptop, under Gift cards."
+                    else -> "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported."
+                })
             }
             else -> { keepBill(draft, result.note); result }
         }
     }
 
     /**
-     * A bill that can stand as a payment until its statement comes: date, shop and total read, not paid
-     * by gift card (the laptop keeps gift cards), and not one where several bank payments fit (you choose).
+     * A bill that can stand as a payment of its own: date, shop and total read, and not one where several
+     * bank payments fit (you choose).
      */
     private fun awaitable(b: BillDraft, note: String) = b.date.isNotEmpty() && b.shop.isNotBlank() && b.total > 0
-        && b.tender != "gift" && !note.startsWith("More than one") && runCatching { LocalDate.parse(b.date) }.isSuccess
+        && !note.startsWith("More than one") && runCatching { LocalDate.parse(b.date) }.isSuccess
 
     /**
-     * The bill as a payment of its own, so the spending shows now. Paid in cash it is final; otherwise it
-     * is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
+     * The bill as a payment of its own, so the spending shows now. Paid in cash it is final. Paid by gift
+     * card it is a "Gift card" payment at its full value, until the laptop links it to its card. Otherwise
+     * it is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
      */
     private fun addAwaiting(b: BillDraft) {
         val id = sha("bill-payment|${b.shop}|${b.date}|${b.total}|${b.items.size}")
         val values = ContentValues().apply {
             put("id", id); put("date", LocalDate.parse(b.date).toString())
-            put("account", if (b.tender == "cash") "Cash" else AWAITING); put("description", mask(b.shop).take(300))
+            put("account", when (b.tender) { "cash" -> "Cash"; "gift" -> GIFT_ACCOUNT; else -> AWAITING })
+            put("description", mask(b.shop).take(300))
             put("pence", -b.total); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
         }
         db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
@@ -363,7 +370,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             return BillResult("saved", "Matched to the ${p[2]} payment on ${p[1]}." +
                 if (b.sum == b.total) "" else " Check the items: they add up to ${Money.format(b.sum)}, not ${Money.format(b.total)}.")
         }
-        if (b.tender == "gift") return BillResult("review", "Paid with a gift card. The laptop keeps gift cards; choose a payment here or read it there.")
+        if (b.tender == "gift") return BillResult("review", "Paid with a gift card.")
         return BillResult("review", "No payment of ${Money.format(b.total)} at ${b.shop} yet. It is tried again after each import or sync.")
     }
 
@@ -487,7 +494,13 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             if (db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE) != -1L) {
                 added++
                 if (manual) ensureCategory(category)
-            } else if (manual) {
+                continue
+            }
+            // Linked to its card on the laptop, a gift card payment costs only your share of the card's price.
+            if (t.getString("account") == GIFT_ACCOUNT)
+                db.execSQL("UPDATE transactions SET pence = ? WHERE id = ? AND account = ?",
+                    arrayOf<Any>(t.getLong("pence"), id, GIFT_ACCOUNT))
+            if (manual) {
                 val mine = db.rawQuery("SELECT category, manual FROM transactions WHERE id = ?", arrayOf(id))
                     .use { if (it.moveToFirst()) it.getString(0) to (it.getInt(1) == 1) else null }
                 if (mine != null && (mine.first != category || !mine.second)) {
