@@ -1,14 +1,10 @@
 package app.moneytracker.ui.laptop
 
-import app.moneytracker.core.Categories
-import app.moneytracker.core.Entry
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.InetAddress
 import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
-import java.time.LocalDate
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -18,7 +14,7 @@ import javax.net.ssl.X509TrustManager
 /**
  * The only network code in the app. It talks to your laptop's phone link over TLS 1.3 and trusts
  * exactly one certificate: the one you checked when pairing. Only private network addresses are allowed.
- * What is sent: your question, the category names and today's date. Never transactions.
+ * What is sent: this phone's payments, categories, budgets, bill items and gift card changes, to sync.
  */
 class LaptopLink(private val host: String, private val port: Int, private val pin: String?, private val token: String?) {
 
@@ -39,11 +35,6 @@ class LaptopLink(private val host: String, private val port: Int, private val pi
 
     /** Sends this phone's data and gets the laptop's merged set back, over the same pinned connection. */
     fun sync(payload: JSONObject): JSONObject = JSONObject(post("/sync", payload))
-
-    fun ask(question: String, categories: List<String>, today: LocalDate): Filter {
-        val body = JSONObject().put("question", question).put("categories", JSONArray(categories)).put("today", today.toString())
-        return Filter.from(JSONObject(post("/ask", body)).getJSONObject("query"))
-    }
 
     private fun post(path: String, body: JSONObject): String {
         val conn = open(path)
@@ -87,7 +78,7 @@ class LaptopLink(private val host: String, private val port: Int, private val pi
             sslSocketFactory = tls.socketFactory
             hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true } // the pin above replaces the name check
             connectTimeout = 5_000
-            readTimeout = 75_000 // the model can take up to a minute
+            readTimeout = 75_000 // a first sync of many payments can take a while
             useCaches = false
         }
     }
@@ -104,52 +95,6 @@ class LaptopLink(private val host: String, private val port: Int, private val pi
             if (a.isSiteLocalAddress || a.isLoopbackAddress) return true
             val b = a.address
             return b.size == 4 && (b[0].toInt() and 0xff) == 100 && (b[1].toInt() and 0xc0) == 64
-        }
-    }
-}
-
-private val MONTH_NAME = java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", Locale.UK)
-
-/** The filter the laptop's model made from a question, applied here to the phone's own data. */
-data class Filter(val from: LocalDate?, val to: LocalDate?, val categories: List<String>, val words: List<String>,
-                  val accounts: List<String>, val received: Boolean, val groupBy: String) {
-
-    data class Answer(val total: Long, val matches: List<Entry>, val groups: List<Pair<String, Long>>, val reading: String)
-
-    fun apply(entries: List<Entry>): Answer {
-        val matches = entries.filter { e ->
-            (from == null || !e.date.isBefore(from)) && (to == null || !e.date.isAfter(to)) &&
-                (categories.isEmpty() || e.category in categories) &&
-                (accounts.isEmpty() || e.account in accounts) &&
-                (words.isEmpty() || words.any { (e.description + " " + e.note).lowercase(Locale.UK).contains(it) }) &&
-                if (received) e.pence > 0 && e.category != Categories.TRANSFER
-                else e.category !in Categories.NOT_SPENDING || (categories.isNotEmpty() && e.category in categories && e.category != Categories.TRANSFER)
-        }
-        val signed = { e: Entry -> if (received) e.pence else -e.pence }
-        val groups = when (groupBy) {
-            "category" -> matches.groupBy { it.category }
-            "account" -> matches.groupBy { it.account }
-            "month" -> matches.groupBy { it.date.toString().take(7) }
-            "merchant" -> matches.groupBy { Categories.keyOf(it.description).ifEmpty { it.description } }
-            else -> emptyMap()
-        }.map { (k, v) -> k to v.sumOf(signed) }.sortedWith(if (groupBy == "month") compareBy { it.first } else compareByDescending { it.second })
-            .map { (k, v) -> (if (groupBy == "month") java.time.YearMonth.parse(k).format(MONTH_NAME) else k) to v }
-        val reading = listOfNotNull(
-            if (received) "money in" else "spending",
-            "${from ?: "start"} to ${to ?: "today"}",
-            categories.takeIf { it.isNotEmpty() }?.joinToString(", "),
-            words.takeIf { it.isNotEmpty() }?.joinToString(", ") { "\"$it\"" },
-            accounts.takeIf { it.isNotEmpty() }?.joinToString(", "),
-        ).joinToString(" · ")
-        return Answer(matches.sumOf(signed), matches, groups, reading)
-    }
-
-    companion object {
-        fun from(o: JSONObject): Filter {
-            fun date(k: String) = o.optString(k).takeIf { it.isNotBlank() && it != "null" }?.let(LocalDate::parse)
-            fun list(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-            return Filter(date("from"), date("to"), list("categories"), list("words").map { it.lowercase(Locale.UK) },
-                list("accounts"), o.optBoolean("received"), o.optString("groupBy", "none"))
         }
     }
 }

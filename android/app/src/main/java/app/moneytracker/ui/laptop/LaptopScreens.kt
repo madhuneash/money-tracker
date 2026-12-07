@@ -60,7 +60,7 @@ suspend fun syncWithLaptop(session: Session, quiet: Boolean): String? {
                 }
             }
             done = Repository.Synced(done.added + one.added, done.changed + one.changed,
-                done.sentAdded + one.sentAdded, done.conflicts + one.conflicts)
+                done.sentAdded + one.sentAdded, done.conflicts + one.conflicts, done.giftNotes + one.giftNotes)
         }
         session.reload()
         val parts = listOfNotNull(
@@ -68,7 +68,9 @@ suspend fun syncWithLaptop(session: Session, quiet: Boolean): String? {
             done.sentAdded.takeIf { it > 0 }?.let { "$it sent to the laptop" },
             done.changed.takeIf { it > 0 }?.let { "$it categories updated" },
             done.conflicts.takeIf { it > 0 }?.let { "$it set differently on both: the laptop's kept" })
-        if (parts.isEmpty()) (if (quiet) null else "Synced: already the same.") else "Synced: " + parts.joinToString(", ") + "."
+        val notes = done.giftNotes.distinct().joinToString("\n").let { if (it.isEmpty()) "" else "\n$it" }
+        if (parts.isEmpty()) (if (quiet && notes.isEmpty()) null else "Synced: already the same.$notes")
+        else "Synced: " + parts.joinToString(", ") + "." + notes
     } catch (e: LaptopLink.Failure) {
         if (quiet && e.message?.startsWith("Could not reach") == true) null else e.message
     } catch (e: Exception) {
@@ -174,59 +176,3 @@ fun LaptopCard(session: Session) {
     }
 }
 
-@Composable
-fun AskPanel(session: Session) {
-    val scope = rememberCoroutineScope()
-    var question by rememberSaveable { mutableStateOf("") }
-    var answer by remember { mutableStateOf<Filter.Answer?>(null) }
-    var error by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    val link = remember(session.repo) { session.link() }
-
-    fun ask(q: String) {
-        val l = link ?: return
-        question = q
-        scope.launch {
-            busy = true; error = ""; answer = null
-            try {
-                val filter = withContext(Dispatchers.IO) { l.ask(q, session.categories, LocalDate.now()) }
-                answer = filter.apply(session.entries) // worked out here, on the phone
-            } catch (e: LaptopLink.Failure) { error = e.message ?: "" } catch (e: Exception) { error = "The answer could not be read." }
-            busy = false
-        }
-    }
-
-    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-        if (link == null) {
-            item { Empty(Icons.Rounded.Computer, "Pair your laptop first", "Questions use the model on your laptop. Pair it under Settings → Laptop. Your transactions stay on this phone.") }
-            return@LazyColumn
-        }
-        item {
-            SectionCard {
-                OutlinedTextField(question, { question = it.take(300) }, placeholder = { Text("How much did I spend on groceries last month?") },
-                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = { IconButton(onClick = { if (question.isNotBlank()) ask(question) }, enabled = !busy) { Icon(Icons.AutoMirrored.Rounded.Send, "Ask") } })
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    for (q in listOf("Groceries by month this year", "Eating out last month", "Amazon this year", "Money in last month"))
-                        AssistChip(onClick = { ask(q) }, label = { Text(q) }, enabled = !busy)
-                }
-                Text("Only the question and category names go to your laptop. The answer is worked out on this phone.",
-                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp))
-                if (error.isNotEmpty()) Text(error, color = Palette.Red, modifier = Modifier.padding(top = 8.dp))
-            }
-        }
-        answer?.let { a ->
-            item {
-                SectionCard {
-                    AnimatedMoney(a.total, Palette.Text, 30)
-                    Text("${a.matches.size} payments · ${a.reading}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                    for ((name, pence) in a.groups) Row(Modifier.padding(top = 8.dp)) {
-                        Text(name, modifier = Modifier.weight(1f)); Text(Money.format(pence))
-                    }
-                }
-            }
-            items(a.matches.take(100), key = { it.id }) { e -> EntryRow(e) {} }
-        }
-    }
-}

@@ -18,7 +18,7 @@
 | Laptop app | `src/spend/` | A small web server built on Java's own `HttpServer`, with no framework. It reads statements and bills, keeps the database and answers the dashboard |
 | Dashboard | `web/index.html` | One HTML file with plain JavaScript and no outside scripts or fonts. It is built into `spend.jar` |
 | Phone app | `android/` | Kotlin and Jetpack Compose, with an SQLCipher database. It works on its own |
-| Phone link | `src/spend/phone/PhoneLink.java` | Started by `.\start.ps1 phone-link`. Lets the phone sync and ask questions |
+| Phone link | `src/spend/phone/PhoneLink.java` | Started by `.\start.ps1 phone-link`. Lets the phone sync (payments, budgets, bill items, gift cards) |
 | Assistant tools | `src/spend/assistant/PersonalAgent.java`, `personal-agent/` | Optional MCP tools for an assistant running in WSL ([ASSISTANT.md](ASSISTANT.md)) |
 | Tests | `test/spend/`, `android/app/src/test`, `android/app/src/androidTest` | See [TESTING.md](TESTING.md) |
 
@@ -48,7 +48,7 @@ Each feature is a package on the laptop and has the same name on the phone where
 | **Money**: payments, countries, categories, budgets, transfers, totals | `money/`: `Store.java` (all reading and writing), `Database.java` (tables), `Country.java`, `Categories.java`, `Budgets.java`, `Transfers.java`, `Extras.java` (gift cards, reminders), `Query.java` | `core/Ledger.kt` (totals, brought forward), `core/Categories.kt`, `core/Country.kt`, `core/Budget.kt`, `data/Repository.kt`, `ui/StatsScreen.kt`, `ui/TransactionsScreen.kt`, `ui/EditScreens.kt` | `SpendTest`, `OpeningViewTest`, `UiLogicTest` |
 | **Bills and receipts**: photos, gift card screenshots, matching to payments | `bills/`: `Bill.java`, `BillMatch.java`, `Purchases.java`, `FoodTypes.java`, `Receipts.java`, `Screenshot.java`, `ProductLookup.java` | `core/Bills.kt`, `data/BillReader.kt`, `data/Capture.kt`, `ui/BillScreens.kt` | `SpendTest`, `BillsTest`, `ContractTest` (curled bill) |
 | **Phone link**: pairing and sync | `phone/PhoneLink.java` | `ui/laptop/` (`LaptopLink.kt`, `LaptopFinder.kt`, `LaptopScreens.kt`) | `SpendTest`, `LaptopFinderTest` |
-| **Assistant**: questions, savings review, MCP tools | `assistant/`: `Assistant.java` (local model), `Advice.java`, `PersonalAgent.java`; `personal-agent/` | Ask panel in `ui/StatsScreen.kt` (asks the laptop) | `SpendTest`, `personal-agent/test_bridge.py` |
+| **Assistant**: questions, savings review, MCP tools | `assistant/`: `Assistant.java` (local model), `Advice.java`, `PersonalAgent.java`; `personal-agent/` | None (the phone has no questions panel) | `SpendTest`, `personal-agent/test_bridge.py` |
 | **Security** | TLS and tokens in `phone/PhoneLink.java`; `scripts/check-private-data.ps1` | `security/Vault.kt`, `ui/LockScreen.kt`, `ui/SettingsScreen.kt` | `SpendTest`, `DataOnDeviceTest` |
 
 To add a bank, see [CONTRIBUTING-BANKS.md](CONTRIBUTING-BANKS.md).
@@ -98,6 +98,7 @@ merges them and replies with its own. Then:
   also syncs.
 - The phone can delete only payments that were typed in or created on the phone.
 - Where both sides have items for a payment, the laptop's are kept.
+- Gift cards are kept by the laptop. The phone sends the names and links set on it since the last sync, in order; the laptop makes them (reporting any it cannot), then sends back every card with its purchases, and the payments with their new costs.
 
 `ContractTest` (laptop) and `SharedFixtureTest` (phone) read the same made-up statement in
 `test/fixtures` and must give the same ids, amounts, masking and categories. If they didn't, a sync

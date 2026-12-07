@@ -37,7 +37,7 @@ private enum class Tab(val icon: ImageVector, val label: String) {
 }
 
 @Composable
-fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composable () -> Unit,
+fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composable () -> Unit,
                autoSync: suspend () -> String? = { null }) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -169,7 +169,7 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
                         openings = session.openings)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
-                        ask = ask, onOpen = { open = it }, openings = session.openings)
+                        gifts = gifts, onOpen = { open = it }, openings = session.openings)
                     Tab.ACCOUNTS -> AccountsScreen(session.entries, session.imports, results, busy,
                         onPickStatements = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },

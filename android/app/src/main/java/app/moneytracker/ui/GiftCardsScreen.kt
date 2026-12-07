@@ -1,0 +1,159 @@
+package app.moneytracker.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.moneytracker.Session
+import app.moneytracker.core.Entry
+import app.moneytracker.core.GiftCard
+import app.moneytracker.core.GiftCards
+import app.moneytracker.core.Money
+import kotlinx.coroutines.launch
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
+
+/**
+ * Gift cards as the laptop keeps them, from the last sync. Here you can name a card and say which card
+ * paid for a gift card payment; the laptop makes those changes at the next sync and works out the costs.
+ */
+@Composable
+fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableIntStateOf(0) } // read again after each change
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<GiftCard?>(null) }
+    var linking by remember { mutableStateOf<Entry?>(null) }
+    val repo = session.repo
+    val cards = remember(session.entries, version, repo) { runCatching { repo?.giftCards() }.getOrNull() ?: emptyList() }
+    val waiting = remember(cards, session.entries) { GiftCards.unlinked(cards, session.entries) }
+    val queued = remember(version, repo, session.entries) { runCatching { repo?.giftActions()?.size }.getOrNull() ?: 0 }
+
+    fun change(work: () -> Unit) {
+        status = runCatching { work(); session.reload(); version++; "Saved. It reaches the laptop at the next sync." }
+            .getOrElse { it.message ?: "That could not be changed." }
+    }
+
+    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+        item {
+            SectionCard {
+                Text("Kept by your laptop and copied here at each sync. Names and links you set here are sent at the next sync.",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                    Text(if (queued > 0) "$queued changes waiting to sync" else "Nothing waiting to sync",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton(enabled = !busy, onClick = {
+                        scope.launch { busy = true; status = sync() ?: "Synced."; version++; busy = false }
+                    }) { Text("Sync now") }
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+                if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+        if (waiting.isNotEmpty()) {
+            item { Heading("Paid by gift card: choose the card") }
+            items(waiting, key = { "w" + it.id }) { p ->
+                Row(Modifier.fillMaxWidth().clickable { linking = p }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.description, fontWeight = FontWeight.Medium)
+                        Text(p.date.format(DAY) + " · " + p.category, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(Money.format(-p.pence))
+                    TextButton(onClick = { linking = p }) { Text("Link") }
+                }
+            }
+        }
+        item { Heading("Your cards") }
+        if (cards.isEmpty()) item {
+            Empty(Icons.Rounded.CardGiftcard, "No gift cards here yet",
+                "Gift cards come from your laptop. Pair it under Settings → Laptop and sync.")
+        }
+        items(cards, key = { "c" + it.id }) { c -> CardRow(c, onRename = { renaming = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } }) }
+    }
+
+    renaming?.let { c ->
+        var name by remember(c) { mutableStateOf(c.label) }
+        AlertDialog(onDismissRequest = { renaming = null },
+            title = { Text("Name this card") },
+            text = {
+                Column {
+                    Text("${c.description} · bought ${c.date.format(DAY)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(name, { name = it.take(40) }, singleLine = true, placeholder = { Text("e.g. Argos card") },
+                        modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = { change { repo?.renameGiftCard(c.id, name) }; renaming = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } })
+    }
+
+    linking?.let { p ->
+        val fit = remember(p, cards) { GiftCards.fitting(cards, p) }
+        var chosen by remember(p) { mutableStateOf(GiftCards.suggested(cards, p)?.id) }
+        AlertDialog(onDismissRequest = { linking = null },
+            title = { Text("Which card paid?") },
+            text = {
+                Column {
+                    Text("${p.description} · ${p.date.format(DAY)} · ${Money.format(-p.pence)}", color = Palette.Muted,
+                        style = MaterialTheme.typography.bodySmall)
+                    if (fit.isEmpty()) Text("No card bought by then has ${Money.format(-p.pence)} left. Sync to get new cards from the laptop.",
+                        modifier = Modifier.padding(top = 8.dp))
+                    for (c in fit) Row(Modifier.fillMaxWidth().clickable { chosen = c.id }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = chosen == c.id, onClick = { chosen = c.id })
+                        Column {
+                            Text(c.name)
+                            Text("bought ${c.date.format(DAY)} · ${Money.format(c.left)} left", color = Palette.Muted,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = chosen != null, onClick = {
+                    chosen?.let { id -> change { repo?.linkGiftPayment(p.id, id) } }; linking = null
+                }) { Text("Link") }
+            },
+            dismissButton = { TextButton(onClick = { linking = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun Heading(text: String) = Text(text, color = Palette.Muted, style = MaterialTheme.typography.labelLarge,
+    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+
+@Composable
+private fun CardRow(c: GiftCard, onRename: () -> Unit, onUnlink: (String) -> Unit) {
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(c.name, fontWeight = FontWeight.Medium)
+                Text("bought ${c.date.format(DAY)} · " + (if (c.paid == 0L) "points" else "paid ${Money.format(c.paid)}") +
+                    " · value ${Money.format(c.face)}" + if (c.assumed) " (assumed)" else "",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(Money.format(c.left) + " left", fontWeight = FontWeight.Medium)
+        }
+        TextButton(onClick = onRename) { Text(if (c.label.isBlank()) "Give it a name" else "Rename") }
+        for (u in c.uses) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(u.shop, style = MaterialTheme.typography.bodyMedium)
+                Text(u.date.format(DAY) + " · " + (u.cost?.let { "cost you ${Money.format(it)}" } ?: "cost worked out at the next sync"),
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(Money.format(u.value))
+            if (u.canUnlink) TextButton(onClick = { onUnlink(u.paymentId) }) { Text("Unlink") }
+        }
+    }
+}

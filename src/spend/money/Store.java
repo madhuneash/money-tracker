@@ -656,9 +656,12 @@ public final class Store {
                     : perks ? paid : Math.round(paid / (1 - USUAL_DISCOUNT));
             card.put("perks", perks);
             card.put("points", paid == 0);
+            // "unlink": a payment from a bill or the phone, which undoing sends back to waiting for a card.
             List<Map<String, Object>> uses = db.rows("SELECT u.transaction_id AS id, s.date, u.shop, u.value, "
-                    + "-s.pence AS cost, s.category FROM gift_uses u JOIN spend_lines s ON s.id = u.transaction_id "
+                    + "-s.pence AS cost, s.category, t.import_id IS NOT NULL AS unlink FROM gift_uses u "
+                    + "JOIN spend_lines s ON s.id = u.transaction_id JOIN transactions t ON t.id = u.transaction_id "
                     + "WHERE u.card_id = ? ORDER BY s.date, s.id", card.get("id"));
+            for (var u : uses) u.put("unlink", ((Number) u.get("unlink")).intValue() == 1);
             long used = uses.stream().mapToLong(u -> (Long) u.get("value")).sum();
             long cost = uses.stream().mapToLong(u -> (Long) u.get("cost")).sum();
             card.put("face", face);
@@ -882,6 +885,44 @@ public final class Store {
                     paymentId, cardId, value, shop.substring(0, Math.min(40, shop.length())));
             return null;
         });
+    }
+
+    /**
+     * Changes to gift cards made on the phone, in the order they were made: "rename" (card, label),
+     * "link" (payment, card) and "unlink" (payment). One that can no longer be made is skipped, and
+     * the reason is returned for the phone to show.
+     */
+    public synchronized List<String> applyGiftActions(List<?> actions) throws IOException {
+        if (actions.size() > 500) throw new IllegalArgumentException("Too much to sync at once.");
+        List<String> failed = new ArrayList<>();
+        for (Object o : actions) {
+            if (!(o instanceof Map<?, ?> a)) continue;
+            String kind = a.get("kind") instanceof String k ? k : "";
+            String card = a.get("card") instanceof String c ? c : "", payment = a.get("payment") instanceof String p ? p : "";
+            try {
+                switch (kind) {
+                    case "rename" -> setGiftCard(card, (Long) card(card).get("face"),
+                            a.get("label") instanceof String l ? l : "");
+                    case "link" -> linkGiftPayment(payment, card);
+                    case "unlink" -> {
+                        if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ? AND import_id IS NOT NULL", payment) == 0)
+                            throw new IllegalArgumentException("A purchase recorded on the laptop is undone there.");
+                        undoGiftUse(payment);
+                    }
+                    default -> throw new IllegalArgumentException("Unknown change.");
+                }
+            } catch (IllegalArgumentException e) {
+                failed.add("Gift card: " + e.getMessage());
+            }
+        }
+        return failed;
+    }
+
+    /** Every payment as the phone gets it at a sync (points cards stay on the laptop). */
+    public synchronized List<Map<String, Object>> linesForPhone() {
+        return db.rows("SELECT id, date, account, description, pence, category, "
+                        + "categorised_by = 'user' AS manual FROM spend_lines WHERE account <> ? ORDER BY date", POINTS_ACCOUNT)
+                .stream().peek(r -> r.put("manual", ((Number) r.get("manual")).intValue() == 1)).toList();
     }
 
     /**
@@ -1333,9 +1374,7 @@ public final class Store {
             return null;
         });
         return map("added", counts[0], "recategorised", counts[1], "conflicts", counts[2], "removed", counts[3],
-                "transactions", db.rows("SELECT id, date, account, description, pence, category, "
-                        + "categorised_by = 'user' AS manual FROM spend_lines WHERE account <> ? ORDER BY date", POINTS_ACCOUNT)
-                        .stream().peek(r -> r.put("manual", ((Number) r.get("manual")).intValue() == 1)).toList(),
+                "transactions", linesForPhone(),
                 "rules", db.rows("SELECT r.keyword, c.name AS category FROM category_rules r JOIN categories c ON c.id = r.category_id"),
                 // Phones before 1.4 read "budgets": only the ones running this month.
                 "budgets", db.rows("SELECT c.name AS category, b.pence FROM budgets b JOIN categories c ON c.id = b.category_id "

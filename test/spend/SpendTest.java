@@ -928,6 +928,25 @@ public final class SpendTest {
         eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "undo: waiting to be linked again");
         eq(beforeGift + 600, auto.summary("2025-06").get("total"), "undo: back at its full value, not removed");
 
+        // The same changes sent from the phone at a sync, in order; one that cannot be made is reported.
+        String morrisonsCard = (String) voucherCard.get("id");
+        List<String> giftFailed = auto.applyGiftActions(List.of(
+                Store.map("kind", "rename", "card", morrisonsCard, "label", "Morrisons card"),
+                Store.map("kind", "link", "card", morrisonsCard, "payment", giftPayment),
+                Store.map("kind", "link", "card", morrisonsCard, "payment", "not-a-payment"),
+                Store.map("kind", "fly")));
+        eq(2, giftFailed.size(), "an unknown payment and an unknown change are reported");
+        Map<?, ?> renamedCard = ((List<?>) auto.summary("2025-06").get("giftCards")).stream().map(c -> (Map<?, ?>) c)
+                .filter(c -> c.get("id").equals(morrisonsCard)).findFirst().orElseThrow();
+        eq("Morrisons card", renamedCard.get("label"), "renamed from the phone");
+        eq(1000L, renamedCard.get("face"), "renaming keeps its value");
+        eq(true, ((Map<?, ?>) ((List<?>) renamedCard.get("uses")).get(0)).get("unlink"), "a bill's payment can be unlinked");
+        eq(beforeGift + 480, auto.summary("2025-06").get("total"), "linked from the phone");
+        eq(-480L, auto.linesForPhone().stream().filter(l -> l.get("id").equals(giftPayment)).findFirst().orElseThrow()
+                .get("pence"), "the phone is sent what it cost");
+        eq(0, auto.applyGiftActions(List.of(Store.map("kind", "unlink", "payment", giftPayment))).size(), "unlinked from the phone");
+        eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "waiting for a card again");
+
         Store kept2 = new Store(dir.resolve("kept.db"));
         java.util.function.BiFunction<String, String, Map<String, Object>> made4 = (shop, day) -> Store.map(
                 "shop", shop, "date", day, "total", 250L, "tender", "card", "items",
