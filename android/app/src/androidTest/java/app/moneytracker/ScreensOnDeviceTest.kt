@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.data.Repository
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -87,7 +88,7 @@ class ScreensOnDeviceTest {
             compose.waitForIdle()
         }
         compose.onNodeWithContentDescription("Stats").performClick()
-        see("Spend this") // the credits and debits row is on Transactions now
+        see("CARRIED FORWARD") // the credits and debits row is on Transactions now
 
         // ---- a category with two payments opens on the chart to list them
         compose.onNodeWithContentDescription("Add a payment").performClick()
@@ -118,6 +119,15 @@ class ScreensOnDeviceTest {
         see(name(now.plusMonths(2)))
         swipe(2, back = true)
         see(name(now))
+        // ---- gift cards, in place of the old Ask tab: none until the laptop sends them
+        compose.onAllNodesWithText("Gift cards").onFirst().performClick()
+        see("No gift cards here yet")
+        see("Nothing waiting to sync")
+        compose.onAllNodesWithText("Ask").fetchSemanticsNodes().let { assertTrue("no Ask tab", it.isEmpty()) }
+        // Back to the Stats tab at the top (the bottom bar may say "Stats" too).
+        val stats = compose.onAllNodesWithText("Stats").fetchSemanticsNodes()
+        compose.onAllNodesWithText("Stats")[stats.indices.minBy { stats[it].boundsInRoot.top }].performClick()
+        see("CARRIED FORWARD")
         compose.onNodeWithContentDescription("Accounts").performClick()
         see("Bill photos")
         compose.onNodeWithContentDescription("Settings").performClick()

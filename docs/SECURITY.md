@@ -50,7 +50,7 @@ The protections below are the same either way.
 | No fake laptop | The phone pins that certificate when pairing: you compare its fingerprint on both screens |
 | No strange phones | Pairing needs an 8-digit code shown on the laptop, which expires. Each phone then gets its own secret token, and the laptop stores only its SHA-256 hash |
 | Not reachable from the internet | Only home network addresses (10.x, 172.16–31.x, 192.168.x), Tailscale (100.64–127.x) and the laptop itself are answered |
-| Least privilege | The phone can delete only payments created on the phone. Questions send only the question and category names, and the phone works out the answer itself |
+| Least privilege | The phone can delete only payments created on the phone. Of gift cards, it can only name them and link or unlink payments made by gift card; purchases recorded on the laptop are undone there |
 
 `java -jar spend.jar phone-link --forget` removes every paired phone. When Windows asks whether Java may
 use the network, allow **private networks only**.

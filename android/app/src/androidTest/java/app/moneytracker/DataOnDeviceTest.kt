@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
 import app.moneytracker.core.Csv
+import app.moneytracker.core.GiftCards
 import app.moneytracker.data.Repository
 import app.moneytracker.security.KeyStoreProblem
 import app.moneytracker.security.Vault
@@ -213,6 +214,25 @@ class DataOnDeviceTest {
             .put("description", "Morrisons").put("pence", -480L).put("category", paid.category).put("manual", false)))
         r.mergeFromLaptop(reply)
         assertEquals(-480L, r.entries().single { it.id == paid.id }.pence)
+        // Cards come from the laptop; a name and a link set here wait for the next sync.
+        val second = r.saveBill(BillDraft("Iceland", "2026-11-09", 300, "gift", listOf(BillItem("Peas", 1, 300))))
+        assertEquals("saved", second.status)
+        val iceland = r.entries().single { it.description == "Iceland" }
+        val cards = org.json.JSONArray().put(org.json.JSONObject().put("id", "c".repeat(24)).put("date", "2026-11-01")
+            .put("description", "VOUCHERSTORE").put("paid", 800L).put("face", 1000L).put("label", "").put("assumed", true)
+            .put("uses", org.json.JSONArray().put(org.json.JSONObject().put("id", paid.id).put("date", "2026-11-08")
+                .put("shop", "Morrisons").put("value", 600L).put("cost", 480L).put("unlink", true))))
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards))
+        assertEquals(400L, r.giftCards().single().left)
+        assertEquals(listOf(iceland.id), GiftCards.unlinked(r.giftCards(), r.entries()).map { it.id })
+        r.renameGiftCard("c".repeat(24), "Iceland card")
+        r.linkGiftPayment(iceland.id, "c".repeat(24))
+        assertEquals("Iceland card", r.giftCards().single().name)
+        assertEquals(100L, r.giftCards().single().left)
+        assertEquals(2, r.syncPayload().getJSONArray("giftActions").length())
+        // The laptop made both: the queue empties and its cards are taken.
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards).put("giftActionsDone", 2))
+        assertEquals(0, r.giftActions().size)
         val nothing = r.saveBill(BillDraft("", "", 0, "", emptyList()))
         assertEquals("an unreadable photo is not kept", "error", nothing.status)
         assertEquals(0, r.pendingBills().size)

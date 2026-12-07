@@ -38,12 +38,12 @@ import kotlin.math.sin
 
 private val DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.UK)
 
-private enum class StatsTab(val label: String) { STATS("Stats"), BUDGET("Budget"), ASK("Ask") }
+private enum class StatsTab(val label: String) { STATS("Stats"), BUDGET("Budget"), GIFTS("Gift cards") }
 
 @Composable
 fun StatsScreen(
     entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
-    onSetBudget: (String, Long) -> Unit, ask: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
+    onSetBudget: (String, Long) -> Unit, gifts: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
     openings: List<app.moneytracker.core.Opening> = emptyList(),
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
@@ -63,7 +63,7 @@ fun StatsScreen(
                 }
             }
         }
-        if (tab == StatsTab.ASK) { ask(); return@Column }
+        if (tab == StatsTab.GIFTS) { gifts(); return@Column }
         PeriodHeader(Period(Mode.CALENDAR, ym.atDay(1)), step)
         val totals = Ledger.totals(inMonth)
         // Money left at the end of each month carries on, until it is spent, saved or sent to India. It
@@ -93,7 +93,7 @@ fun StatsScreen(
             when (tab) {
                 StatsTab.STATS -> Breakdown(inMonth, ym, onOpen, available = brought + totals.income)
                 StatsTab.BUDGET -> Budgets(entries, ym, budgets, categories, onSetBudget)
-                StatsTab.ASK -> {}
+                StatsTab.GIFTS -> {}
             }
         }
     }

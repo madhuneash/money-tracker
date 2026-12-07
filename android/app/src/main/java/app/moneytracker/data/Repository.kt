@@ -20,7 +20,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     companion object {
         const val AWAITING = "Awaiting statement" // a bill's payment until its statement is imported
-        const val GIFT_ACCOUNT = "Gift card" // paid with a gift card; the laptop links it to the card
+        const val GIFT_ACCOUNT = GiftCards.ACCOUNT // paid with a gift card; linked to its card
+        private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
+        private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val VERSION = 5 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
@@ -455,13 +457,14 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         }
         return org.json.JSONObject().put("transactions", transactions).put("rules", org.json.JSONObject(rules() as Map<*, *>))
             .put("budgets", org.json.JSONObject(budgets() as Map<*, *>)).put("budgetList", budgetList)
-            .put("deleted", deleted).put("items", items).put("country", country.code)
+            .put("deleted", deleted).put("items", items).put("country", country.code).put("giftActions", giftActionsJson())
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
             }))
     }
 
-    data class Synced(val added: Int, val changed: Int, val sentAdded: Int, val conflicts: Int)
+    /** [giftNotes]: changes to gift cards made here that the laptop could not make, with why. */
+    data class Synced(val added: Int, val changed: Int, val sentAdded: Int, val conflicts: Int, val giftNotes: List<String> = emptyList())
 
     /**
      * Takes the laptop's reply. The laptop has already merged this phone's data, keeping its own category
@@ -548,10 +551,85 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             val known = db.rawQuery("SELECT id FROM transactions", emptyArray<String>()).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
             for ((id, items) in byPayment) if (id in known && itemsOf(id) != items) replaceItems(id, items)
         }
+        // Gift cards as the laptop now has them, with this phone's changes applied: those are done.
+        val giftNotes = mutableListOf<String>()
+        reply.optJSONArray("giftCards")?.let { cards ->
+            setSetting(GIFT_CARDS, cards.toString())
+            val done = reply.optInt("giftActionsDone")
+            setSetting(GIFT_ACTIONS, org.json.JSONArray(giftActionsJson().let { a -> (done until a.length()).map { a.get(it) } }).toString())
+            reply.optJSONArray("giftFailed")?.let { f -> for (i in 0 until f.length()) giftNotes += f.getString(i) }
+        }
         refresh()
         retryBills() // the laptop may have sent the bank payment a waiting bill needs
         setSetting("laptop.lastSync", LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES).toString())
-        Synced(added, changed, reply.optInt("added"), reply.optInt("conflicts"))
+        Synced(added, changed, reply.optInt("added"), reply.optInt("conflicts"), giftNotes)
+    }
+
+    // ------------------------------------------------------------ gift cards (kept by the laptop)
+
+    private fun giftActionsJson() = runCatching { org.json.JSONArray(setting(GIFT_ACTIONS) ?: "[]") }.getOrDefault(org.json.JSONArray())
+
+    fun giftActions(): List<GiftAction> = giftActionsJson().let { a ->
+        (0 until a.length()).map { a.getJSONObject(it) }.map {
+            GiftAction(it.optString("kind"), it.optString("card"), it.optString("payment"), it.optString("label"))
+        }
+    }
+
+    private fun queue(action: GiftAction) {
+        val a = giftActionsJson()
+        a.put(org.json.JSONObject().put("kind", action.kind).put("card", action.card).put("payment", action.payment).put("label", action.label))
+        setSetting(GIFT_ACTIONS, a.toString())
+    }
+
+    /** The laptop's gift cards from the last sync. */
+    private fun syncedGiftCards(): List<GiftCard> {
+        val a = runCatching { org.json.JSONArray(setting(GIFT_CARDS) ?: "[]") }.getOrDefault(org.json.JSONArray())
+        return (0 until a.length()).mapNotNull { i ->
+            runCatching {
+                val c = a.getJSONObject(i)
+                val uses = c.optJSONArray("uses") ?: org.json.JSONArray()
+                GiftCard(c.getString("id"), LocalDate.parse(c.getString("date")), c.optString("description"), c.optLong("paid"),
+                    c.getLong("face"), c.optString("label"), c.optBoolean("assumed"),
+                    (0 until uses.length()).map { uses.getJSONObject(it) }.map { u ->
+                        GiftUse(u.getString("id"), LocalDate.parse(u.getString("date")), u.optString("shop"), u.getLong("value"),
+                            u.optLong("cost"), u.optBoolean("unlink"))
+                    })
+            }.getOrNull()
+        }
+    }
+
+    /** The cards with the changes made on this phone since the last sync. */
+    fun giftCards(): List<GiftCard> = GiftCards.view(syncedGiftCards(), giftActions(), entries())
+
+    /** Gives the card a name of your own; the laptop takes it at the next sync. */
+    fun renameGiftCard(cardId: String, label: String) = transaction {
+        val name = mask(label).trim()
+        GiftCards.nameProblem(name)?.let { throw IllegalArgumentException(it) }
+        if (giftCards().none { it.id == cardId }) throw IllegalArgumentException("That card is not known yet. Sync with your laptop.")
+        queue(GiftAction("rename", card = cardId, label = name))
+    }
+
+    /** Says which card paid for a gift card payment. It costs its share of the card's price after the next sync. */
+    fun linkGiftPayment(paymentId: String, cardId: String) = transaction {
+        val payment = entries().firstOrNull { it.id == paymentId } ?: throw IllegalArgumentException("Unknown payment.")
+        GiftCards.linkProblem(giftCards(), payment, cardId)?.let { throw IllegalArgumentException(it) }
+        queue(GiftAction("link", card = cardId, payment = paymentId))
+    }
+
+    /** Takes a payment off its card again, at its full value, waiting for a card. */
+    fun unlinkGiftPayment(paymentId: String) = transaction {
+        val actions = giftActions()
+        // Linked here and not sent yet: the link is simply dropped.
+        if (actions.any { it.kind == "link" && it.payment == paymentId }) {
+            setSetting(GIFT_ACTIONS, org.json.JSONArray(giftActionsJson().let { a -> (0 until a.length()).map { a.getJSONObject(it) }
+                .filterNot { it.optString("kind") == "link" && it.optString("payment") == paymentId } }).toString())
+            return@transaction
+        }
+        val use = syncedGiftCards().flatMap { it.uses }.firstOrNull { it.paymentId == paymentId }
+            ?: throw IllegalArgumentException("That payment is not linked to a card.")
+        if (!use.canUnlink) throw IllegalArgumentException("A purchase recorded on the laptop is undone there.")
+        db.execSQL("UPDATE transactions SET pence = ? WHERE id = ? AND account = ?", arrayOf<Any>(-use.value, paymentId, GIFT_ACCOUNT))
+        queue(GiftAction("unlink", payment = paymentId))
     }
 
     fun setNote(id: String, note: String) =

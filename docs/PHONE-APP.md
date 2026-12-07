@@ -70,8 +70,13 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   already have. They are read on the phone with ML Kit (no internet) and never kept. Matching works as
   on the laptop: a bill with no bank payment yet is added as **"Awaiting statement"** and matched when
   the statement arrives. A bill paid by gift card is added straight away as a **"Gift card"** payment at its
-  full value. After a sync, link it to its card on the laptop (**Gift cards**), and the phone then shows
-  what it really cost you.
+  full value, waiting for you to choose its card (below).
+- **Gift cards:** Stats → **Gift cards** lists the gift cards your laptop keeps, as at the last sync, with
+  what is left on each and what was bought with it. **Give it a name** (or **Rename**) names a card.
+  Under **Paid by gift card: choose the card**, **Link** says which card paid a gift card payment (the
+  shop's own card is suggested), and **Unlink** takes one off its card again. These changes are sent to
+  the laptop at the next sync, which then works out what each purchase cost you from the card's price.
+  New cards are added on the laptop, from its statements and gift card screenshots.
 
 ## Syncing with the laptop
 
@@ -91,8 +96,8 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 phone-link
 After pairing, the phone syncs each time you unlock it while the link is running, or when you press
 **Sync now**. UK and India sync separately, each with the same country on the laptop (a laptop older
 than version 1.7 keeps one country only, so with it only the UK syncs). What syncs, and which side wins a conflict, is in
-[HOW-IT-WORKS.md](HOW-IT-WORKS.md#phone-and-laptop-sync). Questions typed on the phone go through the
-link too: only the question and category names are sent, and the phone works out the answer itself.
+[HOW-IT-WORKS.md](HOW-IT-WORKS.md#phone-and-laptop-sync). Gift card names and links set on the phone go
+with the sync, and the laptop sends its gift cards back.
 
 **Sync by itself:** run `.\scripts\phone-link-autostart.ps1` once on the laptop. The link then starts at every
 Windows login with no window, so the phone syncs each time you unlock it, with no **Sync now**. To pair
