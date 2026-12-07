@@ -31,8 +31,10 @@ income in the India view; the two are not matched.
 ### Statement PDFs (HSBC credit card, HSBC current account, Monzo, HDFC, City Union Bank)
 
 HSBC and Monzo statements go to the UK view. HDFC and City Union Bank (CUB) savings account statements
-go to the India view. Download HDFC statements from NetBanking (Accounts → Account statement → PDF)
-and CUB statements from its internet banking or mPassbook; both may ask for a password when opened.
+go to the India view. Download HDFC statements from NetBanking (Accounts → Account statement → PDF);
+both its monthly statement and its longer, yearly statement (pages headed "Page 1 of …", with separate
+Withdrawal Amount and Deposit Amount columns) are read. Download CUB statements from its internet
+banking or mPassbook. Both banks may ask for a password when a statement is opened.
 
 1. Download the statement PDF from your bank's website or app.
 2. In the dashboard open **Import → Import statement PDFs**, choose one or more PDFs and press
