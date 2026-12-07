@@ -191,3 +191,29 @@ fun idsFor(account: String, rows: List<Row>): List<String> {
         if (r.externalId.isEmpty()) sha("$key|${seen.merge(key, 1, Int::plus)}") else sha("$account|${r.externalId}")
     }
 }
+
+/** What [repeats] groups payments by: account, date and amount. */
+fun paymentKey(account: String, date: String, pence: Long) = "$account|$date|$pence"
+
+/**
+ * Which of the rows offered (their [keys], from [paymentKey], and [ids]) repeat bank payments already
+ * [held], and so are left out. The same payment read from two layouts of a statement gets two ids when
+ * the layouts wrap its description differently, so ids alone do not catch it. For each account, date and
+ * amount, only the rows beyond those already held are added: two real payments of the same amount on the
+ * same day both count, and a yearly statement does not add January again after January's monthly one.
+ * The laptop keeps to the same rule (Store.repeats).
+ */
+fun repeats(held: Map<String, Set<String>>, keys: List<String>, ids: List<String>): Set<String> {
+    val offered = LinkedHashMap<String, MutableList<String>>()
+    keys.forEachIndexed { i, k -> offered.getOrPut(k) { mutableListOf() } += ids[i] }
+    val out = HashSet<String>()
+    for ((key, group) in offered) {
+        val have = held[key].orEmpty()
+        var room = maxOf(0, group.size - have.size)
+        for (id in group) {
+            if (id in have) continue
+            if (room > 0) room-- else out += id
+        }
+    }
+    return out
+}

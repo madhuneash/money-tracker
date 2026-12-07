@@ -109,16 +109,22 @@ public final class Store {
         return add(account, rows, "csv", "");
     }
 
-    /** Returns how many rows were new. Importing the same or an overlapping file again adds nothing. */
+    /**
+     * Returns how many rows were new. Importing the same or an overlapping file again adds nothing, and
+     * neither does a statement in another layout (say a yearly one after the monthly ones) for payments
+     * already imported: see [repeats].
+     */
     public synchronized int add(String account, List<Csv.Row> rows, String kind, String file) throws IOException {
         int result = change(() -> {
             long accountId = account(account);
             long importId = newImport(kind, accountId, file);
             List<String> ids = idsFor(account, rows);
+            Set<String> repeats = repeats(bankRows(accountId), rows.stream().map(r -> key(account, r.date().toString(), r.pence())).toList(), ids);
             int added = 0;
             for (int i = 0; i < rows.size(); i++) {
                 Csv.Row r = rows.get(i);
                 String id = ids.get(i), description = mask(r.description());
+                if (repeats.contains(id)) continue;
                 added += insert(id, r.date().toString(), r.pence(), description, accountId,
                         categoryId(Categories.OTHER), importId, "prediction"); // category set by refresh
             }
@@ -129,6 +135,49 @@ public final class Store {
         extras.matchPending();
         retryBills();
         return result;
+    }
+
+    private static String key(String account, String date, long pence) {
+        return account + "|" + date + "|" + pence;
+    }
+
+    /**
+     * The bank's payments already held, by account, date and amount: rows from statements, CSVs and the
+     * phone's statements, but not payments typed in on the phone or bills waiting for a statement.
+     * [accountId] limits it to one account; null means all.
+     */
+    private Map<String, Set<String>> bankRows(Long accountId) {
+        Map<String, Set<String>> held = new HashMap<>();
+        for (Map<String, Object> r : db.rows("SELECT t.id, a.name AS account, t.date, t.pence FROM transactions t "
+                + "JOIN accounts a ON a.id = t.account_id LEFT JOIN imports i ON i.id = t.import_id "
+                + "WHERE (i.kind IS NULL OR i.kind NOT IN ('phone', 'bill')) AND (? IS NULL OR t.account_id = ?)", accountId, accountId))
+            held.computeIfAbsent(key((String) r.get("account"), (String) r.get("date"), ((Number) r.get("pence")).longValue()),
+                    k -> new HashSet<>()).add((String) r.get("id"));
+        return held;
+    }
+
+    /**
+     * Which of the rows offered (their [keys], account|date|amount, and [ids]) repeat payments already
+     * held, and so are left out. The same payment read from two layouts of a statement gets two ids when
+     * the layouts wrap its description differently, so ids alone do not catch it. For each account, date
+     * and amount, only the rows beyond those already held are added: two real payments of the same amount
+     * on the same day both count, and the January rows of a yearly statement are not added again after
+     * January's monthly statement. The phone keeps to the same rule (core/Csv.kt).
+     */
+    public static Set<String> repeats(Map<String, Set<String>> held, List<String> keys, List<String> ids) {
+        Map<String, List<String>> offered = new LinkedHashMap<>();
+        for (int i = 0; i < keys.size(); i++) offered.computeIfAbsent(keys.get(i), k -> new ArrayList<>()).add(ids.get(i));
+        Set<String> out = new HashSet<>();
+        for (var e : offered.entrySet()) {
+            Set<String> have = held.getOrDefault(e.getKey(), Set.of());
+            int room = Math.max(0, e.getValue().size() - have.size());
+            for (String id : e.getValue()) {
+                if (have.contains(id)) continue;
+                if (room > 0) room--;
+                else out.add(id);
+            }
+        }
+        return out;
     }
 
     public synchronized int addItems(List<Receipts.Line> lines) throws IOException {
@@ -1151,6 +1200,15 @@ public final class Store {
             // Typed in on the phone ("phone": may be deleted from there) or read from a statement there.
             long typedImport = newImport("phone", null, "phone sync"), statementImport = newImport("phone-statement", null, "phone sync");
             int typed = 0;
+            // The phone's statement rows for payments this laptop already read from another statement layout.
+            List<String> keys = new ArrayList<>(), offered = new ArrayList<>();
+            for (Object o : transactions)
+                if (o instanceof Map<?, ?> t && t.get("id") instanceof String id && t.get("account") instanceof String account
+                        && t.get("date") instanceof String date && t.get("pence") instanceof Long pence && !"manual".equals(t.get("source"))) {
+                    keys.add(key(account, date, pence));
+                    offered.add(id);
+                }
+            Set<String> repeats = repeats(bankRows(null), keys, offered);
             for (Object o : transactions) {
                 if (!(o instanceof Map<?, ?> t) || !(t.get("id") instanceof String id) || !SYNC_ID.matcher(id).matches()
                         || !(t.get("date") instanceof String date) || !(t.get("pence") instanceof Long pence)
@@ -1166,6 +1224,7 @@ public final class Store {
                         .stream().findFirst().orElse(null);
                 if (mine == null) {
                     boolean byHand = "manual".equals(t.get("source"));
+                    if (!byHand && repeats.contains(id)) continue;
                     int n = insert(id, date, pence, mask(description), account(account),
                             categoryId(manual ? category : Categories.OTHER), byHand ? typedImport : statementImport,
                             manual ? "user" : "prediction");
