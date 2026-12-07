@@ -150,6 +150,28 @@ text**.
 
 Under **Grocery payments** you can type items from memory (price optional), or choose **Do not remember**.
 
+### Food types
+
+Each item gets a rough food type from words in its name. These are kinds of food, not nutrient amounts:
+
+| Type | For example |
+|---|---|
+| Protein | meat, fish and eggs |
+| Greens | spinach, lettuce, kale, coriander, methi (also counted as vegetables) |
+| Vegetables | onions, tomatoes, carrots, beans |
+| Fruit | bananas, apples, berries |
+| Dairy | milk, cheese, yoghurt, paneer, tofu |
+| Drinks | milk, juice, water, tea, coffee |
+| Grains | rice, flour, pasta, oats, lentils, and bread |
+| Bakery | bread, rolls, cakes |
+| Snacks and sweets | chocolate, crisps, biscuits |
+| Household | washing powder, kitchen roll, soap |
+
+An item can be more than one (milk is dairy and a drink). Anything not recognised is **Other**. Under
+**Items you bought**, the chips show the spend on each type and narrow the list to one. To change an
+item's type, open the product and tick the types that fit; **Use the suggested type** undoes it. The
+[assistant](ASSISTANT.md) uses the same types for questions such as "how much protein did I buy last month?".
+
 ### Product names
 
 Till receipts shorten names. Products are grouped by name, ignoring capitals, punctuation and codes,

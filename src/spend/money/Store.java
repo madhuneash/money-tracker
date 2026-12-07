@@ -953,12 +953,30 @@ public final class Store {
     }
 
     public synchronized Map<String, Object> bought(LocalDate from, LocalDate to, Set<String> shops, String text) {
-        return purchases.bought(from, to, shops, text);
+        return bought(from, to, shops, text, "");
+    }
+
+    /** As above, of one food type (see FoodTypes) or "other"; empty for every type. */
+    public synchronized Map<String, Object> bought(LocalDate from, LocalDate to, Set<String> shops, String text, String type) {
+        return purchases.bought(from, to, shops, text, type);
     }
 
     /** Bill lines for the personal agent, newest first; see Purchases.billLines. */
     public synchronized Map<String, Object> billLines(LocalDate from, LocalDate to, List<String> shops, List<String> items, int limit) {
-        return purchases.billLines(from, to, shops, items, limit);
+        return billLines(from, to, shops, items, List.of(), limit);
+    }
+
+    public synchronized Map<String, Object> billLines(LocalDate from, LocalDate to, List<String> shops, List<String> items,
+            List<String> types, int limit) {
+        return purchases.billLines(from, to, shops, items, types, limit);
+    }
+
+    /** The owner's food types for a product; null goes back to those its name suggests. */
+    public synchronized void setFoodTypes(String product, List<String> types) throws IOException {
+        change(() -> {
+            purchases.setTypes(product, types);
+            return null;
+        });
     }
 
     public synchronized Map<String, Object> product(String name, int year) {
