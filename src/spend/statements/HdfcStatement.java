@@ -20,7 +20,7 @@ public final class HdfcStatement {
     private static final Pattern ROW = Pattern.compile(
             "^(\\d\\d/\\d\\d/\\d\\d)\\s+(.+?)\\s+(\\d\\d/\\d\\d/\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)$");
     /** The reference printed after the narration: a run of letters and digits with at least one digit. */
-    private static final Pattern REF = Pattern.compile("\\s+(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{8,}$");
+    static final Pattern REF = Pattern.compile("\\s+(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{8,}$");
     private static final Pattern SUMMARY = Pattern.compile(
             "(?m)^\\s*(-?[\\d,]+\\.\\d\\d)\\s+(\\d+)\\s+(\\d+)\\s+([\\d,]+\\.\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)\\s*$");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uu", Locale.UK);
@@ -39,14 +39,30 @@ public final class HdfcStatement {
         return read(text).rows();
     }
 
+    /** The STATEMENT SUMMARY line, which the monthly and yearly HDFC statements both print. */
+    record Summary(long opening, int debitCount, int creditCount, long debits, long credits, long closing) {
+        static Summary of(String text) {
+            Matcher m = SUMMARY.matcher(text.substring(Math.max(0, text.indexOf("STATEMENT SUMMARY"))));
+            if (!text.contains("STATEMENT SUMMARY") || !m.find())
+                throw new IllegalArgumentException("Statement not imported: its summary (opening balance and totals) could not be found.");
+            return new Summary(Csv.pence(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)),
+                    Csv.pence(m.group(4)), Csv.pence(m.group(5)), Csv.pence(m.group(6)));
+        }
+
+        /** Refuses the statement unless the rows read add up to this summary. */
+        void check(long balance, long out, long in, int outs, int ins) {
+            if (balance != closing || out != debits || in != credits || outs != debitCount || ins != creditCount)
+                throw new IllegalArgumentException("Statement not imported: the rows do not agree with the statement summary ("
+                        + outs + " debits of " + Country.INDIA.money(out) + " and " + ins + " credits of " + Country.INDIA.money(in)
+                        + " read; the summary says " + debitCount + " of " + Country.INDIA.money(debits) + " and "
+                        + creditCount + " of " + Country.INDIA.money(credits) + ").");
+        }
+    }
+
     /** The rows, and the balance before the first of them (the statement's opening balance). */
     public static Statements.Parsed read(String text) {
-        Matcher summary = SUMMARY.matcher(text.substring(Math.max(0, text.indexOf("STATEMENT SUMMARY"))));
-        if (!text.contains("STATEMENT SUMMARY") || !summary.find())
-            throw new IllegalArgumentException("Statement not imported: its summary (opening balance and totals) could not be found.");
-        long opening = Csv.pence(summary.group(1)), debits = Csv.pence(summary.group(4)),
-                credits = Csv.pence(summary.group(5)), closing = Csv.pence(summary.group(6));
-        int debitCount = Integer.parseInt(summary.group(2)), creditCount = Integer.parseInt(summary.group(3));
+        Summary summary = Summary.of(text);
+        long opening = summary.opening();
 
         List<Line> lines = new ArrayList<>();
         boolean header = false, footer = false;
@@ -89,11 +105,7 @@ public final class HdfcStatement {
             balance = l.balance();
             rows.add(new Csv.Row(l.date(), Narration.clean(l.narration().toString()), pence, ""));
         }
-        if (balance != closing || out != debits || in != credits || outs != debitCount || ins != creditCount)
-            throw new IllegalArgumentException("Statement not imported: the rows do not agree with the statement summary ("
-                    + outs + " debits of " + Country.INDIA.money(out) + " and " + ins + " credits of " + Country.INDIA.money(in)
-                    + " read; the summary says " + debitCount + " of " + Country.INDIA.money(debits) + " and "
-                    + creditCount + " of " + Country.INDIA.money(credits) + ").");
+        summary.check(balance, out, in, outs, ins);
         return new Statements.Parsed(rows, opening);
     }
 }

@@ -71,6 +71,10 @@ public final class Statements {
             Parsed p = HdfcStatement.read(text);
             return new Read("HDFC savings", Country.INDIA, p.rows(), p.opening());
         }
+        if (HdfcYearlyStatement.matches(text)) {
+            Parsed p = HdfcYearlyStatement.read(text);
+            return new Read("HDFC savings", Country.INDIA, p.rows(), p.opening());
+        }
         if (CubStatement.matches(text)) {
             Parsed p = CubStatement.read(text);
             return new Read("CUB savings", Country.INDIA, p.rows(), p.opening());

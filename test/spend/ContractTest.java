@@ -22,9 +22,11 @@ public class ContractTest {
     /** A made-up Indian bank export, read with the India rules. */
     static final Path INDIA_CSV = Path.of("test/fixtures/shared-india.csv");
     static final Path INDIA_EXPECTED = Path.of("test/fixtures/shared-india-expected.txt");
-    /** Made-up HDFC and CUB statements, as text from their PDFs, with the expected rows. */
+    /** Made-up HDFC (monthly and yearly) and CUB statements, as text from their PDFs, with the expected rows. */
     static final Path HDFC = Path.of("test/fixtures/hdfc-statement.txt");
     static final Path HDFC_EXPECTED = Path.of("test/fixtures/hdfc-statement-expected.txt");
+    static final Path HDFC_YEARLY = Path.of("test/fixtures/hdfc-yearly-statement.txt");
+    static final Path HDFC_YEARLY_EXPECTED = Path.of("test/fixtures/hdfc-yearly-statement-expected.txt");
     static final Path CUB = Path.of("test/fixtures/cub-statement.txt");
     static final Path CUB_EXPECTED = Path.of("test/fixtures/cub-statement-expected.txt");
 
@@ -33,17 +35,20 @@ public class ContractTest {
         List<String> actual = lines(Files.readString(CSV));
         List<String> india = lines(Files.readString(INDIA_CSV), "HDFC savings", Country.INDIA);
         List<String> hdfc = lines(HdfcStatement.parse(Files.readString(HDFC)), "HDFC savings", Country.INDIA);
+        List<String> hdfcYearly = lines(HdfcYearlyStatement.parse(Files.readString(HDFC_YEARLY)), "HDFC savings", Country.INDIA);
         List<String> cub = lines(CubStatement.parse(Files.readString(CUB)), "CUB savings", Country.INDIA);
         if (args.length > 0 && args[0].equals("--write")) {
             write(EXPECTED, actual);
             write(INDIA_EXPECTED, india);
             write(HDFC_EXPECTED, hdfc);
             write(CUB_EXPECTED, cub);
-            System.out.println("Wrote " + EXPECTED + ", " + INDIA_EXPECTED + ", " + HDFC_EXPECTED + " and " + CUB_EXPECTED);
+            write(HDFC_YEARLY_EXPECTED, hdfcYearly);
+            System.out.println("Wrote " + EXPECTED + ", " + INDIA_EXPECTED + ", " + HDFC_EXPECTED + ", " + HDFC_YEARLY_EXPECTED + " and " + CUB_EXPECTED);
             return;
         }
         same(t, HDFC_EXPECTED, hdfc, "HDFC statement");
         same(t, CUB_EXPECTED, cub, "CUB statement");
+        same(t, HDFC_YEARLY_EXPECTED, hdfcYearly, "HDFC yearly statement");
         List<String> indiaWanted = Files.readAllLines(INDIA_EXPECTED);
         t.eq(indiaWanted.size(), india.size(), "India row count");
         for (int i = 0; i < Math.min(indiaWanted.size(), india.size()); i++)
