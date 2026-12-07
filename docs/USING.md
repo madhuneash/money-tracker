@@ -41,6 +41,10 @@ banking or mPassbook. Both banks may ask for a password when a statement is open
    **Import**. The account and its country are recognised from the PDF.
 3. A statement is imported only if its rows add up to its printed balances or totals. If they don't,
    nothing is imported and you are told why.
+4. Statements can overlap. Payments already imported are not added again, even from a statement in
+   another layout (an HDFC yearly statement after the monthly ones, say) or one read on the phone: for
+   each account, date and amount, only the payments beyond those already there are added. Two real
+   payments of the same amount on the same day are both kept.
 
 **Password-protected statements:** you are asked for the password when you import one. It is used once,
 in memory, to open that file. Only the transactions (date, description and amount) are kept. The file,
