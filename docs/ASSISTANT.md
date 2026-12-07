@@ -55,7 +55,7 @@ can offer it tools to answer questions about your money and to manage budgets. T
 | `list_categories` | Category names, accounts, and the dates each account is imported from and to |
 | `spending_total` | Totals over any dates, with categories or words left out |
 | `list_payments` | Payments matching a filter |
-| `list_bill_items` | Items on your bills and receipts, by dates, shops and item words: price paid, quantity, price each, money off and the payment each bill belongs to. Till short forms match, so "chocolate" finds "MILK CHOC 100G" |
+| `list_bill_items` | Items on your bills and receipts, by dates, shops, item words and [food types](USING.md#food-types): price paid, quantity, price each, money off, food types and the payment each bill belongs to, with spend for each type. Till short forms match, so "chocolate" finds "MILK CHOC 100G". "How much protein did I buy?" lists the meat, fish and eggs: kinds of food, not grams |
 | `month_summary` | Income, spending and the biggest categories for a month |
 | `savings` | Current savings, as on the dashboard |
 | `list_budgets` | Budgets and their months |

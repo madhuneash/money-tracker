@@ -105,7 +105,7 @@ When Windows asks whether Java may use the network, allow **private networks onl
 | To change | Look in |
 |---|---|
 | Colours and fonts | `ui/Theme.kt` |
-| Logo | `android/icon/money-tracker-logo.jpg`, then make the launcher sizes into `res/drawable-*dpi/ic_launcher_foreground.png` (108 dp, with the picture inside the middle 72 dp) |
+| Logo | `android/icon/money-tracker-logo.jpg`, then make the launcher sizes into `res/drawable-*dpi/ic_launcher_foreground.png` (108 dp; only the middle 72 dp shows, so keep the face and ledger there) |
 | Built-in categories and keyword rules | `core/Categories.kt`. Keep it the same as the laptop's `Categories.java` ([why](CONFIGURATION.md#categories-and-keyword-rules)) |
 | Statement layouts | `core/Statements.kt`, `core/Csv.kt` |
 | Bill reading and matching | `core/Bills.kt`, `data/BillReader.kt`, `data/Repository.kt` |

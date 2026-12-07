@@ -259,6 +259,21 @@ public class ApiTest {
         t.eq(200, web.status, "product renamed " + web.text);
         t.yes(web.get("/api/purchases?from=2026-11-01&to=2026-11-30&shops=&q=whole").toString().contains("Whole milk"),
                 "renamed product found");
+        // ---- food types
+        Map<String, Object> drinks = map(web.get("/api/purchases?from=2026-11-01&to=2026-11-30&shops=&q=&type=drinks"));
+        t.eq(200, web.status, "purchases of one food type " + web.text);
+        t.yes(drinks.toString().contains("Whole milk") && drinks.toString().contains("types="), "milk listed with its types");
+        web.get("/api/purchases?from=2026-11-01&to=2026-11-30&type=steak");
+        t.yes(web.status == 400 && web.error().startsWith("Unknown food type"), "unknown food type explained: " + web.text);
+        web.post("/api/product/types", "{\"name\":\"Whole milk\",\"types\":[\"dairy\"]}");
+        t.eq(200, web.status, "food type set " + web.text);
+        t.yes(!web.get("/api/purchases?from=2026-11-01&to=2026-11-30&type=drinks").toString().contains("Whole milk"),
+                "your type wins over the suggested one");
+        web.post("/api/product/types", "{\"name\":\"Whole milk\",\"types\":\"dairy\"}");
+        t.eq("Food types must be a list of names.", web.error(), "types must be a list");
+        web.post("/api/product/types", "{\"name\":\"Whole milk\",\"types\":null}");
+        t.yes(web.get("/api/purchases?from=2026-11-01&to=2026-11-30&type=drinks").toString().contains("Whole milk"),
+                "back to the suggested type");
         web.post("/api/product/undo", "{\"name\":\"nothing\"}");
         t.yes(web.status != 500, "undo on an unknown name handled");
 

@@ -211,7 +211,8 @@ public final class App {
                     if (!shop.isEmpty()) shops.add(shop);
                 send(x, 200, "application/json", Json.write(store.bought(
                         java.time.LocalDate.parse(query.getOrDefault("from", "")),
-                        java.time.LocalDate.parse(query.getOrDefault("to", "")), shops, query.getOrDefault("q", ""))));
+                        java.time.LocalDate.parse(query.getOrDefault("to", "")), shops, query.getOrDefault("q", ""),
+                        query.getOrDefault("type", ""))));
             } else if (path.equals("/api/product")) {
                 send(x, 200, "application/json", Json.write(store.product(query.getOrDefault("name", ""),
                         java.time.Year.parse(query.getOrDefault("year", "")).getValue())));
@@ -391,6 +392,14 @@ public final class App {
             case "/api/product/rename" -> {
                 Map<?, ?> m = object(body);
                 store.renameProduct(text(m, "from"), text(m, "to"));
+            }
+            case "/api/product/types" -> {
+                // {"name", "types": [...]} sets them; "types": null goes back to what the name suggests
+                Map<?, ?> m = object(body);
+                Object t = m.get("types");
+                if (t != null && !(t instanceof List<?> l && l.size() <= 20 && l.stream().allMatch(String.class::isInstance)))
+                    throw new IllegalArgumentException("Food types must be a list of names.");
+                store.setFoodTypes(text(m, "name"), t == null ? null : ((List<?>) t).stream().map(String.class::cast).toList());
             }
             case "/api/giftcard/undo" -> store.undoGiftUse(text(object(body), "id"));
             case "/api/budget" -> {

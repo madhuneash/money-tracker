@@ -1,5 +1,6 @@
 # ---- Your data: never commit any of this
-data/
+# (only the top-level folder: the phone app's source has a package called data too)
+/data/
 money-tracker.properties
 *.db
 *.db-*

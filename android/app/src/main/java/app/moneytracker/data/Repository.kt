@@ -1,0 +1,589 @@
+package app.moneytracker.data
+
+import android.content.ContentValues
+import android.content.Context
+import app.moneytracker.core.*
+import net.zetetic.database.sqlcipher.SQLiteDatabase
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+/**
+ * The encrypted database. Opened only with the key from [app.moneytracker.security.Vault], and closed
+ * when the app locks. Holds transactions and your settings; never statements, photos or screenshots.
+ */
+/** One country's data. The UK file also holds the app's own settings, such as the laptop pairing. */
+class Repository private constructor(private val db: SQLiteDatabase, val country: Country) {
+
+    companion object {
+        const val AWAITING = "Awaiting statement" // a bill's payment until its statement is imported
+        private const val VERSION = 5 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings
+
+        fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
+            System.loadLibrary("sqlcipher")
+            val file = File(context.noBackupFilesDir, country.file)
+            val db = SQLiteDatabase.openDatabase(file.path, key, null,
+                SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.CREATE_IF_NECESSARY, null, null)
+            // Deleted rows are overwritten, not just marked free.
+            db.rawQuery("PRAGMA secure_delete = ON", emptyArray<String>()).close()
+            db.rawQuery("PRAGMA cipher_memory_security = ON", emptyArray<String>()).close()
+            return Repository(db, country).also { it.migrate() }
+        }
+
+        /** Whether the database was ever created; a PIN without one is a setup that stopped part-way. */
+        fun exists(context: Context, country: Country = Country.UK) = File(context.noBackupFilesDir, country.file).exists()
+
+        /** Erases every country's data. */
+        fun delete(context: Context) {
+            for (c in Country.entries) for (end in listOf("", "-journal", "-wal", "-shm"))
+                File(context.noBackupFilesDir, c.file + end).delete()
+        }
+    }
+
+    fun close() = db.close()
+
+    private fun migrate() {
+        if (db.version >= VERSION) return
+        db.beginTransaction()
+        try {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS transactions (
+                id TEXT PRIMARY KEY, date TEXT NOT NULL, account TEXT NOT NULL, description TEXT NOT NULL,
+                pence INTEGER NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+                manual INTEGER NOT NULL DEFAULT 0, paired TEXT, source TEXT NOT NULL, import_id INTEGER)""")
+            db.execSQL("CREATE INDEX IF NOT EXISTS transactions_date ON transactions(date)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS rules (keyword TEXT PRIMARY KEY, category TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, pence INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)")
+            // File names are not kept: they often contain account numbers.
+            db.execSQL("""CREATE TABLE IF NOT EXISTS imports (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+                kind TEXT NOT NULL, account TEXT NOT NULL, rows INTEGER NOT NULL, added INTEGER NOT NULL)""")
+            db.execSQL("""CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                transaction_id TEXT NOT NULL, name TEXT NOT NULL, quantity INTEGER NOT NULL, pence INTEGER NOT NULL)""")
+            db.execSQL("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            // Payments typed in here and deleted, so the laptop deletes its copy at the next sync.
+            db.execSQL("CREATE TABLE IF NOT EXISTS deleted (id TEXT PRIMARY KEY)")
+            // 3: money off per item, and bills read from photos that still need a payment. Photos are not kept.
+            val hasSaved = db.rawQuery("PRAGMA table_info(items)", emptyArray<String>()).use { c ->
+                var found = false
+                while (c.moveToNext()) if (c.getString(1) == "saved") found = true
+                found
+            }
+            if (!hasSaved) db.execSQL("ALTER TABLE items ADD COLUMN saved INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("""CREATE TABLE IF NOT EXISTS bills (id TEXT PRIMARY KEY, shop TEXT NOT NULL, date TEXT NOT NULL,
+                total INTEGER NOT NULL, tender TEXT NOT NULL, items TEXT NOT NULL, note TEXT NOT NULL)""")
+            // 4: the months a budget covers, and when it was last changed so the newer of the phone's and
+            // laptop's copies wins. A removed budget stays as 0 so it is not brought back by the other side.
+            val budgetColumns = db.rawQuery("PRAGMA table_info(budgets)", emptyArray<String>()).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            }
+            for ((name, type) in listOf("first_month" to "TEXT", "last_month" to "TEXT",
+                    "recurring" to "INTEGER NOT NULL DEFAULT 1", "changed" to "TEXT NOT NULL DEFAULT ''"))
+                if (name !in budgetColumns) db.execSQL("ALTER TABLE budgets ADD COLUMN $name $type")
+            // 5: each account's balance before its earliest statement that prints one.
+            db.execSQL("CREATE TABLE IF NOT EXISTS openings (account TEXT PRIMARY KEY, date TEXT NOT NULL, pence INTEGER NOT NULL)")
+            db.version = VERSION
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private inline fun <T> transaction(work: () -> T): T {
+        db.beginTransaction()
+        try {
+            return work().also { db.setTransactionSuccessful() }
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ------------------------------------------------------------ reading
+
+    fun entries(): List<Entry> = db.rawQuery(
+        "SELECT id, date, account, description, pence, category, note, manual, paired, source FROM transactions ORDER BY date DESC, id",
+        emptyArray<String>()).use { c ->
+        buildList {
+            while (c.moveToNext()) add(Entry(c.getString(0), LocalDate.parse(c.getString(1)), c.getString(2), c.getString(3),
+                c.getLong(4), c.getString(5), c.getString(6), c.getInt(7) == 1, !c.isNull(8), c.getString(9) == "manual"))
+        }
+    }
+
+    fun categories(): List<String> {
+        val own = db.rawQuery("SELECT name FROM categories ORDER BY name", emptyArray<String>()).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+        return (Categories.all(country) + own).distinct()
+    }
+
+    fun rules(): Map<String, String> = db.rawQuery("SELECT keyword, category FROM rules ORDER BY keyword", emptyArray<String>())
+        .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
+
+    /** Budgets running or still to start; removed ones are left out. */
+    fun budgetList(): List<Budget> = db.rawQuery(
+        "SELECT category, pence, first_month, last_month FROM budgets WHERE pence > 0 ORDER BY category", emptyArray<String>()
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(Budget(c.getString(0), c.getLong(1), month(c.getString(2)), month(c.getString(3))))
+        }
+    }
+
+    /** The budgets that apply this month. */
+    fun budgets(): Map<String, Long> = YearMonth.now().let { now ->
+        budgetList().filter { it.covers(now) }.associate { it.category to it.pence }
+    }
+
+    private fun month(s: String?): YearMonth? = s?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+
+    data class Import(val at: String, val kind: String, val account: String, val rows: Int, val added: Int)
+
+    fun imports(): List<Import> = db.rawQuery("SELECT at, kind, account, rows, added FROM imports ORDER BY id DESC LIMIT 50",
+        emptyArray<String>()).use { c ->
+        buildList { while (c.moveToNext()) add(Import(c.getString(0), c.getString(1), c.getString(2), c.getInt(3), c.getInt(4))) }
+    }
+
+    /** The latest transaction date per account, for statement reminders. */
+    fun lastDates(): Map<String, LocalDate> = db.rawQuery(
+        "SELECT account, MAX(date) FROM transactions WHERE source <> 'manual' GROUP BY account", emptyArray<String>())
+        .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), LocalDate.parse(c.getString(1))) } }
+
+    /** Remembers an account's balance before a statement starting on [date]; an earlier statement's wins. */
+    fun opening(account: String, date: LocalDate, pence: Long) {
+        db.execSQL("INSERT INTO openings (account, date, pence) VALUES (?, ?, ?) ON CONFLICT (account) " +
+            "DO UPDATE SET date = excluded.date, pence = excluded.pence WHERE excluded.date < openings.date",
+            arrayOf<Any>(account.take(40), date.toString(), pence))
+    }
+
+    fun openings(): List<app.moneytracker.core.Opening> =
+        db.rawQuery("SELECT account, date, pence FROM openings ORDER BY account", emptyArray<String>()).use { c ->
+            buildList { while (c.moveToNext()) add(app.moneytracker.core.Opening(c.getString(0), LocalDate.parse(c.getString(1)), c.getLong(2))) }
+        }
+
+    fun setting(key: String): String? = db.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key))
+        .use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+    fun setSetting(key: String, value: String?) {
+        if (value == null) db.execSQL("DELETE FROM settings WHERE key = ?", arrayOf<Any>(key))
+        else db.execSQL("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", arrayOf<Any>(key, value))
+    }
+
+    // ------------------------------------------------------------ changing
+
+    /** Returns how many rows were new. Importing the same or an overlapping statement again adds nothing. */
+    fun add(account: String, rows: List<Row>, kind: String): Int = transaction {
+        val ids = idsFor(account, rows)
+        var added = 0
+        db.execSQL("INSERT INTO imports (at, kind, account, rows, added) VALUES (?, ?, ?, ?, 0)",
+            arrayOf<Any>(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString(), kind, account, rows.size))
+        val importId = db.rawQuery("SELECT last_insert_rowid()", emptyArray<String>()).use { it.moveToFirst(); it.getLong(0) }
+        for ((r, id) in rows.zip(ids)) {
+            val description = mask(r.description)
+            val values = ContentValues().apply {
+                put("id", id); put("date", r.date.toString()); put("account", account); put("description", description)
+                put("pence", r.pence); put("category", Categories.OTHER); put("source", kind); put("import_id", importId)
+            }
+            if (db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE) != -1L) added++
+        }
+        db.execSQL("UPDATE imports SET added = ? WHERE id = ?", arrayOf<Any>(added, importId))
+        refresh()
+        retryBills() // a new statement may hold the payment a waiting bill needs
+        added
+    }
+
+    /** A payment you typed in yourself, such as cash. */
+    fun addManual(date: LocalDate, account: String, description: String, pence: Long, category: String, note: String): String =
+        transaction {
+            val id = sha("manual|${System.nanoTime()}|$description|$pence")
+            val values = ContentValues().apply {
+                put("id", id); put("date", date.toString()); put("account", account.ifBlank { "Cash" })
+                put("description", mask(description.ifBlank { category })); put("pence", pence); put("category", category)
+                put("note", mask(note)); put("manual", 1); put("source", "manual")
+            }
+            db.insertOrThrow("transactions", null, values)
+            ensureCategory(category)
+            id
+        }
+
+    /** Only payments you typed in can be deleted; statement rows would come back on the next import. */
+    fun deleteManual(id: String) = transaction {
+        // Only a payment typed in here is removed, and only then is the laptop told to forget it.
+        if (db.delete("transactions", "id = ? AND source = 'manual'", arrayOf(id)) > 0) {
+            db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
+            db.execSQL("INSERT OR IGNORE INTO deleted (id) VALUES (?)", arrayOf<Any>(id))
+        }
+    }
+
+    // ------------------------------------------------------------ bills and items
+
+    data class BillResult(val status: String, val note: String) // status: saved, already or review
+
+    data class Pending(val id: String, val draft: BillDraft, val note: String)
+
+    data class Candidate(val id: String, val date: String, val account: String, val description: String, val pence: Long)
+
+    fun itemsOf(transactionId: String): List<BillItem> =
+        db.rawQuery("SELECT name, quantity, pence, saved FROM items WHERE transaction_id = ? ORDER BY id", arrayOf(transactionId)).use { c ->
+            buildList { while (c.moveToNext()) add(BillItem(c.getString(0), c.getInt(1), c.getLong(2), c.getLong(3))) }
+        }
+
+    /** Ids of payments that have items, for showing a mark on them. */
+    fun withItems(): Set<String> = db.rawQuery("SELECT DISTINCT transaction_id FROM items", emptyArray<String>())
+        .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
+    fun setItems(transactionId: String, items: List<BillItem>) = transaction { replaceItems(transactionId, items) }
+
+    private fun replaceItems(transactionId: String, items: List<BillItem>) {
+        db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(transactionId))
+        for (i in items.take(100)) db.execSQL("INSERT INTO items (transaction_id, name, quantity, pence, saved) VALUES (?, ?, ?, ?, ?)",
+            arrayOf<Any>(transactionId, mask(i.name).take(60), i.quantity.coerceIn(1, 999), i.pence, i.saved.coerceAtLeast(0)))
+    }
+
+    /**
+     * Saves a bill against its payment only when there is no doubt: same shop, the bill's total paid
+     * from a day before to four days after, and exactly one such payment. Otherwise it waits for you
+     * to check, and is tried again after each import or sync. Paid by gift card: the laptop handles those.
+     */
+    fun saveBill(draft: BillDraft): BillResult = transaction {
+        // Nothing priced and no total: not a receipt. Keeping it would only leave an empty bill to check.
+        if (draft.items.isEmpty() && draft.total <= 0)
+            return@transaction BillResult("error", "No receipt could be read. Try again with the whole bill flat, in focus and well lit.")
+        val result = match(draft)
+        when {
+            result.status != "review" -> result
+            awaitable(draft, result.note) -> {
+                addAwaiting(draft)
+                BillResult("saved", if (draft.tender == "cash") "Added to your payments as cash."
+                    else "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported.")
+            }
+            else -> { keepBill(draft, result.note); result }
+        }
+    }
+
+    /**
+     * A bill that can stand as a payment until its statement comes: date, shop and total read, not paid
+     * by gift card (the laptop keeps gift cards), and not one where several bank payments fit (you choose).
+     */
+    private fun awaitable(b: BillDraft, note: String) = b.date.isNotEmpty() && b.shop.isNotBlank() && b.total > 0
+        && b.tender != "gift" && !note.startsWith("More than one") && runCatching { LocalDate.parse(b.date) }.isSuccess
+
+    /**
+     * The bill as a payment of its own, so the spending shows now. Paid in cash it is final; otherwise it
+     * is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
+     */
+    private fun addAwaiting(b: BillDraft) {
+        val id = sha("bill-payment|${b.shop}|${b.date}|${b.total}|${b.items.size}")
+        val values = ContentValues().apply {
+            put("id", id); put("date", LocalDate.parse(b.date).toString())
+            put("account", if (b.tender == "cash") "Cash" else AWAITING); put("description", mask(b.shop).take(300))
+            put("pence", -b.total); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
+        }
+        db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+        if (b.items.isNotEmpty()) replaceItems(id, b.items)
+        refresh()
+    }
+
+    /**
+     * Swaps each waiting payment for the bank's: same amount, paid from a day before to four days after,
+     * the shop's name in the bank's wording, and only one such payment. The bill's items and a category
+     * you chose move across; the waiting one is removed (and the laptop told), so nothing counts twice.
+     */
+    private fun resolveAwaiting(): Int {
+        var swapped = 0
+        val waiting = db.rawQuery("SELECT id, date, pence, description, category, manual, source FROM transactions WHERE account = ?",
+            arrayOf(AWAITING)).use { c ->
+            buildList { while (c.moveToNext()) add(listOf(c.getString(0), c.getString(1), c.getLong(2), c.getString(3), c.getString(4), c.getInt(5), c.getString(6))) }
+        }
+        for (p in waiting) {
+            val shop = (p[3] as String).lowercase(Locale.UK)
+            val word = shop.split(Regex("[ '&-]")).first().takeIf { it.length > 2 } ?: shop
+            val found = db.rawQuery("""SELECT id, manual, abs(julianday(date) - julianday(?)) AS gap,
+                    EXISTS (SELECT 1 FROM items i WHERE i.transaction_id = t.id) AS listed
+                FROM transactions t WHERE account NOT IN (?, 'Gift card', 'Cash') AND pence = ?
+                  AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(lower(description), ?) > 0 ORDER BY listed, gap""",
+                arrayOf(p[1] as String, AWAITING, (p[2] as Long).toString(), p[1] as String, word)).use { c ->
+                buildList { while (c.moveToNext()) add(listOf(c.getString(0), c.getInt(1), c.getDouble(2), c.getInt(3))) }
+            }
+            if (found.isEmpty()) continue
+            val best = found[0]
+            if (found.size > 1 && found[1][2] == best[2] && found[1][3] == best[3]) continue // two fit: left waiting
+            val real = best[0] as String
+            val id = p[0] as String
+            if (best[3] == 0) itemsOf(id).takeIf { it.isNotEmpty() }?.let { replaceItems(real, it) }
+            if (p[5] == 1 && best[1] == 0)
+                db.execSQL("UPDATE transactions SET category = ?, manual = 1 WHERE id = ?", arrayOf<Any>(p[4] as String, real))
+            db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
+            db.execSQL("DELETE FROM transactions WHERE id = ?", arrayOf<Any>(id))
+            if (p[6] == "manual") db.execSQL("INSERT OR IGNORE INTO deleted (id) VALUES (?)", arrayOf<Any>(id))
+            swapped++
+        }
+        return swapped
+    }
+
+    private fun match(b: BillDraft): BillResult {
+        if (b.date.isEmpty()) return BillResult("review", "The date could not be read.")
+        if (b.shop.isEmpty()) return BillResult("review", "The shop could not be read.")
+        if (b.items.isEmpty() || b.total <= 0) return BillResult("review", "No total could be read.")
+        val shop = b.shop.lowercase(Locale.UK)
+        val word = shop.split(Regex("[ '&-]")).first().takeIf { it.length > 2 } ?: shop
+        val notSpending = Categories.NOT_SPENDING.joinToString(",") { "'" + it.replace("'", "''") + "'" }
+        val found = db.rawQuery("""SELECT id, date, account, abs(julianday(date) - julianday(?)) AS gap,
+                (SELECT COALESCE(SUM(pence), -1) FROM items WHERE transaction_id = t.id) AS listed
+            FROM transactions t WHERE pence = ? AND category NOT IN ($notSpending) AND account <> 'Gift card'
+              AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(lower(description), ?) > 0 ORDER BY gap""",
+            arrayOf(b.date, (-b.total).toString(), b.date, word)).use { c ->
+            buildList { while (c.moveToNext()) add(listOf(c.getString(0), c.getString(1), c.getString(2), c.getDouble(3), c.getLong(4))) }
+        }
+        // A payment keeps the items it has unless this reading adds up better.
+        val open = found.filter { (it[4] as Long) < 0 || Math.abs((it[4] as Long) - b.total) > Math.abs(b.sum - b.total) }
+        if (open.isEmpty() && found.isNotEmpty()) return BillResult("already", "That payment already has this bill.")
+        if (open.size > 1 && open[0][3] == open[1][3]) return BillResult("review", "More than one payment of ${Money.format(b.total)} fits.")
+        if (open.isNotEmpty()) {
+            val p = open[0]
+            replaceItems(p[0] as String, b.items)
+            return BillResult("saved", "Matched to the ${p[2]} payment on ${p[1]}." +
+                if (b.sum == b.total) "" else " Check the items: they add up to ${Money.format(b.sum)}, not ${Money.format(b.total)}.")
+        }
+        if (b.tender == "gift") return BillResult("review", "Paid with a gift card. The laptop keeps gift cards; choose a payment here or read it there.")
+        return BillResult("review", "No payment of ${Money.format(b.total)} at ${b.shop} yet. It is tried again after each import or sync.")
+    }
+
+    private fun keepBill(b: BillDraft, note: String) {
+        val id = sha("bill|${b.shop}|${b.date}|${b.total}|" + b.items.joinToString("|") { "${it.name}:${it.pence}" })
+        val items = org.json.JSONArray(b.items.map { org.json.JSONObject().put("name", it.name).put("quantity", it.quantity)
+            .put("pence", it.pence).put("saved", it.saved) })
+        db.execSQL("INSERT OR REPLACE INTO bills (id, shop, date, total, tender, items, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any>(id, b.shop, b.date, b.total, b.tender, items.toString(), note))
+    }
+
+    fun pendingBills(): List<Pending> = db.rawQuery("SELECT id, shop, date, total, tender, items, note FROM bills ORDER BY date DESC",
+        emptyArray<String>()).use { c ->
+        buildList {
+            while (c.moveToNext()) {
+                val a = org.json.JSONArray(c.getString(5))
+                val items = (0 until a.length()).map { a.getJSONObject(it).let { o ->
+                    BillItem(o.getString("name"), o.getInt("quantity"), o.getLong("pence"), o.optLong("saved")) } }
+                add(Pending(c.getString(0), BillDraft(c.getString(1), c.getString(2), c.getLong(3), c.getString(4), items), c.getString(6)))
+            }
+        }
+    }
+
+    /** Waiting bills, tried again: a statement or sync may have brought their payment. */
+    fun retryBills(): Int = transaction {
+        var matched = resolveAwaiting()
+        for (p in pendingBills()) {
+            val r = match(p.draft)
+            if (r.status != "review") { db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(p.id)); matched++ }
+            // Bills left waiting by earlier versions become payments now, so their spending shows.
+            else if (awaitable(p.draft, r.note)) { addAwaiting(p.draft); db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(p.id)) }
+            else db.execSQL("UPDATE bills SET note = ? WHERE id = ?", arrayOf<Any>(r.note, p.id))
+        }
+        if (matched > 0) refresh()
+        matched
+    }
+
+    /** Payments a waiting bill might belong to, closest in amount and date first. */
+    fun candidatesFor(date: String, total: Long): List<Candidate> {
+        val day = runCatching { LocalDate.parse(date) }.getOrNull() ?: LocalDate.now()
+        return db.rawQuery("""SELECT id, date, account, description, pence FROM transactions
+            WHERE pence < 0 AND date BETWEEN ? AND ? ORDER BY abs(pence + ?), abs(julianday(date) - julianday(?)) LIMIT 15""",
+            arrayOf(day.minusDays(3).toString(), day.plusDays(7).toString(), total.toString(), day.toString())).use { c ->
+            buildList { while (c.moveToNext()) add(Candidate(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4))) }
+        }
+    }
+
+    /** You chose the payment (and perhaps corrected the items). */
+    fun attachBill(billId: String, transactionId: String, items: List<BillItem>) = transaction {
+        replaceItems(transactionId, items)
+        db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(billId))
+    }
+
+    fun dropBill(billId: String) = db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(billId))
+
+    // ------------------------------------------------------------ sync with the laptop
+
+    /** Everything the laptop should know: payments, hand-set categories, rules, budgets and deletions. */
+    fun syncPayload(): org.json.JSONObject {
+        val transactions = org.json.JSONArray()
+        db.rawQuery("SELECT id, date, account, description, pence, category, manual, source FROM transactions", emptyArray<String>())
+            .use { c ->
+                while (c.moveToNext()) transactions.put(org.json.JSONObject()
+                    .put("id", c.getString(0)).put("date", c.getString(1)).put("account", c.getString(2))
+                    .put("description", c.getString(3)).put("pence", c.getLong(4)).put("category", c.getString(5))
+                    .put("manual", c.getInt(6) == 1).put("source", c.getString(7)))
+            }
+        val deleted = org.json.JSONArray()
+        db.rawQuery("SELECT id FROM deleted", emptyArray<String>()).use { c -> while (c.moveToNext()) deleted.put(c.getString(0)) }
+        val items = org.json.JSONArray()
+        db.rawQuery("SELECT transaction_id, name, quantity, pence, saved FROM items ORDER BY transaction_id, id", emptyArray<String>())
+            .use { c ->
+                while (c.moveToNext()) items.put(org.json.JSONObject().put("transaction_id", c.getString(0)).put("name", c.getString(1))
+                    .put("quantity", c.getInt(2)).put("pence", c.getLong(3)).put("saved", c.getLong(4)))
+            }
+        // Every budget, removed ones too, with its months and when it changed; "budgets" is for laptops before 1.4.
+        val budgetList = org.json.JSONArray()
+        db.rawQuery("SELECT category, pence, first_month, last_month, recurring, changed FROM budgets", emptyArray<String>()).use { c ->
+            while (c.moveToNext()) budgetList.put(org.json.JSONObject().put("category", c.getString(0)).put("pence", c.getLong(1))
+                .put("first", c.getString(2) ?: org.json.JSONObject.NULL).put("last", c.getString(3) ?: org.json.JSONObject.NULL)
+                .put("recurring", c.getInt(4)).put("changed", c.getString(5)))
+        }
+        return org.json.JSONObject().put("transactions", transactions).put("rules", org.json.JSONObject(rules() as Map<*, *>))
+            .put("budgets", org.json.JSONObject(budgets() as Map<*, *>)).put("budgetList", budgetList)
+            .put("deleted", deleted).put("items", items).put("country", country.code)
+            .put("openings", org.json.JSONArray(openings().map {
+                org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
+            }))
+    }
+
+    data class Synced(val added: Int, val changed: Int, val sentAdded: Int, val conflicts: Int)
+
+    /**
+     * Takes the laptop's reply. The laptop has already merged this phone's data, keeping its own category
+     * where both were set by hand, so taking its hand-set categories makes the two agree.
+     */
+    fun mergeFromLaptop(reply: org.json.JSONObject): Synced = transaction {
+        val deleted = db.rawQuery("SELECT id FROM deleted", emptyArray<String>()).use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+        }
+        var added = 0
+        var changed = 0
+        val list = reply.getJSONArray("transactions")
+        for (i in 0 until list.length()) {
+            val t = list.getJSONObject(i)
+            val id = t.getString("id")
+            if (id in deleted || !Regex("[0-9a-f]{24}").matches(id)) continue
+            val manual = t.optBoolean("manual")
+            val category = t.getString("category")
+            val values = ContentValues().apply {
+                put("id", id); put("date", LocalDate.parse(t.getString("date")).toString()); put("account", t.getString("account").take(40))
+                put("description", mask(t.getString("description")).take(300)); put("pence", t.getLong("pence"))
+                put("category", if (manual) category else Categories.OTHER); put("manual", if (manual) 1 else 0); put("source", "laptop")
+            }
+            if (db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE) != -1L) {
+                added++
+                if (manual) ensureCategory(category)
+            } else if (manual) {
+                val mine = db.rawQuery("SELECT category, manual FROM transactions WHERE id = ?", arrayOf(id))
+                    .use { if (it.moveToFirst()) it.getString(0) to (it.getInt(1) == 1) else null }
+                if (mine != null && (mine.first != category || !mine.second)) {
+                    db.execSQL("UPDATE transactions SET category = ?, manual = 1 WHERE id = ?", arrayOf<Any>(category, id))
+                    ensureCategory(category)
+                    changed++
+                }
+            }
+        }
+        // The laptop's rules and budgets win where both have one.
+        reply.optJSONArray("rules")?.let { r ->
+            for (i in 0 until r.length()) r.getJSONObject(i).let {
+                db.execSQL("INSERT OR REPLACE INTO rules (keyword, category) VALUES (?, ?)", arrayOf<Any>(it.getString("keyword"), it.getString("category")))
+                ensureCategory(it.getString("category"))
+            }
+        }
+        // The laptop has merged this phone's budgets (the newer change wins), so its full list is the answer.
+        val budgetList = reply.optJSONArray("budgetList")
+        if (budgetList != null) {
+            db.execSQL("DELETE FROM budgets")
+            for (i in 0 until budgetList.length()) budgetList.getJSONObject(i).let {
+                fun text(key: String) = if (it.isNull(key)) null else it.optString(key).takeIf { s -> Regex("\\d{4}-\\d{2}").matches(s) }
+                db.execSQL("INSERT OR REPLACE INTO budgets (category, pence, first_month, last_month, recurring, changed) VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(it.getString("category"), it.getLong("pence").coerceAtLeast(0), text("first"), text("last"),
+                        it.optInt("recurring", 1), it.optString("changed", "")))
+            }
+        } else reply.optJSONArray("budgets")?.let { b ->
+            for (i in 0 until b.length()) b.getJSONObject(i).let {
+                db.execSQL("INSERT OR REPLACE INTO budgets (category, pence) VALUES (?, ?)", arrayOf<Any>(it.getString("category"), it.getLong("pence")))
+            }
+        }
+        // Opening balances: the laptop has merged this phone's, so the earlier one per account is in its list.
+        reply.optJSONArray("openings")?.let { list ->
+            for (i in 0 until list.length()) list.getJSONObject(i).let {
+                runCatching { opening(it.getString("account"), LocalDate.parse(it.getString("date")), it.getLong("pence")) }
+            }
+        }
+        // What was bought, per payment: the laptop's list wins where both have one.
+        reply.optJSONArray("items")?.let { list ->
+            val byPayment = linkedMapOf<String, MutableList<BillItem>>()
+            for (i in 0 until list.length()) list.getJSONObject(i).let {
+                byPayment.getOrPut(it.getString("transaction_id")) { mutableListOf() }
+                    .add(BillItem(it.getString("name"), it.optInt("quantity", 1), it.getLong("pence"), it.optLong("saved")))
+            }
+            val known = db.rawQuery("SELECT id FROM transactions", emptyArray<String>()).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+            for ((id, items) in byPayment) if (id in known && itemsOf(id) != items) replaceItems(id, items)
+        }
+        refresh()
+        retryBills() // the laptop may have sent the bank payment a waiting bill needs
+        setSetting("laptop.lastSync", LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES).toString())
+        Synced(added, changed, reply.optInt("added"), reply.optInt("conflicts"))
+    }
+
+    fun setNote(id: String, note: String) =
+        db.execSQL("UPDATE transactions SET note = ? WHERE id = ?", arrayOf<Any>(mask(note).take(200), id))
+
+    data class Moved(val category: String, val keyword: String, val others: Int)
+
+    /** With [similar], the payee's first words become a rule that moves matching payments now and later. */
+    fun setCategory(id: String, category: String, similar: Boolean): Moved = transaction {
+        val name = category.trim().replace(Regex("\\s+"), " ")
+        require(name.length in 2..40 && name.any { it.isLetterOrDigit() }) { "A category name needs 2 to 40 letters or numbers." }
+        val description = db.rawQuery("SELECT description FROM transactions WHERE id = ?", arrayOf(id))
+            .use { if (it.moveToFirst()) it.getString(0) else null } ?: throw IllegalArgumentException("Unknown transaction.")
+        ensureCategory(name)
+        db.execSQL("UPDATE transactions SET category = ?, manual = 1, paired = NULL WHERE id = ?", arrayOf<Any>(name, id))
+        val keyword = if (similar) Categories.keyOf(description) else ""
+        var others = 0
+        if (keyword.isNotEmpty()) {
+            db.execSQL("INSERT OR REPLACE INTO rules (keyword, category) VALUES (?, ?)", arrayOf<Any>(keyword, name))
+            // The rule is your latest word on these payments, so it also replaces earlier hand-set ones.
+            db.rawQuery("SELECT id, description FROM transactions WHERE id <> ?", arrayOf(id)).use { c ->
+                while (c.moveToNext()) if (c.getString(1).lowercase(Locale.UK).contains(keyword)) {
+                    db.execSQL("UPDATE transactions SET manual = 0 WHERE id = ?", arrayOf<Any>(c.getString(0)))
+                    others++
+                }
+            }
+        }
+        refresh()
+        Moved(name, keyword, others)
+    }
+
+    fun removeRule(keyword: String) = transaction {
+        db.execSQL("DELETE FROM rules WHERE keyword = ?", arrayOf<Any>(keyword))
+        refresh()
+    }
+
+    /** 0 removes it. A new budget has no end; changing one keeps the months it covers. */
+    fun setBudget(category: String, pence: Long) {
+        require(pence >= 0) { "A budget cannot be negative." }
+        val now = java.time.Instant.now().toString()
+        val running = budgetList().any { it.category == category && (it.covers(YearMonth.now()) || (it.first ?: YearMonth.now()) > YearMonth.now()) }
+        when {
+            pence == 0L -> if (running) db.execSQL(
+                "UPDATE budgets SET pence = 0, first_month = NULL, last_month = NULL, changed = ? WHERE category = ?", arrayOf<Any>(now, category))
+            running -> db.execSQL("UPDATE budgets SET pence = ?, changed = ? WHERE category = ?", arrayOf<Any>(pence, now, category))
+            else -> db.execSQL("INSERT OR REPLACE INTO budgets (category, pence, first_month, last_month, recurring, changed) "
+                + "VALUES (?, ?, NULL, NULL, 1, ?)", arrayOf<Any>(category, pence, now))
+        }
+    }
+
+    private fun ensureCategory(name: String) {
+        if (name !in Categories.all(country)) db.execSQL("INSERT OR IGNORE INTO categories (name) VALUES (?)", arrayOf<Any>(name))
+    }
+
+    /** Re-applies rules to every payment not set by hand, then pairs transfers between your accounts. */
+    private fun refresh() {
+        val rules = rules()
+        val all = db.rawQuery("SELECT id, date, account, description, pence, category, manual FROM transactions", emptyArray<String>())
+            .use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        val manual = c.getInt(6) == 1
+                        val category = if (manual) c.getString(5) else Categories.categorise(c.getString(3), c.getLong(4), rules, country)
+                        add(Txn(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4), category, manual))
+                    }
+                }
+            }
+        Transfers.match(all)
+        for (t in all) db.execSQL("UPDATE transactions SET category = ?, paired = ? WHERE id = ?",
+            arrayOf<Any?>(t.category, t.pairedWith, t.id))
+    }
+}

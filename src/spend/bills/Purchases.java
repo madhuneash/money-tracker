@@ -23,6 +23,8 @@ public final class Purchases {
         db.run("CREATE TABLE IF NOT EXISTS bills (receipt_id TEXT PRIMARY KEY, shop TEXT NOT NULL, "
                 + "date TEXT NOT NULL, total INTEGER NOT NULL, tender TEXT NOT NULL, note TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS product_names (key TEXT PRIMARY KEY, name TEXT NOT NULL)");
+        // Food types the owner set for a product (by its shown name), instead of those its words suggest
+        db.run("CREATE TABLE IF NOT EXISTS product_types (key TEXT PRIMARY KEY, types TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS product_checks (key TEXT PRIMARY KEY, name TEXT NOT NULL, "
                 + "status TEXT NOT NULL, chosen TEXT NOT NULL, suggestions TEXT NOT NULL)");
         // Money off each item; databases from before discounts were kept gain the column here.
@@ -178,18 +180,24 @@ public final class Purchases {
     /**
      * Each line of each bill, for questions such as "what chocolate did I buy at Lidl today": newest first.
      * A shop matches when its name contains any of shopWords; an item when any of itemWords is in its name,
-     * as shown or as read from the bill. Till short forms count too: "choc" matches "chocolate".
+     * as shown or as read from the bill. Till short forms count too: "choc" matches "chocolate". With food
+     * types, only items of any of those types (FoodTypes), and a count and spend for each type found.
      */
-    public Map<String, Object> billLines(LocalDate from, LocalDate to, List<String> shopWords, List<String> itemWords, int limit) {
+    public Map<String, Object> billLines(LocalDate from, LocalDate to, List<String> shopWords, List<String> itemWords,
+            List<String> typesWanted, int limit) {
         Map<String, String> renamed = new HashMap<>();
         for (var r : db.rows("SELECT key, name FROM product_names"))
             renamed.put((String) r.get("key"), (String) r.get("name"));
+        Map<String, List<String>> typesSet = typesSet();
         List<String> shopsWanted = shopWords.stream().map(Purchases::plain).filter(s -> !s.isEmpty()).toList();
         List<String> itemsWanted = itemWords.stream().map(Purchases::plain).filter(s -> !s.isEmpty()).toList();
+        List<String> types = FoodTypes.clean(typesWanted);
+        boolean other = typesWanted.stream().anyMatch(t -> t != null && t.strip().equalsIgnoreCase("other"));
         List<Map<String, Object>> lines = new ArrayList<>();
         long quantity = 0, pence = 0, saved = 0;
         int matched = 0;
         Set<String> bills = new HashSet<>();
+        Map<String, long[]> byType = new LinkedHashMap<>(); // lines, quantity, pence
         for (var r : db.rows("SELECT r.id, r.date, m.name AS shop, p.name, i.quantity, i.pence, i.saved, "
                 + "t.description AS payment, a.name AS account FROM receipt_items i "
                 + "JOIN receipts r ON r.id = i.receipt_id JOIN products p ON p.id = i.product_id "
@@ -201,18 +209,28 @@ public final class Purchases {
             String name = renamed.getOrDefault(plain(tidied), renamed.getOrDefault(plain(raw), tidied));
             if (!shopsWanted.isEmpty() && shopsWanted.stream().noneMatch(plain(shop)::contains)) continue;
             if (!itemsWanted.isEmpty() && itemsWanted.stream().noneMatch(w -> names(w, name) || names(w, raw))) continue;
+            List<String> itemTypes = typesOf(name, typesSet);
+            if ((!types.isEmpty() || other) && itemTypes.stream().noneMatch(types::contains)
+                    && !(other && itemTypes.isEmpty())) continue;
             long q = (Long) r.get("quantity"), p = (Long) r.get("pence"), s = (Long) r.get("saved");
             matched++;
             quantity += q;
             pence += p;
             saved += s;
             bills.add((String) r.get("id"));
+            for (String t : itemTypes.isEmpty() ? List.of("other") : itemTypes) {
+                long[] sum = byType.computeIfAbsent(t, k -> new long[3]);
+                sum[0]++;
+                sum[1] += q;
+                sum[2] += p;
+            }
             if (lines.size() >= limit) continue;
             Map<String, Object> line = new LinkedHashMap<>();
             line.put("date", r.get("date"));
             line.put("shop", shop);
             line.put("item", name);
             if (!plain(raw).equals(plain(name))) line.put("as_printed", raw);
+            line.put("types", itemTypes.isEmpty() ? List.of("other") : itemTypes);
             line.put("quantity", q);
             line.put("paid", store.money(p));
             if (q > 1) line.put("each", store.money(Math.round((double) p / q)));
@@ -220,8 +238,47 @@ public final class Purchases {
             if (r.get("payment") != null) line.put("payment", r.get("payment") + " (" + r.get("account") + ")");
             lines.add(line);
         }
+        List<Map<String, Object>> typeTotals = new ArrayList<>();
+        for (String t : sortedTypes(byType.keySet())) {
+            long[] sum = byType.get(t);
+            typeTotals.add(Store.map("type", t, "lines", sum[0], "quantity", sum[1], "paid", store.money(sum[2])));
+        }
         return Store.map("lines", lines, "lines_found", matched, "shown", lines.size(), "bills", bills.size(),
-                "total_quantity", quantity, "total_paid", store.money(pence), "total_money_off", store.money(saved));
+                "total_quantity", quantity, "total_paid", store.money(pence), "total_money_off", store.money(saved),
+                "by_type", typeTotals);
+    }
+
+    // ---------------------------------------------------------------- food types
+
+    /** The food types the owner set, by product key. */
+    private Map<String, List<String>> typesSet() {
+        Map<String, List<String>> out = new HashMap<>();
+        for (var r : db.rows("SELECT key, types FROM product_types")) {
+            String t = (String) r.get("types");
+            out.put((String) r.get("key"), t.isEmpty() ? List.of() : List.of(t.split(",")));
+        }
+        return out;
+    }
+
+    /** What the owner set for this product, or else what its words suggest. Empty: other. */
+    private static List<String> typesOf(String shownName, Map<String, List<String>> typesSet) {
+        List<String> set = typesSet.get(plain(shownName));
+        return set != null ? set : FoodTypes.of(shownName);
+    }
+
+    private static List<String> sortedTypes(Collection<String> types) {
+        List<String> out = new ArrayList<>(FoodTypes.ALL.stream().filter(types::contains).toList());
+        if (types.contains("other")) out.add("other");
+        return out;
+    }
+
+    /** Sets a product's food types; an empty list is "other". Null goes back to what its words suggest. */
+    public void setTypes(String shownName, List<String> types) {
+        String key = plain(shownName == null ? "" : shownName);
+        if (key.isEmpty()) throw new IllegalArgumentException("Which product?");
+        if (types == null) db.run("DELETE FROM product_types WHERE key = ?", key);
+        else db.run("INSERT OR REPLACE INTO product_types (key, types) VALUES (?, ?)", key,
+                String.join(",", FoodTypes.clean(types)));
     }
 
     /** Whether a searched word is in a product name: whole word, plural, or a till short form of it. */
@@ -273,29 +330,45 @@ public final class Purchases {
         }
     }
 
-    /** Items bought between two dates (inclusive), in all shops or only those named. */
-    public Map<String, Object> bought(LocalDate from, LocalDate to, Set<String> shops, String text) {
+    /** Items bought between two dates (inclusive), in all shops or only those named, of one food type or any. */
+    public Map<String, Object> bought(LocalDate from, LocalDate to, Set<String> shops, String text, String type) {
         String wanted = plain(text);
+        String typeWanted = type == null || type.isBlank() ? "" : type.strip().toLowerCase(Locale.UK);
+        if (!typeWanted.isEmpty() && !typeWanted.equals("other")) FoodTypes.clean(List.of(typeWanted));
+        Map<String, List<String>> typesSet = typesSet();
+        Map<String, List<String>> typesByProduct = new HashMap<>();
         Set<String> known = new TreeSet<>();
-        Map<String, Sum> byProduct = new HashMap<>(), byShop = new TreeMap<>();
+        Map<String, Sum> byProduct = new HashMap<>(), byShop = new TreeMap<>(), byType = new HashMap<>();
         Sum total = new Sum();
         for (Bought b : all()) {
             known.add(b.shop());
             if (b.date().compareTo(from.toString()) < 0 || b.date().compareTo(to.toString()) > 0) continue;
             if (!shops.isEmpty() && !shops.contains(b.shop())) continue;
             if (!plain(b.product()).contains(wanted)) continue;
+            List<String> types = typesByProduct.computeIfAbsent(b.product(), p -> {
+                List<String> t = typesOf(p, typesSet);
+                return t.isEmpty() ? List.of("other") : t;
+            });
+            for (String t : types) byType.computeIfAbsent(t, k -> new Sum()).add(b); // before the type filter
+            if (!typeWanted.isEmpty() && !types.contains(typeWanted)) continue;
             byProduct.computeIfAbsent(b.product(), k -> new Sum()).add(b);
             byShop.computeIfAbsent(b.shop(), k -> new Sum()).add(b);
             total.add(b);
         }
         List<Map<String, Object>> items = new ArrayList<>();
-        byProduct.forEach((name, sum) -> items.add(sum.view("name", name)));
+        byProduct.forEach((name, sum) -> {
+            Map<String, Object> item = sum.view("name", name);
+            item.put("types", typesByProduct.get(name));
+            items.add(item);
+        });
+        List<Map<String, Object>> typeTotals = new ArrayList<>();
+        for (String t : sortedTypes(byType.keySet())) typeTotals.add(byType.get(t).view("type", t));
         items.sort(Comparator.comparing((Map<String, Object> m) -> (Long) m.get("pence")).reversed()
                 .thenComparing(m -> (String) m.get("name")));
         return Store.map("from", from.toString(), "to", to.toString(), "allShops", new ArrayList<>(known), "alike", alike(),
                 "items", items, "shops", byShop.entrySet().stream()
                         .map(e -> e.getValue().view("name", e.getKey())).toList(),
-                "pence", total.pence, "saved", total.saved, "bills", total.bills.size());
+                "pence", total.pence, "saved", total.saved, "bills", total.bills.size(), "types", typeTotals, "type", typeWanted);
     }
 
     /** One product through a year, month by month, plus its totals for every year. */
@@ -319,7 +392,9 @@ public final class Purchases {
             monthly.add(months[m].view("month", String.format(Locale.UK, "%d-%02d", year, m + 1)));
         return Store.map("name", name, "year", year, "months", monthly, "total", total.view("year", String.valueOf(year)),
                 "years", years.entrySet().stream().map(e -> e.getValue().view("year", e.getKey())).toList(),
-                "shops", shops.entrySet().stream().map(e -> e.getValue().view("name", e.getKey())).toList());
+                "shops", shops.entrySet().stream().map(e -> e.getValue().view("name", e.getKey())).toList(),
+                "types", typesOf(name, typesSet()), "typesSetByYou", typesSet().containsKey(plain(name)),
+                "typesSuggested", FoodTypes.of(name));
     }
 
     // ---------------------------------------------------------------- online identification
@@ -354,7 +429,7 @@ public final class Purchases {
     }
 
     /** Plurals count as the same word. */
-    private static String single(String word) {
+    static String single(String word) {
         if (word.endsWith("ies") && word.length() > 4) return word.substring(0, word.length() - 3) + "y";
         if (word.endsWith("oes")) return word.substring(0, word.length() - 2);
         return word.endsWith("s") && word.length() > 3 ? word.substring(0, word.length() - 1) : word;
@@ -442,5 +517,8 @@ public final class Purchases {
             if (plain((String) r.get("name")).equals(plain(from)))
                 db.run("UPDATE product_names SET name = ? WHERE key = ?", target, r.get("key"));
         db.run("INSERT OR REPLACE INTO product_names (key, name) VALUES (?, ?)", plain(from), target);
+        // Food types you set follow the new name, unless it already has its own
+        db.run("INSERT OR IGNORE INTO product_types (key, types) SELECT ?, types FROM product_types WHERE key = ?",
+                plain(target), plain(from));
     }
 }

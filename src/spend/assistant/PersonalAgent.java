@@ -190,7 +190,7 @@ public final class PersonalAgent {
                         "capabilities", Map.of("tools", Map.of()),
                         "serverInfo", Map.of("name", "money-tracker", "version", "1"),
                         "instructions", "Access to the owner's Money tracker (UK bank spending, in pounds). "
-                                + "Use these tools for any question about spending, bills, income, savings, payees, budgets or the items on bills (list_bill_items). "
+                                + "Use these tools for any question about spending, bills, income, savings, payees, budgets or the items on bills (list_bill_items, which also finds kinds of food such as protein, greens or drinks). "
                                 + "Amounts are worked out by the tools; never estimate them yourself. "
                                 + "Bank data cannot be changed. Budgets can: add, update, extend or remove one only when the owner asks. "
                                 + "When adding a budget, ask whether it repeats every month unless the owner already said. "
@@ -232,6 +232,15 @@ public final class PersonalAgent {
             "direction", Store.map("type", "string", "enum", List.of(SPENT, RECEIVED),
                     "description", "spent (default): spending, without transfers, gift card purchases or (UK) money sent to India unless those categories are asked for. received: income."));
 
+    /** Every tool takes a country: the UK by default, or India. Their money is never added together.
+     *  Declared before TOOLS, which uses it: static fields are set in order, and a later one would still be null. */
+    private static final Map<String, Object> COUNTRY = Store.map("type", "string", "enum", List.of("uk", "in"),
+            "description", "uk (default): UK accounts, in pounds. in: Indian accounts, in rupees. Each country is separate; "
+                    + "never add their amounts together.");
+
+    private static final List<String> FOOD_TYPES = java.util.stream.Stream.concat(
+            spend.bills.FoodTypes.ALL.stream(), java.util.stream.Stream.of("other")).toList();
+
     public static final List<Object> TOOLS = List.of(
             tool("list_categories", "Category names, accounts, and the dates each account is imported from and to. Call first when unsure of names.",
                     Map.of()),
@@ -242,14 +251,23 @@ public final class PersonalAgent {
                     with(with(FILTERS, "limit", Store.map("type", "integer", "description", "1 to 50, default 20")),
                             "sort", Store.map("type", "string", "enum", List.of("largest", "newest"), "description", "Default largest."))),
             tool("list_bill_items", "What was bought, line by line, from the owner's bills and receipts: item name, quantity, "
-                            + "price paid, price each and money off, with the shop and date (newest first). Use for questions such as "
-                            + "\"what chocolate did I buy at Lidl today\" or \"how much milk this month\". Bank payments alone have no items; "
-                            + "only bills the owner added do. The reply gives today's date.",
+                            + "price paid, price each and money off, with the shop and date (newest first), and each item's food types. "
+                            + "Use for questions such as \"what chocolate did I buy at Lidl today\" or \"how much milk this month\". "
+                            + "For a kind of food use types, not items: \"how much protein did I buy last month\" is types [\"protein\"] "
+                            + "(meat, fish and eggs), \"greens\" is leafy greens, \"drinks\" is milk, juice and other drinks; by_type "
+                            + "gives the count and spend for each type. Answer with those items, their quantities and spend: food types "
+                            + "are kinds of food, not nutrient amounts, so never give grams of protein or calories. "
+                            + "Bank payments alone have no items; only bills the owner added do. The reply gives today's date. "
+                            + "Item words go in items (not words or query).",
                     Store.map("from", prop("string", "First day, YYYY-MM-DD. Omit for all bills."),
                             "to", prop("string", "Last day, YYYY-MM-DD. For one day, give the same date as from."),
                             "shops", list("Only these shops, by any word of their name, e.g. [\"lidl\"]."),
                             "items", list("Only items whose name contains any of these words, e.g. [\"chocolate\"]. "
                                     + "Till short forms are matched too (\"choc\"). Omit for every item."),
+                            "types", Store.map("type", "array", "items", Store.map("type", "string", "enum", FOOD_TYPES),
+                                    "description", "Only items of any of these food types. protein: meat, fish and eggs. greens: "
+                                            + "leafy greens (also vegetables). vegetables include beans; dairy includes milk and tofu; "
+                                            + "drinks include milk; grains include rice, flour, pasta and lentils; other: not recognised."),
                             "limit", Store.map("type", "integer", "description", "Lines to show, 1 to 100, default 50. Totals always cover every match."))),
             tool("month_summary", "Income, spending, (UK) money sent to India and the largest categories for one month.",
                     Map.of("month", prop("string", "YYYY-MM"))),
@@ -320,7 +338,8 @@ public final class PersonalAgent {
                 int limit = a.get("limit") == null ? 50 : (int) Math.max(1, Math.min(100, whole(a.get("limit"), "limit")));
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("today", LocalDate.now().toString());
-                out.putAll(store().billLines(date(a, "from"), date(a, "to"), strings(a, "shops"), strings(a, "items"), limit));
+                out.putAll(store().billLines(date(a, "from"), date(a, "to"), strings(a, "shops"), strings(a, "items"),
+                        strings(a, "types"), limit));
                 if ((Integer) out.get("lines_found") == 0)
                     out.put("note", "No bill lines match. Only bills the owner has added have items; try fewer words or a wider date range.");
                 yield out;
@@ -470,11 +489,6 @@ public final class PersonalAgent {
             return true;
         }
     }
-
-    /** Every tool takes a country: the UK by default, or India. Their money is never added together. */
-    private static final Map<String, Object> COUNTRY = Store.map("type", "string", "enum", List.of("uk", "in"),
-            "description", "uk (default): UK accounts, in pounds. in: Indian accounts, in rupees. Each country is separate; "
-                    + "never add their amounts together.");
 
     private static Map<String, Object> withCountry(Map<String, Object> properties) {
         Map<String, Object> out = new LinkedHashMap<>(properties);

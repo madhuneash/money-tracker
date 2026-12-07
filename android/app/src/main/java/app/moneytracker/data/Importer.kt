@@ -1,0 +1,146 @@
+package app.moneytracker.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import app.moneytracker.Session
+import app.moneytracker.core.Country
+import app.moneytracker.core.Csv
+import app.moneytracker.core.Statements
+import app.moneytracker.core.Unreadable
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
+import kotlin.math.abs
+
+/**
+ * Reads a statement you picked, entirely in memory. The file is never copied, cached or kept, and the
+ * app keeps no permission to open it again. Only the transactions read from it are stored: the file,
+ * its password, and the name, address and account number printed on it are dropped once it is read.
+ */
+class Importer(private val context: Context) {
+    /** [needsPassword]: the statement is locked (or the password given did not open it); ask and try again. */
+    data class Result(val name: String, val account: String?, val read: Int, val added: Int, val error: String?,
+                      val needsPassword: Boolean = false, val country: Country? = null)
+
+    /**
+     * A statement goes to its bank's country, whichever country is on screen; a CSV goes to the one on
+     * screen. [password] opens a locked statement and is used for this read only.
+     */
+    fun import(session: Session, uri: Uri, csvAccount: String?, password: String? = null): Result {
+        val name = displayName(uri)
+        var bytes: ByteArray? = null
+        return try {
+            bytes = read(uri)
+            if (isPdf(bytes)) {
+                val pdf = bytes
+                val text = text(pdf, markPaidIn = false, password)
+                if (text.isBlank()) throw Unreadable("No text found. This PDF may be a scanned image.")
+                val statement = Statements.read(text) { text(pdf, markPaidIn = true, password) }
+                val added = session.withRepo(statement.country) { r ->
+                    statement.opening?.let { o -> statement.rows.minOfOrNull { it.date }?.let { r.opening(statement.account, it, o) } }
+                    r.add(statement.account, statement.rows, "statement")
+                }
+                Result(name, statement.account, statement.rows.size, added, null, country = statement.country)
+            } else {
+                val account = csvAccount ?: throw Unreadable("Choose which account this CSV is from.")
+                val repo = session.repo ?: throw Unreadable("The app is locked.")
+                val rows = Csv.parse(String(bytes, Charsets.UTF_8))
+                Result(name, account, rows.size, repo.add(account, rows, "csv"), null, country = repo.country)
+            }
+        } catch (e: Unreadable) {
+            Result(name, null, 0, 0, e.message)
+        } catch (e: InvalidPasswordException) {
+            Result(name, null, 0, 0, if (password.isNullOrEmpty()) "This statement has a password."
+                else "That password did not open it.", needsPassword = true)
+        } catch (e: java.io.IOException) {
+            Result(name, null, 0, 0, "This file is empty or could not be read.")
+        } catch (e: IllegalArgumentException) {
+            Result(name, null, 0, 0, e.message ?: "This file could not be read.")
+        } finally {
+            bytes?.fill(0) // the statement does not linger in memory either
+        }
+    }
+
+    fun isPdfUri(uri: Uri): Boolean = context.contentResolver.getType(uri) == "application/pdf" ||
+        displayName(uri).lowercase().endsWith(".pdf")
+
+    private fun read(uri: Uri): ByteArray {
+        context.contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "This file could not be opened." }
+            val bytes = input.readNBytesCompat(MAX + 1)
+            if (bytes.size > MAX) throw Unreadable("This file is larger than 15 MB.")
+            return bytes
+        }
+    }
+
+    private fun displayName(uri: Uri): String = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
+
+    private fun isPdf(b: ByteArray) = b.size > 4 && String(b, 0, minOf(b.size, 1024), Charsets.ISO_8859_1).contains("%PDF-")
+
+    /** Like the laptop: with [markPaidIn], amounts printed under "Paid in" are followed by a marker. */
+    private fun text(pdf: ByteArray, markPaidIn: Boolean, password: String?): String {
+        PDFBoxResourceLoader.init(context)
+        // Main memory only: PDFBox would otherwise spill large files to a temporary file.
+        PDDocument.load(pdf, password ?: "", null, null, MemoryUsageSetting.setupMainMemoryOnly()).use { document ->
+            val stripper = if (markPaidIn) PaidInStripper() else PDFTextStripper()
+            stripper.sortByPosition = true
+            return stripper.getText(document)
+        }
+    }
+
+    private class PaidInStripper : PDFTextStripper() {
+        private var out = -1f; private var inn = -1f; private var balance = -1f; private var paidX = 0f; private var paidY = -1f
+
+        override fun writeString(chunk: String, at: List<TextPosition>) {
+            val word = StringBuilder()
+            var start = 0f
+            var end = 0f
+            for (p in at) {
+                if (p.unicode.isBlank()) {
+                    endWord(word, start, end, at[0].yDirAdj)
+                    super.writeString(p.unicode)
+                    continue
+                }
+                if (word.isEmpty()) start = p.xDirAdj
+                end = p.xDirAdj + p.widthDirAdj
+                word.append(p.unicode)
+            }
+            endWord(word, start, end, at[0].yDirAdj)
+        }
+
+        private fun endWord(text: StringBuilder, start: Float, end: Float, y: Float) {
+            if (text.isEmpty()) return
+            val w = text.toString()
+            text.setLength(0)
+            if (w == "Paid") { paidX = start; paidY = y }
+            if (w.endsWith("out") && abs(y - paidY) < 3) out = (paidX + end) / 2
+            if (w.endsWith("in") && abs(y - paidY) < 3) inn = (paidX + end) / 2
+            if (w.endsWith("Balance") && abs(y - paidY) < 3) balance = (start + end) / 2
+            super.writeString(w)
+            val centre = (start + end) / 2
+            if (out >= 0 && inn > out && balance > inn && w.matches(Regex("[\\d,]+\\.\\d\\d")) &&
+                centre > (out + inn) / 2 && centre < (inn + balance) / 2) super.writeString(Statements.PAID_IN)
+        }
+    }
+
+    private companion object {
+        const val MAX = 15 * 1024 * 1024
+    }
+}
+
+private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    while (out.size() < limit) {
+        val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    buffer.fill(0)
+    return out.toByteArray()
+}
