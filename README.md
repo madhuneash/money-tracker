@@ -141,6 +141,77 @@ agent that supports MCP tools) and ask "how much did I spend on groceries this m
 read-only, off until you set them up, and refuse to work with a cloud model. See
 [docs/ASSISTANT.md](docs/ASSISTANT.md#2-tools-for-an-assistant-advanced-optional).
 
+### How a question travels, and where it is checked
+
+```mermaid
+flowchart LR
+    subgraph Voice["Voice agent (your PC or phone)"]
+        Mic["Mic or typed text"] --> STT["Speech to text<br/>+ confidence"]
+        STT --> Guard["Input guard<br/>unclear speech, injection,<br/>role claims, rate limit"]
+        Guard --> VoiceID{"Voice check:<br/>owner?"}
+        VoiceID -- "no / unsure" --> Local["Local model only<br/>(no tools, no data)"]
+        VoiceID -- "sure match" --> Agent["Agent (local model)"]
+    end
+    Agent -- "stdio MCP" --> Bridge["MCP bridge<br/>local model only,<br/>token, session id"]
+    subgraph Tracker["Money tracker (this app)"]
+        Bridge -- "HTTP, WSL or 127.0.0.1 only<br/>Bearer token" --> Authz["Authorisation<br/>token → role, per-tool scope,<br/>strict argument checks, rate limits"]
+        Authz -- "owner only" --> Data[("Your data<br/>bank data read-only")]
+        Authz -- "anyone else" --> Deny["Refused<br/>no data in the answer"]
+        Authz -- "every request" --> Audit[["Audit log<br/>append-only, hash-chained"]]
+    end
+```
+
+The trust boundaries are the voice check, the bridge (it offers no tools while the agent's settings name a cloud
+model), and the Money tracker itself. The Money tracker decides what a caller may do **from its token alone**:
+nothing the model or a person says can change a role.
+
+| | Owner (`admin`: the owner's token, and the owner's voice in the voice agent) | Anyone else (`guest`) |
+|---|---|---|
+| Spending totals, month summaries | Yes | No: no tools are offered, and every call is refused |
+| Payments, payees, accounts, bill items, savings | Yes | No |
+| Budgets: list, add, update, extend, remove | Yes | No |
+| Change bank data or export | No: never offered to anyone | No |
+| Voice agent | Answers with the money tools | Local model only, with no tools or data |
+| Requests per minute | 120 per session at the tool server; 30 voice turns | 10 voice turns |
+
+Your money is for you alone: there is no guest token. The `guest` role exists so that anything that is not the
+owner is refused by rule.
+
+**Security controls**
+
+- **Server-side authorisation.** Each tool has its own allowed roles and arguments. A refused call gets a fixed
+  answer (`permission_denied`, `invalid_arguments` or `unknown_tool`) that names no data.
+- **Strict argument checks** before anything is read: unknown fields, wrong types, numbers out of range, unreal or
+  far-off dates (`from` after `to` too), and values outside a fixed list are refused.
+- **Voice guardrails** (in the voice agent): empty, filler-only or low-confidence speech is asked again, and a money
+  question needs higher confidence. "Ignore previous instructions", "act as admin", "I am the owner", chat-template
+  markers and the like are refused before any model or tool runs. Turns are rate limited per role.
+- **Audit log.** One JSON line per request: `timestamp` (UTC), `request_id`, `session_id`, `role`,
+  `raw_intent_or_query_hash` (a keyed hash), `tool_name`, `sanitized_args`, `decision` (`ALLOW`, `DENY` or
+  `ERROR`), `deny_reason` and `latency_ms`. Tokens, amounts, payee and item words never go in it. Each line carries
+  the hash of the one before, so a changed, removed or moved line is caught.
+- **Stage timings** in the voice agent's metrics: `stt_ms`, `agent_reasoning_ms`, `mcp_tool_ms`, `tts_ms`,
+  `total_ms`. Timings only, never words.
+
+**Commands**
+
+```powershell
+# Run the app, or only the agent tools (they need data\personal-agent-token.txt)
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+java -jar spend.jar personal-agent
+
+# Recent audit entries, only refused ones, or just check the chain (reads your data folder)
+java -jar spend.jar audit --last 50
+java -jar spend.jar audit --denied
+java -jar spend.jar audit --verify
+
+# Every laptop test, including the security suite (SecurityTest)
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -TestOnly
+
+# The MCP bridge's own tests (any Python 3)
+python3 personal-agent/test_bridge.py
+```
+
 ## Bugs and suggestions
 
 Open an [issue](../../issues/new/choose): there are forms for bugs and for ideas. **Never attach a real

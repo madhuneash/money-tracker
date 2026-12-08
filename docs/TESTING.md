@@ -19,6 +19,7 @@ on-device part, for the quickest full check.
 |---|---|---|
 | **SpendTest** | `test/spend/SpendTest.java` | Reading statements and CSVs, categories, transfers, bills and bill matching (including "Awaiting statement"), gift cards, budgets, savings, sync, assistant tools, phone link |
 | **ApiTest** | `test/spend/ApiTest.java` | Every action the dashboard can send, including bad requests |
+| **SecurityTest** | `test/spend/SecurityTest.java` | The personal agent's tool server: owner-only access from the token (anyone else refused), refused tools and arguments, prompt-injection strings, strict argument checks (dates, limits, types, unknown fields), rate limits, and an audit log that is complete, hash-chained and free of tokens, amounts and words |
 | **WebTest** | `test/spend/WebTest.java` | The dashboard clicked through in Microsoft Edge without a window: every page, month arrows, theme, search, categories, budgets, CSV import, questions, phone-size layout, screen-reader labels, and no errors in the console |
 | **ContractTest** + phone **SharedFixtureTest** | `test/spend`, `android/app/src/test` | Both apps read `test/fixtures/shared.csv` to the same ids, amounts, masking and categories, so syncing never counts a payment twice |
 | **Phone logic** | `android/app/src/test` | Statements, bills, keypad sums, filters, finding the laptop |

@@ -22,7 +22,7 @@ function Step($name, [scriptblock] $work) {
 }
 
 # ---- laptop: core, shared contract, web API, and the page in a real browser
-Step 'Laptop (SpendTest, ContractTest, ApiTest, WebTest)' { .\build.ps1 -TestOnly }
+Step 'Laptop (SpendTest, ContractTest, ApiTest, WebTest, SecurityTest)' { .\build.ps1 -TestOnly }
 
 # ---- phone: logic tests on the laptop's Java, including the shared contract
 $env:JAVA_HOME = "$env:ProgramFiles\Android\Android Studio\jbr"
