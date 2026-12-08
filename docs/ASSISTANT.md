@@ -81,6 +81,13 @@ model that runs on your own computer.
   (port `personal-agent.port`, 8431 by default), and every request must carry the token.
 - **Rate-limited**, with request size limits.
 - **Bank data is read-only.** The tools can change budgets only.
+- **Owner only, checked by the Money tracker.** Only the owner's token is accepted, and it gives every tool. There
+  is no guest access: any other role sees no tools and every call is refused, whatever the request says. Every
+  call's arguments are checked first (unknown fields, types, ranges, dates, fixed choices), and a
+  refusal names no data. The rules are in `src/spend/assistant/AgentPolicy.java`.
+- **Audited.** Every request is added to `data\audit\personal-agent-audit.jsonl`: time, request and session id,
+  role, tool, the arguments' shape (no words or amounts), the decision and how long it took. Each line is chained
+  to the one before by its hash. See it with `java -jar spend.jar audit` (`--denied`, `--last N`, `--verify`).
 - **Local model only.** The bridge (`personal-agent/money_tracker_bridge.py`) refuses to offer any tools while the
   assistant's config names a cloud model service. This catches mistakes, not someone determined: it reads
   the setting names configs commonly use (`provider`, `model`, `base_url`), so point `AGENT_CONFIG` at the
@@ -124,4 +131,6 @@ uses the Windows text reader); the assistant tools themselves do not need it.
 
 The tools and their descriptions are in `src/spend/assistant/PersonalAgent.java` (the `TOOLS` list, and `call()` for what each does). The text that
 tells the assistant how to use them is in the same file. Keep any new tool read-only unless there is a
-good reason, and declare tools that change data with `change(...)` rather than `tool(...)`.
+good reason, and declare tools that change data with `change(...)` rather than `tool(...)`. Give every new tool
+its roles and arguments in `AgentPolicy.java` too: a tool missing there is refused as unknown, for everyone.
+`test/spend/SecurityTest.java` checks the roles, argument checks and audit log.
