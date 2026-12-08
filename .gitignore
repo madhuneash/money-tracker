@@ -30,3 +30,8 @@ mapping*.txt
 .idea/
 .vscode/
 *.iml
+
+# ---- Environment files: only the example is shared
+.env
+.env.*
+!.env.example

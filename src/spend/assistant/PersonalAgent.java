@@ -1,6 +1,7 @@
 package spend.assistant;
 
 import spend.*;
+import spend.assistant.AgentPolicy.Role;
 import spend.money.*;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -40,8 +41,12 @@ public final class PersonalAgent {
     /** The country a tool call is answering for; each country's money is its own database. */
     private static final ScopedValue<Store> CURRENT = ScopedValue.newInstance();
 
+    /** Requests a minute, per session and in all. */
+    static final int PER_SESSION_PER_MINUTE = 120, ALL_PER_MINUTE = 240;
+
     private final Map<Country, Store> stores;
     private final String token;
+    private final AuditLog audit;
     private final Map<String, Deque<Long>> recent = new ConcurrentHashMap<>();
 
     public PersonalAgent(Store store, String token) {
@@ -49,8 +54,14 @@ public final class PersonalAgent {
     }
 
     public PersonalAgent(Map<Country, Store> stores, String token) {
+        this(stores, token, AuditLog.NONE);
+    }
+
+    /** Only the owner's token is accepted: the tools are the owner's alone, so there is no guest access. */
+    public PersonalAgent(Map<Country, Store> stores, String token, AuditLog audit) {
         this.stores = stores;
         this.token = token;
+        this.audit = audit;
     }
 
     private static Store store() {
@@ -71,7 +82,7 @@ public final class PersonalAgent {
             try {
                 String token = token(dataDir);
                 if (token == null) return;
-                PersonalAgent agent = new PersonalAgent(stores, token);
+                PersonalAgent agent = new PersonalAgent(stores, token, new AuditLog(AuditLog.in(dataDir), token));
                 while (true) {
                     InetAddress where = listenAddress(LISTEN);
                     if (where != null) {
@@ -141,9 +152,23 @@ public final class PersonalAgent {
         return server;
     }
 
+    /** The owner's role for the owner's token, or null for no or a wrong token. Compared in constant time. */
+    Role role(String authorization) {
+        byte[] auth = (authorization == null ? "" : authorization).getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(auth, ("Bearer " + token).getBytes(StandardCharsets.UTF_8)) ? Role.ADMIN : null;
+    }
+
+    /** The agent's own conversation id (X-Agent-Session), kept only if it is a plain short id. */
+    static String session(String header) {
+        return header != null && header.matches("[A-Za-z0-9._:-]{1,64}") ? header : "none";
+    }
+
     private void handle(HttpExchange x) throws IOException {
-        String auth = Optional.ofNullable(x.getRequestHeaders().getFirst("Authorization")).orElse("");
-        if (!MessageDigest.isEqual(auth.getBytes(StandardCharsets.UTF_8), ("Bearer " + token).getBytes(StandardCharsets.UTF_8))) {
+        long t0 = System.nanoTime();
+        String session = session(x.getRequestHeaders().getFirst("X-Agent-Session"));
+        Role role = role(x.getRequestHeaders().getFirst("Authorization"));
+        if (role == null) {
+            audit.record(UUID.randomUUID().toString(), session, "unknown", null, "http", Map.of(), "DENY", "bad_token", ms(t0));
             send(x, 401, Map.of("error", "Not allowed."));
             return;
         }
@@ -151,16 +176,18 @@ public final class PersonalAgent {
             send(x, 405, Map.of("error", "Use POST /mcp."));
             return;
         }
-        if (!limit()) {
+        if (!limit(role, session)) {
+            audit.record(UUID.randomUUID().toString(), session, role.label(), null, "http", Map.of(), "DENY", "rate_limited", ms(t0));
             send(x, 429, Map.of("error", "Too many requests."));
             return;
         }
         byte[] bytes = x.getRequestBody().readNBytes(MAX_BODY + 1);
         if (bytes.length > MAX_BODY) {
+            audit.record(UUID.randomUUID().toString(), session, role.label(), null, "http", Map.of(), "DENY", "too_large", ms(t0));
             send(x, 413, Map.of("error", "Too large."));
             return;
         }
-        Object reply = rpc(Json.parse(new String(bytes, StandardCharsets.UTF_8)));
+        Object reply = rpc(Json.parse(new String(bytes, StandardCharsets.UTF_8)), role, session);
         if (reply == null) {
             x.sendResponseHeaders(202, -1); // a notification: nothing to answer
             return;
@@ -168,28 +195,39 @@ public final class PersonalAgent {
         send(x, 200, reply);
     }
 
-    /** One JSON-RPC message (or a batch); null for notifications. */
+    /** One JSON-RPC message (or a batch) from the owner; null for notifications. */
     public Object rpc(Object message) {
+        return rpc(message, Role.ADMIN, "local");
+    }
+
+    /** One JSON-RPC message (or a batch) from a caller whose role came from its token; null for notifications. */
+    public Object rpc(Object message, Role role, String session) {
         if (message instanceof List<?> batch) {
             List<Object> out = new ArrayList<>();
             for (Object m : batch) {
-                Object r = rpc(m);
+                Object r = rpc(m, role, session);
                 if (r != null) out.add(r);
             }
             return out.isEmpty() ? null : out;
         }
-        if (!(message instanceof Map<?, ?> m) || !(m.get("method") instanceof String method))
+        long t0 = System.nanoTime();
+        String requestId = UUID.randomUUID().toString();
+        if (!(message instanceof Map<?, ?> m) || !(m.get("method") instanceof String method)) {
+            audit.record(requestId, session, role.label(), null, "invalid", Map.of(), "DENY", "invalid_request", ms(t0));
             return error(null, -32600, "Invalid request");
+        }
         Object id = m.get("id");
         if (id == null) return null;
         Map<?, ?> params = m.get("params") instanceof Map<?, ?> p ? p : Map.of();
+        if (method.equals("tools/call")) return toolCall(id, params, role, session, requestId, t0);
+        Object reply;
         try {
-            return switch (method) {
+            reply = switch (method) {
                 case "initialize" -> result(id, Store.map(
                         "protocolVersion", params.get("protocolVersion") instanceof String v ? v : "2025-06-18",
                         "capabilities", Map.of("tools", Map.of()),
                         "serverInfo", Map.of("name", "money-tracker", "version", "1"),
-                        "instructions", "Access to the owner's Money tracker (UK bank spending, in pounds). "
+                        "instructions", role != Role.ADMIN ? NOT_OWNER : "Access to the owner's Money tracker (UK bank spending, in pounds). "
                                 + "Use these tools for any question about spending, bills, income, savings, payees, budgets or the items on bills (list_bill_items, which also finds kinds of food such as protein, greens or drinks). "
                                 + "Amounts are worked out by the tools; never estimate them yourself. "
                                 + "Bank data cannot be changed. Budgets can: add, update, extend or remove one only when the owner asks. "
@@ -197,26 +235,56 @@ public final class PersonalAgent {
                                 + "Replies may carry budget_notices: tell the owner about them once in the conversation, "
                                 + "and for a budget that is ending, ask whether to extend it; extend only if they say yes."));
                 case "ping" -> result(id, Map.of());
-                case "tools/list" -> result(id, Map.of("tools", TOOLS));
-                case "tools/call" -> {
-                    String name = params.get("name") instanceof String n ? n : "";
-                    Map<?, ?> args = params.get("arguments") instanceof Map<?, ?> a ? a : Map.of();
-                    try {
-                        yield result(id, Map.of("content", List.of(Map.of("type", "text", "text", Json.write(answer(name, args)))),
-                                "isError", false));
-                    } catch (IllegalArgumentException | java.time.DateTimeException e) {
-                        yield result(id, Map.of("content", List.of(Map.of("type", "text", "text", "Error: " + e.getMessage())),
-                                "isError", true));
-                    } catch (IOException e) {
-                        yield result(id, Map.of("content", List.of(Map.of("type", "text", "text",
-                                "Error: the change could not be saved; nothing was changed.")), "isError", true));
-                    }
-                }
-                default -> error(id, -32601, "Method not found: " + method);
+                case "tools/list" -> result(id, Map.of("tools", TOOLS.stream()
+                        .filter(t -> AgentPolicy.visible((String) ((Map<?, ?>) t).get("name"), role)).toList()));
+                default -> error(id, -32601, "Method not found: " + AgentPolicy.safe(method));
             };
         } catch (RuntimeException e) {
+            audit.record(requestId, session, role.label(), null, AgentPolicy.safe(method), Map.of(), "ERROR", "internal", ms(t0));
             return error(id, -32603, "Internal error");
         }
+        boolean known = List.of("initialize", "ping", "tools/list").contains(method);
+        audit.record(requestId, session, role.label(), null, known ? method : AgentPolicy.safe(method), Map.of(),
+                known ? "ALLOW" : "DENY", known ? null : "unknown_method", ms(t0));
+        return reply;
+    }
+
+    private static final String NOT_OWNER = "The Money tracker is for its owner only: no tools are available. "
+            + "Say so if asked about money.";
+
+    /** A tool call: checked against the role's scope and the tool's arguments, then answered; every outcome is audited. */
+    private Object toolCall(Object id, Map<?, ?> params, Role role, String session, String requestId, long t0) {
+        String name = params.get("name") instanceof String n ? n : "";
+        Map<?, ?> args = params.get("arguments") instanceof Map<?, ?> a ? a : Map.of();
+        String tool = AgentPolicy.safe(name), intent = "tools/call " + name + " " + Json.write(args);
+        Map<String, Object> shape = AuditLog.sanitized(name, args);
+        try {
+            if (params.get("arguments") != null && !(params.get("arguments") instanceof Map))
+                throw new AgentPolicy.Denied("invalid_arguments", "arguments must be an object.");
+            AgentPolicy.check(name, args, role);
+            Map<String, Object> out = answer(name, args, role);
+            audit.record(requestId, session, role.label(), intent, tool, shape, "ALLOW", null, ms(t0));
+            return result(id, Map.of("content", List.of(Map.of("type", "text", "text", Json.write(out))), "isError", false));
+        } catch (AgentPolicy.Denied d) {
+            audit.record(requestId, session, role.label(), intent, tool, shape, "DENY", d.code, ms(t0));
+            return result(id, Map.of("content", List.of(Map.of("type", "text", "text", "Error: " + d.getMessage())),
+                    "structuredContent", Store.map("error", d.code, "tool", tool), "isError", true));
+        } catch (IllegalArgumentException | java.time.DateTimeException e) {
+            audit.record(requestId, session, role.label(), intent, tool, shape, "ERROR", "bad_request", ms(t0));
+            return result(id, Map.of("content", List.of(Map.of("type", "text", "text", "Error: " + e.getMessage())),
+                    "isError", true));
+        } catch (IOException e) {
+            audit.record(requestId, session, role.label(), intent, tool, shape, "ERROR", "save_failed", ms(t0));
+            return result(id, Map.of("content", List.of(Map.of("type", "text", "text",
+                    "Error: the change could not be saved; nothing was changed.")), "isError", true));
+        } catch (RuntimeException e) {
+            audit.record(requestId, session, role.label(), intent, tool, shape, "ERROR", "internal", ms(t0));
+            return error(id, -32603, "Internal error");
+        }
+    }
+
+    private static long ms(long t0) {
+        return (System.nanoTime() - t0) / 1_000_000;
     }
 
     // ------------------------------------------------------------ tools
@@ -296,8 +364,18 @@ public final class PersonalAgent {
                     Store.map("category", prop("string", "The budget's category.")),
                     List.of("category")));
 
-    /** A tool's answer, with anything the owner should hear about their budgets. */
+    /** A tool's answer for the owner, with anything they should hear about their budgets. */
     public Map<String, Object> answer(String name, Map<?, ?> a) throws IOException {
+        return answer(name, a, Role.ADMIN);
+    }
+
+    /** A tool's answer, for the owner only: refused for any other role even if {@link AgentPolicy#check} was skipped. */
+    public Map<String, Object> answer(String name, Map<?, ?> a, Role role) throws IOException {
+        if (role != Role.ADMIN) throw new AgentPolicy.Denied("permission_denied", "Permission denied: the tools are for the owner only.");
+        return ownerAnswer(name, a);
+    }
+
+    private Map<String, Object> ownerAnswer(String name, Map<?, ?> a) throws IOException {
         Country country = Country.of(a.get("country") instanceof String c ? c : null);
         Store chosen = stores.get(country);
         if (chosen == null) throw new IllegalArgumentException("No " + country.label + " data is set up.");
@@ -479,12 +557,17 @@ public final class PersonalAgent {
 
     // ------------------------------------------------------------ helpers
 
-    private boolean limit() {
+    /** Room for one more request from this role and session in the last minute (and from everyone together). */
+    boolean limit(Role role, String session) {
+        return take(role.label() + ":" + session, PER_SESSION_PER_MINUTE) && take("all", ALL_PER_MINUTE);
+    }
+
+    private boolean take(String key, int max) {
         long now = System.currentTimeMillis();
-        Deque<Long> times = recent.computeIfAbsent("all", k -> new ArrayDeque<>());
+        Deque<Long> times = recent.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (times) {
             while (!times.isEmpty() && now - times.peekFirst() > 60_000) times.pollFirst();
-            if (times.size() >= 120) return false;
+            if (times.size() >= max) return false;
             times.addLast(now);
             return true;
         }
