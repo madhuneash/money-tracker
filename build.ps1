@@ -37,7 +37,7 @@ Copy-Item web build/classes/web -Recurse
 
 # Each suite is its own program; all of them run even if one fails, then the build stops.
 $failed = @()
-foreach ($suite in 'SpendTest', 'ContractTest', 'ApiTest', 'WebTest') {
+foreach ($suite in 'SpendTest', 'ContractTest', 'ApiTest', 'WebTest', 'SecurityTest') {
     if (-not (Test-Path "test/spend/$suite.java")) { continue }
     Write-Host "== $suite"
     Run { java --enable-native-access=ALL-UNNAMED -cp "build/classes;build/test;$pdfbox;$sqlite" "spend.$suite" }
