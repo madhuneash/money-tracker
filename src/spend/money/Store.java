@@ -1280,7 +1280,19 @@ public final class Store {
      */
     public synchronized Map<String, Object> syncWithPhone(List<?> transactions, Map<?, ?> rules, Map<?, ?> oldBudgets,
                                                           List<?> deleted, List<?> items, List<?> budgetList) throws IOException {
-        if (budgetList.size() > 500) throw new IllegalArgumentException("Too much to sync at once.");
+        return syncWithPhone(transactions, rules, oldBudgets, deleted, items, budgetList, List.of());
+    }
+
+    /**
+     * [itemsEdited]: payments whose items were corrected (or removed) by hand on the phone since its last
+     * sync. For those the phone's list replaces this laptop's, so a correction is not undone by the sync.
+     */
+    public synchronized Map<String, Object> syncWithPhone(List<?> transactions, Map<?, ?> rules, Map<?, ?> oldBudgets,
+                                                          List<?> deleted, List<?> items, List<?> budgetList,
+                                                          List<?> itemsEdited) throws IOException {
+        if (budgetList.size() > 500 || itemsEdited.size() > 10_000) throw new IllegalArgumentException("Too much to sync at once.");
+        Set<String> edited = new HashSet<>();
+        for (Object o : itemsEdited) if (o instanceof String id && SYNC_ID.matcher(id).matches()) edited.add(id);
         if (items.size() > 20_000) throw new IllegalArgumentException("Too much to sync at once.");
         if (transactions.size() > 100_000 || rules.size() > 2_000 || oldBudgets.size() > 500 || deleted.size() > 10_000)
             throw new IllegalArgumentException("Too much to sync at once.");
@@ -1360,8 +1372,22 @@ public final class Store {
                 bills.computeIfAbsent(id, k -> new ArrayList<>()).add(new Receipts.Line(LocalDate.now(), "", mask(name),
                         (int) Math.max(1, Math.min(999, quantity)), Math.max(0, pence), "", saved));
             }
+            // Corrected on the phone: its list (or none, if it removed them) replaces whatever is here.
+            for (String id : edited)
+                if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", id) > 0) {
+                    if (bills.containsKey(id)) {
+                        try {
+                            extras.setItems(id, bills.get(id), false, true); // checked before anything is removed
+                        } catch (IllegalArgumentException bad) {
+                            continue; // an unreadable line: this laptop keeps what it has
+                        }
+                    }
+                    db.run("DELETE FROM receipts WHERE transaction_id = ? AND id <> ?", id, "manual|" + id);
+                    if (!bills.containsKey(id)) db.run("DELETE FROM receipts WHERE transaction_id = ?", id);
+                    else counts[4]++;
+                }
             for (var e : bills.entrySet())
-                if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", e.getKey()) > 0
+                if (!edited.contains(e.getKey()) && db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", e.getKey()) > 0
                         && db.number("SELECT COUNT(*) FROM receipts WHERE transaction_id = ?", e.getKey()) == 0) {
                     try {
                         extras.setItems(e.getKey(), e.getValue(), false, true);

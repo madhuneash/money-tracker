@@ -72,6 +72,48 @@ class BillsTest {
         assertEquals(listOf("Oranges 3", "Easy Peelers 3", "Gyozas 2"), merged.items.map { "${it.name} ${it.quantity}" })
     }
 
+    private val iceland = """
+        Iceland
+        QTY DESCRIPTION AMOUNT SAVING
+        1 LARGE EGGS 6 PACK £1.80 £0.00
+        2 SHORTBRD FINGER 300G £2.00 £0.00
+        1 CHILLI CRUNCH 450G £4.00 -£0.67
+        1 CHICKEN TENDERS 450G £4.00 -£0.67
+        1 SHREDDED CHICKEN £4.00 -£0.66
+        Sold Items: 6
+        Total £15.80
+        SAVINGS:
+        Mix & Match 3 For £10.00 - Core -£2.00
+        BALANCE DUE £13.80
+        TENDERS:
+        Gift Card £13.80
+        Your Total Savings Today is -£2.00
+        03/12/2026 18:57
+    """.trimIndent()
+    private val icelandItems = listOf("LARGE EGGS 6 PACK 1 180 0", "SHORTBRD FINGER 300G 2 200 0", "CHILLI CRUNCH 450G 1 333 67",
+        "CHICKEN TENDERS 450G 1 333 67", "SHREDDED CHICKEN 1 334 66")
+
+    /** Iceland: an AMOUNT and a SAVING column, a QTY column, then a multi-buy saving and the balance due. */
+    @Test fun amountAndSavingColumns() {
+        val b = Bills.fromText(iceland)
+        assertEquals(1380L, b.total)
+        assertEquals("gift", b.tender)
+        assertEquals(icelandItems, b.items.map { "${it.name} ${it.quantity} ${it.pence} ${it.saved}" })
+        assertEquals(b.total, b.sum)
+    }
+
+    /** The same bill photographed: each column a separate piece, a little lower than its name. */
+    @Test fun twoPriceColumnsInAPhoto() {
+        val two = Regex("^(.*?) (-?£\\d+\\.\\d\\d) (-?£\\d+\\.\\d\\d)$")
+        val photo = iceland.lines().flatMapIndexed { r, row ->
+            two.matchEntire(row)?.let { listOf(TextLine(r * 40, 20, it.groupValues[1]), TextLine(r * 40 + 14, 520, it.groupValues[2]),
+                TextLine(r * 40 + 15, 640, it.groupValues[3])) } ?: listOf(TextLine(r * 40, 20, row))
+        }
+        val b = Bills.parse(Bills.level(photo), today)
+        assertEquals(icelandItems, b.items.map { "${it.name} ${it.quantity} ${it.pence} ${it.saved}" })
+        assertEquals(1380L, b.total)
+    }
+
     @Test fun discounts() {
         val d = Bills.fromText("Lidl\nPizza 1.29 A\nFree Bakery Prize -1.29\nLoaf 1.09 A\nTOTAL 1.09\nDate: 24/02/26\nTOTAL DISCOUNT 1.29\n")
         assertEquals(109L, d.total)

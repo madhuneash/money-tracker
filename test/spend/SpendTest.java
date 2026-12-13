@@ -1127,6 +1127,48 @@ public final class SpendTest {
                 TOTAL DISCOUNT 1.29
                 """);
         eq(109L, discounted.get("total"), "total discount is not the total");
+
+        // Iceland: an AMOUNT and a SAVING column, a QTY column, a multi-buy saving after the total, then the balance due.
+        String iceland = """
+                Iceland
+                QTY DESCRIPTION AMOUNT SAVING
+                1 LARGE EGGS 6 PACK £1.80 £0.00
+                2 SHORTBRD FINGER 300G £2.00 £0.00
+                1 CHILLI CRUNCH 450G £4.00 -£0.67
+                1 CHICKEN TENDERS 450G £4.00 -£0.67
+                1 SHREDDED CHICKEN £4.00 -£0.66
+                Sold Items: 6
+                Total £15.80
+                SAVINGS:
+                Mix & Match 3 For £10.00 - Core -£2.00
+                BALANCE DUE £13.80
+                TENDERS:
+                Gift Card £13.80
+                Your Total Savings Today is -£2.00
+                03/12/2026 18:57
+                """;
+        Map<String, Object> ice = Bill.fromText(iceland);
+        eq(1380L, ice.get("total"), "Iceland: the balance due is what was paid");
+        eq("gift", ice.get("tender"), "Iceland: paid by gift card");
+        eq("[LARGE EGGS 6 PACK 1 180 0, SHORTBRD FINGER 300G 2 200 0, CHILLI CRUNCH 450G 1 333 67, "
+                + "CHICKEN TENDERS 450G 1 333 67, SHREDDED CHICKEN 1 334 66]",
+                ((List<?>) ice.get("items")).stream().map(o -> (Map<?, ?>) o)
+                        .map(i -> i.get("name") + " " + i.get("quantity") + " " + i.get("pence") + " " + i.get("saved")).toList().toString(),
+                "Iceland: price from AMOUNT, money off from SAVING, count from QTY");
+        // The same bill photographed: both price columns are separate pieces, a little lower than their names.
+        List<Screenshot.Line> icePieces = new ArrayList<>();
+        String[] rowsRead = iceland.strip().split("\n");
+        for (int r = 0; r < rowsRead.length; r++) {
+            java.util.regex.Matcher two = java.util.regex.Pattern.compile("^(.*?) (-?£\\d+\\.\\d\\d) (-?£\\d+\\.\\d\\d)$").matcher(rowsRead[r]);
+            if (two.matches()) {
+                icePieces.add(new Screenshot.Line(r * 40, 20, two.group(1)));
+                icePieces.add(new Screenshot.Line(r * 40 + 14, 520, two.group(2)));
+                icePieces.add(new Screenshot.Line(r * 40 + 15, 640, two.group(3)));
+            } else icePieces.add(new Screenshot.Line(r * 40, 20, rowsRead[r]));
+        }
+        Map<String, Object> icePhoto = Bill.parse(Bill.level(icePieces));
+        eq(ice.get("items"), icePhoto.get("items"), "Iceland photo: both price columns stay with their item");
+        eq(1380L, icePhoto.get("total"), "Iceland photo: balance due");
         Map<String, Object> gratis = Bill.fromText("""
                 Lidl
                 Doughnut 0.49 A
@@ -1309,6 +1351,16 @@ public final class SpendTest {
         Map<String, Object> syncItems2 = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(),
                 List.of(Map.of("transaction_id", syncGym, "name", "Something else", "quantity", 1L, "pence", 300L)));
         eq(0, syncItems2.get("bills"), "laptop's items kept");
+        // Corrected by hand on the phone: the phone's list replaces the laptop's.
+        Map<String, Object> syncEdited = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(),
+                List.of(Map.of("transaction_id", syncGym, "name", "Bread", "quantity", 1L, "pence", 150L, "saved", 0L)),
+                List.of(), List.of(syncGym, "not-an-id"));
+        eq(1, syncEdited.get("bills"), "phone's corrected items taken");
+        eq(true, syncEdited.get("items").toString().contains("pence=150") && !syncEdited.get("items").toString().contains("Milk"),
+                "laptop now has the corrected list only");
+        Map<String, Object> syncCleared = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of(),
+                List.of(), List.of(syncGym));
+        eq(false, syncCleared.get("items").toString().contains(syncGym), "items removed on the phone are removed here");
         }
 
         // Personal agent tools: "total bills from June 2025 to April 2026, without mobile and wifi".
