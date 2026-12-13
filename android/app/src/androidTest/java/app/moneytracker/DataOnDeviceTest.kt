@@ -141,6 +141,21 @@ class DataOnDeviceTest {
         assertEquals("and are not reported as deleted", 1, r.syncPayload().getJSONArray("deleted").length())
     }
 
+    @Test fun itemsCorrectedByHand() {
+        val r = open()
+        r.add("Monzo", Csv.parse(statement), "statement")
+        val id = r.entries().first().id
+        r.setItems(id, listOf(BillItem("Eggs", 1, 0)))
+        assertEquals("items read from a bill are not marked as corrected", 0, r.syncPayload().getJSONArray("itemsEdited").length())
+        r.editItems(id, listOf(BillItem("Eggs", 1, 250)))
+        assertEquals(250L, r.itemsOf(id).single().pence)
+        assertEquals("the laptop is told to take this list", id, r.syncPayload().getJSONArray("itemsEdited").getString(0))
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("items", JSONArray().put(JSONObject()
+            .put("transaction_id", id).put("name", "Eggs").put("quantity", 1).put("pence", 250).put("saved", 0))))
+        assertEquals("sent once", 0, r.syncPayload().getJSONArray("itemsEdited").length())
+        assertEquals(250L, r.itemsOf(id).single().pence)
+    }
+
     @Test fun mergingTheLaptopsReply() {
         val r = open()
         r.add("Monzo", Csv.parse(statement), "statement")

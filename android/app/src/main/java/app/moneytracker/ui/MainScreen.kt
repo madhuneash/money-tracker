@@ -218,7 +218,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             onNote = { n -> session.repo?.setNote(e.id, n); session.reload() },
             onDelete = { session.repo?.deleteManual(e.id); session.reload(); open = null; toast("Deleted.") },
             items = remember(e.id, session.itemized) { session.repo?.itemsOf(e.id).orEmpty() },
-            onRemoveItems = { session.repo?.setItems(e.id, emptyList()); session.reload(); open = null; toast("Items removed.") })
+            onRemoveItems = { session.repo?.editItems(e.id, emptyList()); session.reload(); open = null; toast("Items removed.") },
+            onSaveItems = { list -> session.repo?.editItems(e.id, list); session.reload(); open = null; toast("Items saved.") })
     }
 
     checking?.let { bill ->

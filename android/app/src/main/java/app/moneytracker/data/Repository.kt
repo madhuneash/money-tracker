@@ -23,6 +23,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         const val GIFT_ACCOUNT = GiftCards.ACCOUNT // paid with a gift card; linked to its card
         private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
+        private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
         private const val VERSION = 5 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
@@ -255,6 +256,19 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     fun setItems(transactionId: String, items: List<BillItem>) = transaction { replaceItems(transactionId, items) }
 
+    /**
+     * Items corrected or removed by hand. The payment is remembered until the next sync, which tells the
+     * laptop to take this list in place of its own, so the correction is not undone.
+     */
+    fun editItems(transactionId: String, items: List<BillItem>) = transaction {
+        replaceItems(transactionId, items)
+        setSetting(ITEMS_EDITED, org.json.JSONArray((editedItems() + transactionId).distinct()).toString())
+    }
+
+    private fun editedItems(): List<String> = runCatching {
+        org.json.JSONArray(setting(ITEMS_EDITED) ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
     private fun replaceItems(transactionId: String, items: List<BillItem>) {
         db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(transactionId))
         for (i in items.take(100)) db.execSQL("INSERT INTO items (transaction_id, name, quantity, pence, saved) VALUES (?, ?, ?, ?, ?)",
@@ -458,6 +472,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         return org.json.JSONObject().put("transactions", transactions).put("rules", org.json.JSONObject(rules() as Map<*, *>))
             .put("budgets", org.json.JSONObject(budgets() as Map<*, *>)).put("budgetList", budgetList)
             .put("deleted", deleted).put("items", items).put("country", country.code).put("giftActions", giftActionsJson())
+            .put("itemsEdited", org.json.JSONArray(editedItems()))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
             }))
@@ -541,7 +556,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 runCatching { opening(it.getString("account"), LocalDate.parse(it.getString("date")), it.getLong("pence")) }
             }
         }
-        // What was bought, per payment: the laptop's list wins where both have one.
+        // What was bought, per payment: the laptop's list wins where both have one. It has already taken
+        // the lists corrected here, so those need not be sent again.
+        setSetting(ITEMS_EDITED, null)
         reply.optJSONArray("items")?.let { list ->
             val byPayment = linkedMapOf<String, MutableList<BillItem>>()
             for (i in 0 until list.length()) list.getJSONObject(i).let {

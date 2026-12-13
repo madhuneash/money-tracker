@@ -177,7 +177,8 @@ object Calculator {
 @Composable
 fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                onCategory: (String, Boolean) -> Unit, onNote: (String) -> Unit, onDelete: () -> Unit,
-               items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {}) {
+               items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {},
+               onSaveItems: (List<app.moneytracker.core.BillItem>) -> Unit = {}) {
     var similar by remember { mutableStateOf(true) }
     var newName by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(entry.note) }
@@ -194,7 +195,7 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 }
                 Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold)
             }
-            ItemsList(items, onRemoveItems)
+            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence)
             Spacer(Modifier.height(18.dp))
             Text("Category", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(6.dp))

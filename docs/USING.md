@@ -140,6 +140,13 @@ can show any product month by month.
    - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
      correct the lines and choose the payment.
 
+Bills with an AMOUNT and a SAVING column (Iceland, for example) count each item at its price less its
+saving. When a multi-buy saving comes after the total, the **balance due** is taken as what was paid.
+
+On the phone, open a payment that has items and tap **Edit items** to correct a name, how many, or the
+price of any line. The correction is sent to the laptop at the next sync and replaces its list for that
+payment.
+
 Flat, well-lit photos read best. A bill held in the hand, tilted or curled, is fine. HEIC photos are
 not supported: set your phone's camera to JPEG, or convert the photo first.
 
