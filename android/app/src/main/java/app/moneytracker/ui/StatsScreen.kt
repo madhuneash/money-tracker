@@ -44,7 +44,7 @@ private enum class StatsTab(val label: String) { STATS("Stats"), BUDGET("Budget"
 fun StatsScreen(
     entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
     onSetBudget: (String, Long) -> Unit, gifts: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
-    openings: List<app.moneytracker.core.Opening> = emptyList(),
+    openings: List<app.moneytracker.core.Opening> = emptyList(), parents: Map<String, String> = emptyMap(),
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
     var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
@@ -80,7 +80,7 @@ fun StatsScreen(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.fillMaxWidth().background(Palette.Surface).padding(bottom = 10.dp))
         // A reminder when a category has gone over its budget this month; tap to see the budgets.
-        val warnings = remember(entries, month, budgets) { BudgetCheck.warnings(Ledger.budgetUse(entries, ym, budgets)) }
+        val warnings = remember(entries, month, budgets) { BudgetCheck.warnings(Ledger.budgetUse(entries, ym, budgets, parents)) }
         if (warnings.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable { tab = StatsTab.BUDGET }
             .background(Palette.Red.copy(alpha = 0.15f)).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -91,8 +91,8 @@ fun StatsScreen(
         }
         Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
             when (tab) {
-                StatsTab.STATS -> Breakdown(inMonth, ym, onOpen, available = brought + totals.income)
-                StatsTab.BUDGET -> Budgets(entries, ym, budgets, categories, onSetBudget)
+                StatsTab.STATS -> Breakdown(inMonth, ym, onOpen, available = brought + totals.income, parents = parents)
+                StatsTab.BUDGET -> Budgets(entries, ym, budgets, categories, onSetBudget, parents)
                 StatsTab.GIFTS -> {}
             }
         }
@@ -100,8 +100,9 @@ fun StatsScreen(
 }
 
 @Composable
-private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0) {
-    val shares = remember(inMonth) { Ledger.byCategory(inMonth) }
+private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0,
+                      parents: Map<String, String> = emptyMap()) {
+    val shares = remember(inMonth, parents) { Ledger.byCategory(inMonth, parents) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     // Closed again when the month changes.
     val expanded = remember(month) { mutableStateListOf<String>() }
@@ -118,7 +119,7 @@ private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) ->
         items(if (ascending) shares.reversed() else shares, key = { it.name }) { s ->
             val colour = Palette.Slices[shares.indexOf(s).coerceAtMost(Palette.Slices.size - 1)]
             // A category with several payments opens to list them; tap again to close.
-            val many = s.count > 1
+            val many = s.count > 1 || s.parts.isNotEmpty()
             val open = s.name in expanded
             Column(Modifier.animateContentSize()) {
                 Row(Modifier.fillMaxWidth()
@@ -136,8 +137,18 @@ private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) ->
                         if (open) "Hide ${s.name} payments" else "Show ${s.name} payments", tint = Palette.Muted,
                         modifier = Modifier.padding(start = 4.dp).size(20.dp))
                 }
+                // Subcategories (Electricity, Gas... under Bills), each with what it adds up to.
+                if (open && s.parts.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = 58.dp, end = 16.dp, bottom = 6.dp)) {
+                    for (p in s.parts) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(categoryIcon(p.name), null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (p.name == s.name) "Other ${s.name.lowercase()}" else p.name, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f))
+                        Text("-" + Money.format(p.pence), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 if (open) {
-                    val payments = Ledger.paymentsIn(inMonth, s.name)
+                    val payments = Ledger.paymentsIn(inMonth, s.name, parents)
                     Column(Modifier.fillMaxWidth().padding(start = 58.dp, end = 16.dp, bottom = 8.dp)
                         .clip(RoundedCornerShape(12.dp)).background(Palette.Card)) {
                         for (e in payments) Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -210,8 +221,9 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, ava
 }
 
 @Composable
-private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit) {
-    val use = remember(entries, month, budgets) { Ledger.budgetUse(entries, month, budgets) }
+private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit,
+                    parents: Map<String, String> = emptyMap()) {
+    val use = remember(entries, month, budgets, parents) { Ledger.budgetUse(entries, month, budgets, parents) }
     var editing by remember { mutableStateOf<String?>(null) }
     LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
         if (use.isEmpty()) item { Empty(Icons.Rounded.Savings, "No budgets yet", "Set a monthly limit for a category below.") }

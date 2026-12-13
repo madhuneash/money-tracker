@@ -171,7 +171,8 @@ public final class PhoneLink {
                         body.get("deleted") instanceof List<?> d ? d : none,
                         body.get("items") instanceof List<?> i ? i : none,
                         body.get("budgetList") instanceof List<?> l ? l : none,
-                        body.get("itemsEdited") instanceof List<?> e ? e : none));
+                        body.get("itemsEdited") instanceof List<?> e ? e : none,
+                        body.get("categoryParents") instanceof Map<?, ?> p ? p : Map.of()));
                 // Gift card changes made on the phone (after its payments are in), then the cards as they now
                 // stand, and the payments again: linking one changes what it cost.
                 List<?> giftActions = body.get("giftActions") instanceof List<?> g ? g : none;

@@ -94,6 +94,14 @@ Enter.
   listed under **Your category rules**, where they can be removed.
 - **Group categories** puts categories one level under another (Groceries and Eating out start under
   Food). A parent's total and budget include its subcategories.
+- **Bills** starts with subcategories: Electricity, Gas, Water, Rent, Wifi & broadband, Mobile, Council
+  tax, Insurance and TV licence (India: no council tax or TV licence). The built-in rules file bills
+  there (British Gas → Gas, Virgin Media → Wifi & broadband, EE → Mobile); anything else stays in Bills.
+- On the phone, when choosing a category for a payment or adding one by hand, subcategories are listed
+  under their parent ("Bills ›"). Type a name under **New category**, choose **On its own** or
+  **Under Bills** (or another category), and press **Add**: it is made and chosen at once, and reaches
+  the laptop at the next sync. On Stats, tap Bills to see each subcategory's total.
+- On the phone, a payment's sheet closes when you drag it down by its handle, or from the top of the list.
 - Built-in rules are in the code and can be changed ([how](CONFIGURATION.md#categories-and-keyword-rules)).
 
 ### Transfers between your own accounts

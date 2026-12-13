@@ -133,11 +133,31 @@ class ScreensOnDeviceTest {
         compose.onNodeWithContentDescription("Settings").performClick()
         see("Change PIN")
 
+        // ---- a new subcategory of Bills, made while adding a payment
+        compose.onNodeWithContentDescription("Transactions").performClick()
+        compose.onNodeWithContentDescription("Add a payment").performClick()
+        see("Amount debited")
+        compose.onAllNodesWithText("4").onLast().performClick()
+        compose.onNodeWithTag("new category").performScrollTo().performTextInput("Gym membership")
+        compose.onNodeWithText("On its own").performScrollTo().performClick()
+        tap("Under Bills")
+        compose.onNodeWithText("Add").performScrollTo().performClick()
+        compose.onNodeWithText("e.g. Corner shop").performScrollTo().performTextInput("Leisure centre")
+        tap("Save")
+        compose.onNodeWithContentDescription("Transactions").performClick()
+        see("Leisure centre")
+        tap("Leisure centre")
+        see("Bills ›") // its subcategories are listed under it: Electricity, Gas... and the new one
+        see("Gym membership")
+        // ---- the sheet closes when its handle is dragged down
+        compose.onNodeWithTag("sheet handle", useUnmergedTree = true).performTouchInput { swipeDown(startY = centerY, endY = centerY + 700f) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Also move similar payments", substring = true).fetchSemanticsNodes().isEmpty() }
+
         // ---- deleting the typed payment
         compose.onNodeWithContentDescription("Transactions").performClick()
         tap("Market stall")
         see("Delete this payment")
-        tap("Delete this payment")
+        compose.onNodeWithText("Delete this payment").performScrollTo().performClick() // below the categories
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Market stall").fetchSemanticsNodes().isEmpty() }
 
         // ---- locking and unlocking
