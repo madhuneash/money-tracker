@@ -1354,13 +1354,25 @@ public final class SpendTest {
         // Corrected by hand on the phone: the phone's list replaces the laptop's.
         Map<String, Object> syncEdited = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(),
                 List.of(Map.of("transaction_id", syncGym, "name", "Bread", "quantity", 1L, "pence", 150L, "saved", 0L)),
-                List.of(), List.of(syncGym, "not-an-id"));
+                List.of(), List.of(syncGym, "not-an-id"), Map.of());
         eq(1, syncEdited.get("bills"), "phone's corrected items taken");
         eq(true, syncEdited.get("items").toString().contains("pence=150") && !syncEdited.get("items").toString().contains("Milk"),
                 "laptop now has the corrected list only");
         Map<String, Object> syncCleared = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of(),
-                List.of(), List.of(syncGym));
+                List.of(), List.of(syncGym), Map.of());
         eq(false, syncCleared.get("items").toString().contains(syncGym), "items removed on the phone are removed here");
+
+        // Bills has subcategories; one made on the phone goes under its parent here too.
+        Map<?, ?> parents = synced.categoryParents();
+        eq("Bills", parents.get("Electricity"), "electricity is under bills");
+        eq("Bills", parents.get("Wifi & broadband"), "wifi is under bills");
+        eq("Food", parents.get("Groceries"), "existing grouping kept");
+        Map<String, Object> syncParents = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), List.of(),
+                Map.of("Gym membership", "Bills", "Groceries", "Shopping", "Bad", "Income"));
+        Map<?, ?> phoneGrouping = (Map<?, ?>) syncParents.get("categoryParents");
+        eq("Bills", phoneGrouping.get("Gym membership"), "a subcategory made on the phone");
+        eq("Food", phoneGrouping.get("Groceries"), "the laptop's own grouping stays");
+        eq(false, phoneGrouping.containsKey("Bad"), "only spending categories are grouped");
         }
 
         // Personal agent tools: "total bills from June 2025 to April 2026, without mobile and wifi".
@@ -1855,7 +1867,7 @@ public final class SpendTest {
 
         eq("Eating out", Categories.categorise(Country.INDIA, "UPI-SWIGGY-ORDER", -1, Map.of()), "Swiggy");
         eq("Groceries", Categories.categorise(Country.INDIA, "UPI-SWIGGY INSTAMART", -1, Map.of()), "Instamart is groceries");
-        eq("Bills", Categories.categorise(Country.INDIA, "TANGEDCO ELECTRICITY BILL", -1, Map.of()), "electricity");
+        eq("Electricity", Categories.categorise(Country.INDIA, "TANGEDCO ELECTRICITY BILL", -1, Map.of()), "electricity");
         eq("Cash", Categories.categorise(Country.INDIA, "ATW-[number]-MADEUP ATM", -1, Map.of()), "ATM withdrawal");
         eq("Income", Categories.categorise(Country.INDIA, "NEFT CR-MADEUP EMPLOYER-SALARY OCT", 1, Map.of()), "salary");
         eq("Shopping", Categories.categorise(Country.INDIA, "UPI-FLIPKART", -1, Map.of()), "Flipkart");

@@ -141,6 +141,24 @@ class DataOnDeviceTest {
         assertEquals("and are not reported as deleted", 1, r.syncPayload().getJSONArray("deleted").length())
     }
 
+    @Test fun billSubcategories() {
+        val r = open()
+        assertEquals("Bills", r.parents()["Electricity"])
+        assertTrue("subcategories can be picked", "Wifi & broadband" in r.categories())
+        assertEquals("Gym membership", r.addCategory(" Gym  membership ", "Bills"))
+        assertEquals("Bills", r.parents()["Gym membership"])
+        assertEquals("an existing name is reused", "Gym membership", r.addCategory("gym membership", null))
+        val nested = runCatching { r.addCategory("Hot water", "Electricity") }.exceptionOrNull()?.message
+        assertEquals("Only one level of subcategories is allowed.", nested)
+        assertEquals("Bills", r.syncPayload().getJSONObject("categoryParents").getString("Gym membership"))
+        // The laptop's grouping is the answer: here it moved Water out of Bills.
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("categoryParents",
+            JSONObject().put("Electricity", "Bills").put("Gym membership", "Bills").put("Groceries", "Food")))
+        assertNull(r.parents()["Water"])
+        assertEquals("Food", r.parents()["Groceries"])
+        assertEquals("Bills", r.parents()["Gym membership"])
+    }
+
     @Test fun itemsCorrectedByHand() {
         val r = open()
         r.add("Monzo", Csv.parse(statement), "statement")

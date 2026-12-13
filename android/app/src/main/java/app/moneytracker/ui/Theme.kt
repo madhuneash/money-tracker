@@ -67,6 +67,15 @@ fun categoryIcon(name: String): ImageVector = when (name) {
     "Electronics & home" -> Icons.Rounded.Devices
     "Transport" -> Icons.Rounded.DirectionsCar
     "Bills" -> Icons.AutoMirrored.Rounded.ReceiptLong
+    "Electricity" -> Icons.Rounded.Bolt
+    "Gas" -> Icons.Rounded.LocalFireDepartment
+    "Water" -> Icons.Rounded.WaterDrop
+    "Rent" -> Icons.Rounded.House
+    "Wifi & broadband" -> Icons.Rounded.Wifi
+    "Mobile" -> Icons.Rounded.PhoneAndroid
+    "Council tax" -> Icons.Rounded.AccountBalance
+    "Insurance" -> Icons.Rounded.Shield
+    "TV licence" -> Icons.Rounded.Tv
     "Subscriptions" -> Icons.Rounded.Subscriptions
     "Health" -> Icons.Rounded.LocalHospital
     "Entertainment" -> Icons.Rounded.Movie

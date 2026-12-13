@@ -84,6 +84,7 @@ public final class Store {
         if (db.version() == Database.VERSION) {
             separateCategories();
             if (country == Country.UK) mergeIndiaNames();
+            splitBills();
             returnPerksToGiftCards();
             refresh();
             return;
@@ -101,6 +102,7 @@ public final class Store {
             migrate(old);
             return null;
         });
+        splitBills();
     }
 
     // ---------------------------------------------------------------- imports
@@ -593,6 +595,26 @@ public final class Store {
                 db.run("UPDATE categories SET parent_id = NULL WHERE parent_id = ?", c.get("id"));
                 db.run("DELETE FROM categories WHERE id = ?", c.get("id"));
             }
+            return null;
+        });
+    }
+
+    /**
+     * Once per database: puts Bills' subcategories (electricity, gas, water, rent...) under Bills. A
+     * category of the same name that already exists keeps any parent it has; later changes are yours.
+     */
+    private void splitBills() throws IOException {
+        if (db.number("SELECT COUNT(*) FROM done_once WHERE name = 'bill-subcategories'") > 0) return;
+        db.transaction(() -> {
+            long bills = categoryId(Categories.BILLS);
+            if (db.number("SELECT COUNT(*) FROM categories WHERE id = ? AND parent_id IS NULL AND kind = 'spend'", bills) > 0)
+                for (String name : Categories.billSubcategories(country)) {
+                    if (!(db.value("SELECT id FROM categories WHERE name = ?", name) instanceof Long))
+                        createCategory(name, "spend", true);
+                    db.run("UPDATE categories SET parent_id = ? WHERE name = ? AND parent_id IS NULL AND kind = 'spend' "
+                            + "AND id NOT IN (SELECT parent_id FROM categories WHERE parent_id IS NOT NULL)", bills, name);
+                }
+            db.run("INSERT INTO done_once (name) VALUES ('bill-subcategories')");
             return null;
         });
     }
@@ -1280,17 +1302,22 @@ public final class Store {
      */
     public synchronized Map<String, Object> syncWithPhone(List<?> transactions, Map<?, ?> rules, Map<?, ?> oldBudgets,
                                                           List<?> deleted, List<?> items, List<?> budgetList) throws IOException {
-        return syncWithPhone(transactions, rules, oldBudgets, deleted, items, budgetList, List.of());
+        return syncWithPhone(transactions, rules, oldBudgets, deleted, items, budgetList, List.of(), Map.of());
     }
 
     /**
      * [itemsEdited]: payments whose items were corrected (or removed) by hand on the phone since its last
      * sync. For those the phone's list replaces this laptop's, so a correction is not undone by the sync.
+     * [categoryParents]: the phone's subcategories (name to parent). A subcategory made on the phone is
+     * put under its parent here; for categories this laptop already had, its own grouping stays.
      */
     public synchronized Map<String, Object> syncWithPhone(List<?> transactions, Map<?, ?> rules, Map<?, ?> oldBudgets,
                                                           List<?> deleted, List<?> items, List<?> budgetList,
-                                                          List<?> itemsEdited) throws IOException {
-        if (budgetList.size() > 500 || itemsEdited.size() > 10_000) throw new IllegalArgumentException("Too much to sync at once.");
+                                                          List<?> itemsEdited, Map<?, ?> categoryParents) throws IOException {
+        if (budgetList.size() > 500 || itemsEdited.size() > 10_000 || categoryParents.size() > 500)
+            throw new IllegalArgumentException("Too much to sync at once.");
+        Set<String> knownCategories = new HashSet<>();
+        for (var r : db.rows("SELECT name FROM categories")) knownCategories.add(((String) r.get("name")).toLowerCase(Locale.UK));
         Set<String> edited = new HashSet<>();
         for (Object o : itemsEdited) if (o instanceof String id && SYNC_ID.matcher(id).matches()) edited.add(id);
         if (items.size() > 20_000) throw new IllegalArgumentException("Too much to sync at once.");
@@ -1396,6 +1423,20 @@ public final class Store {
                         // An unreadable line: that bill is left on the phone only.
                     }
                 }
+            // Subcategories made on the phone, one level deep and spending only, as on the dashboard.
+            for (var e : categoryParents.entrySet()) {
+                if (!(e.getKey() instanceof String child) || !(e.getValue() instanceof String parent)
+                        || knownCategories.contains(child.trim().toLowerCase(Locale.UK))) continue;
+                try {
+                    long c = named(child), p = named(parent);
+                    if (c != p && db.number("SELECT COUNT(*) FROM categories WHERE id IN (?, ?) AND kind <> 'spend'", c, p) == 0
+                            && db.number("SELECT COUNT(*) FROM categories WHERE parent_id = ?", c) == 0
+                            && db.number("SELECT COUNT(*) FROM categories WHERE id = ? AND parent_id IS NOT NULL", p) == 0)
+                        db.run("UPDATE categories SET parent_id = ? WHERE id = ?", p, c);
+                } catch (IllegalArgumentException bad) {
+                    // a name that is not allowed: left as it is
+                }
+            }
             refresh();
             return null;
         });
@@ -1407,9 +1448,18 @@ public final class Store {
                         + "WHERE " + Budgets.activeIn("b"), YearMonth.now().toString(), YearMonth.now().toString()),
                 "budgetList", budgets.all(),
                 "bills", counts[4],
+                "categoryParents", categoryParents(),
                 "items", db.rows("SELECT r.transaction_id, p.name, i.quantity, i.pence, i.saved FROM receipts r "
                         + "JOIN receipt_items i ON i.receipt_id = r.id JOIN products p ON p.id = i.product_id "
                         + "WHERE r.transaction_id IS NOT NULL ORDER BY r.transaction_id, i.rowid"));
+    }
+
+    /** Every subcategory and the category it is under. */
+    public synchronized Map<String, Object> categoryParents() {
+        Map<String, Object> out = new TreeMap<>();
+        for (var r : db.rows("SELECT c.name, p.name AS parent FROM categories c JOIN categories p ON p.id = c.parent_id"))
+            out.put((String) r.get("name"), r.get("parent"));
+        return out;
     }
 
     private static void validCategory(String name) {

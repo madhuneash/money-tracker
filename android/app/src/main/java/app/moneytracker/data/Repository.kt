@@ -24,7 +24,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
-        private const val VERSION = 5 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings
+        private const val VERSION = 6 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -51,6 +51,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     private fun migrate() {
         if (db.version >= VERSION) return
+        val before = db.version
         db.beginTransaction()
         try {
             db.execSQL("""CREATE TABLE IF NOT EXISTS transactions (
@@ -88,11 +89,20 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 if (name !in budgetColumns) db.execSQL("ALTER TABLE budgets ADD COLUMN $name $type")
             // 5: each account's balance before its earliest statement that prints one.
             db.execSQL("CREATE TABLE IF NOT EXISTS openings (account TEXT PRIMARY KEY, date TEXT NOT NULL, pence INTEGER NOT NULL)")
+            // 6: subcategories, one level deep as on the laptop; Bills starts with electricity, gas, water...
+            val categoryColumns = db.rawQuery("PRAGMA table_info(categories)", emptyArray<String>()).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            }
+            if ("parent" !in categoryColumns) db.execSQL("ALTER TABLE categories ADD COLUMN parent TEXT")
+            for (name in Categories.billSubcategories(country))
+                db.execSQL("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, ?)", arrayOf<Any>(name, Categories.BILLS))
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+        // Payments filed under Bills by the built-in rules move to its new subcategories.
+        if (before in 1 until 6) transaction { refresh() }
     }
 
     private inline fun <T> transaction(work: () -> T): T {
@@ -120,6 +130,28 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             buildList { while (c.moveToNext()) add(c.getString(0)) }
         }
         return (Categories.all(country) + own).distinct()
+    }
+
+    /** Each subcategory and the category it is under. */
+    fun parents(): Map<String, String> = db.rawQuery("SELECT name, parent FROM categories WHERE parent IS NOT NULL", emptyArray<String>())
+        .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
+
+    /**
+     * A new category made here, under [parent] if one is given (one level deep, spending only). An
+     * existing one is left as it is. It reaches the laptop at the next sync.
+     */
+    fun addCategory(name: String, parent: String?): String = transaction {
+        val clean = name.trim().replace(Regex("\\s+"), " ")
+        require(clean.length in 2..40 && clean.any { it.isLetterOrDigit() }) { "A category name needs 2 to 40 letters or numbers." }
+        val existing = categories().firstOrNull { it.equals(clean, ignoreCase = true) }
+        if (existing != null) return@transaction existing
+        val top = parent?.takeIf { it.isNotBlank() }
+        if (top != null) {
+            require(top in categories() && top !in Categories.NOT_SPENDING && top != Categories.OTHER) { "Choose a spending category to put it under." }
+            require(top !in parents()) { "Only one level of subcategories is allowed." }
+        }
+        db.execSQL("INSERT INTO categories (name, parent) VALUES (?, ?)", arrayOf<Any?>(clean, top))
+        clean
     }
 
     fun rules(): Map<String, String> = db.rawQuery("SELECT keyword, category FROM rules ORDER BY keyword", emptyArray<String>())
@@ -473,6 +505,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("budgets", org.json.JSONObject(budgets() as Map<*, *>)).put("budgetList", budgetList)
             .put("deleted", deleted).put("items", items).put("country", country.code).put("giftActions", giftActionsJson())
             .put("itemsEdited", org.json.JSONArray(editedItems()))
+            .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
             }))
@@ -554,6 +587,15 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         reply.optJSONArray("openings")?.let { list ->
             for (i in 0 until list.length()) list.getJSONObject(i).let {
                 runCatching { opening(it.getString("account"), LocalDate.parse(it.getString("date")), it.getLong("pence")) }
+            }
+        }
+        // Subcategories as the laptop now has them (it has taken any made here).
+        reply.optJSONObject("categoryParents")?.let { map ->
+            db.execSQL("UPDATE categories SET parent = NULL")
+            for (child in map.keys()) {
+                val parent = map.optString(child).takeIf { it.isNotBlank() } ?: continue
+                db.execSQL("INSERT OR IGNORE INTO categories (name) VALUES (?)", arrayOf<Any>(child))
+                db.execSQL("UPDATE categories SET parent = ? WHERE name = ?", arrayOf<Any>(parent, child))
             }
         }
         // What was bought, per payment: the laptop's list wins where both have one. It has already taken
