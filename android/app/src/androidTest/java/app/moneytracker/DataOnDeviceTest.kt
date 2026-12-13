@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
 import app.moneytracker.core.Csv
+import app.moneytracker.core.GiftCards
 import app.moneytracker.data.Repository
 import app.moneytracker.security.KeyStoreProblem
 import app.moneytracker.security.Vault
@@ -140,6 +141,39 @@ class DataOnDeviceTest {
         assertEquals("and are not reported as deleted", 1, r.syncPayload().getJSONArray("deleted").length())
     }
 
+    @Test fun billSubcategories() {
+        val r = open()
+        assertEquals("Bills", r.parents()["Electricity"])
+        assertTrue("subcategories can be picked", "Wifi & broadband" in r.categories())
+        assertEquals("Gym membership", r.addCategory(" Gym  membership ", "Bills"))
+        assertEquals("Bills", r.parents()["Gym membership"])
+        assertEquals("an existing name is reused", "Gym membership", r.addCategory("gym membership", null))
+        val nested = runCatching { r.addCategory("Hot water", "Electricity") }.exceptionOrNull()?.message
+        assertEquals("Only one level of subcategories is allowed.", nested)
+        assertEquals("Bills", r.syncPayload().getJSONObject("categoryParents").getString("Gym membership"))
+        // The laptop's grouping is the answer: here it moved Water out of Bills.
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("categoryParents",
+            JSONObject().put("Electricity", "Bills").put("Gym membership", "Bills").put("Groceries", "Food")))
+        assertNull(r.parents()["Water"])
+        assertEquals("Food", r.parents()["Groceries"])
+        assertEquals("Bills", r.parents()["Gym membership"])
+    }
+
+    @Test fun itemsCorrectedByHand() {
+        val r = open()
+        r.add("Monzo", Csv.parse(statement), "statement")
+        val id = r.entries().first().id
+        r.setItems(id, listOf(BillItem("Eggs", 1, 0)))
+        assertEquals("items read from a bill are not marked as corrected", 0, r.syncPayload().getJSONArray("itemsEdited").length())
+        r.editItems(id, listOf(BillItem("Eggs", 1, 250)))
+        assertEquals(250L, r.itemsOf(id).single().pence)
+        assertEquals("the laptop is told to take this list", id, r.syncPayload().getJSONArray("itemsEdited").getString(0))
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("items", JSONArray().put(JSONObject()
+            .put("transaction_id", id).put("name", "Eggs").put("quantity", 1).put("pence", 250).put("saved", 0))))
+        assertEquals("sent once", 0, r.syncPayload().getJSONArray("itemsEdited").length())
+        assertEquals(250L, r.itemsOf(id).single().pence)
+    }
+
     @Test fun mergingTheLaptopsReply() {
         val r = open()
         r.add("Monzo", Csv.parse(statement), "statement")
@@ -199,6 +233,39 @@ class DataOnDeviceTest {
         // Paid in cash: final straight away.
         assertEquals("saved", r.saveBill(BillDraft("Market", "2026-11-07", 300, "cash", listOf(BillItem("Apples", 1, 300)))).status)
         assertEquals("Cash", r.entries().single { it.description == "Market" }.account)
+        // Paid by gift card: a "Gift card" payment at full value, not a bill left to check.
+        val gift = r.saveBill(BillDraft("Morrisons", "2026-11-08", 600, "gift", listOf(BillItem("Milk", 1, 600))))
+        assertEquals("saved", gift.status)
+        assertTrue(gift.note.contains(Repository.GIFT_ACCOUNT))
+        val paid = r.entries().single { it.description == "Morrisons" }
+        assertEquals(Repository.GIFT_ACCOUNT, paid.account)
+        assertEquals(-600L, paid.pence)
+        assertEquals(0, r.pendingBills().size)
+        // Linked to a card bought at 20% off on the laptop, it costs the phone's copy 4.80 too.
+        val reply = org.json.JSONObject().put("transactions", org.json.JSONArray().put(org.json.JSONObject()
+            .put("id", paid.id).put("date", paid.date.toString()).put("account", Repository.GIFT_ACCOUNT)
+            .put("description", "Morrisons").put("pence", -480L).put("category", paid.category).put("manual", false)))
+        r.mergeFromLaptop(reply)
+        assertEquals(-480L, r.entries().single { it.id == paid.id }.pence)
+        // Cards come from the laptop; a name and a link set here wait for the next sync.
+        val second = r.saveBill(BillDraft("Iceland", "2026-11-09", 300, "gift", listOf(BillItem("Peas", 1, 300))))
+        assertEquals("saved", second.status)
+        val iceland = r.entries().single { it.description == "Iceland" }
+        val cards = org.json.JSONArray().put(org.json.JSONObject().put("id", "c".repeat(24)).put("date", "2026-11-01")
+            .put("description", "VOUCHERSTORE").put("paid", 800L).put("face", 1000L).put("label", "").put("assumed", true)
+            .put("uses", org.json.JSONArray().put(org.json.JSONObject().put("id", paid.id).put("date", "2026-11-08")
+                .put("shop", "Morrisons").put("value", 600L).put("cost", 480L).put("unlink", true))))
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards))
+        assertEquals(400L, r.giftCards().single().left)
+        assertEquals(listOf(iceland.id), GiftCards.unlinked(r.giftCards(), r.entries()).map { it.id })
+        r.renameGiftCard("c".repeat(24), "Iceland card")
+        r.linkGiftPayment(iceland.id, "c".repeat(24))
+        assertEquals("Iceland card", r.giftCards().single().name)
+        assertEquals(100L, r.giftCards().single().left)
+        assertEquals(2, r.syncPayload().getJSONArray("giftActions").length())
+        // The laptop made both: the queue empties and its cards are taken.
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards).put("giftActionsDone", 2))
+        assertEquals(0, r.giftActions().size)
         val nothing = r.saveBill(BillDraft("", "", 0, "", emptyList()))
         assertEquals("an unreadable photo is not kept", "error", nothing.status)
         assertEquals(0, r.pendingBills().size)

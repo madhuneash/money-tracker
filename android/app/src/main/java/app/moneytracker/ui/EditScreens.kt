@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +34,7 @@ private val PICKED = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)", Locale.UK)
 /** Adding a payment by hand, such as cash, with the calculator pad from the design. */
 @Composable
 fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> Unit,
+              parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { _, _ -> null },
               onSave: (LocalDate, String, String, Long, String, String) -> Unit) {
     var income by remember { mutableStateOf(false) }
     var date by remember { mutableStateOf(LocalDate.now()) }
@@ -69,10 +71,11 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                 if (value != null && expression.any { it in "+-×" }) Text("= " + Money.format(value), color = Palette.AccentLight, style = MaterialTheme.typography.bodySmall)
             }
             Field("Category") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                // Money in is income or a transfer; money out can go in any category, or a new one made here.
+                if (income) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                     for (c in choices) FilterChip(category == c, { category = c }, { Text(c, fontSize = 12.sp) },
                         leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
-                }
+                } else CategoryPicker(choices, parents, category, { category = it; error = "" }, onNewCategory)
             }
             Field("Account") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -104,6 +107,51 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                     picking = false
                 }) { Text("OK") }
             }) { DatePicker(state) }
+    }
+}
+
+/**
+ * Choosing a category: the main ones, then each one's subcategories under its name (Bills: Electricity,
+ * Gas, Water...). Below, a new category can be made, on its own or under another, and is chosen at once.
+ * [onCreate] makes it and gives back its name, or null if it could not.
+ */
+@Composable
+fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chosen: String, onPick: (String) -> Unit,
+                   onCreate: (String, String?) -> String?) {
+    val groups = remember(categories, parents) { Categories.grouped(categories, parents) }
+    @Composable fun chip(c: String) = FilterChip(chosen == c, { onPick(c) }, { Text(c, fontSize = 12.sp) },
+        leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+        for ((c, _) in groups) chip(c)
+    }
+    for ((parent, children) in groups) if (children.isNotEmpty()) {
+        Text("$parent ›", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 10.dp)) {
+            for (c in children) chip(c)
+        }
+    }
+    var newName by remember { mutableStateOf("") }
+    var under by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    // Subcategories go one level deep under a spending category, as on the laptop.
+    val tops = groups.map { it.first }.filter { it !in Categories.NOT_SPENDING && it != Categories.OTHER }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+        OutlinedTextField(newName, { newName = it.take(40) }, singleLine = true, label = { Text("New category") },
+            modifier = Modifier.weight(1f).testTag("new category"))
+        Spacer(Modifier.width(8.dp))
+        FilledTonalButton(onClick = { onCreate(newName.trim(), under)?.let { onPick(it); newName = "" } },
+            enabled = newName.trim().length >= 2) { Text("Add") }
+    }
+    Box {
+        TextButton(onClick = { menu = true }) {
+            Text(if (under == null) "On its own" else "Under $under", style = MaterialTheme.typography.bodySmall)
+            Icon(Icons.Rounded.ArrowDropDown, null)
+        }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text("On its own") }, { under = null; menu = false })
+            for (t in tops) DropdownMenuItem({ Text("Under $t") }, { under = t; menu = false },
+                leadingIcon = { Icon(categoryIcon(t), null, Modifier.size(18.dp)) })
+        }
     }
 }
 
@@ -177,9 +225,10 @@ object Calculator {
 @Composable
 fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                onCategory: (String, Boolean) -> Unit, onNote: (String) -> Unit, onDelete: () -> Unit,
-               items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {}) {
+               items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {},
+               onSaveItems: (List<app.moneytracker.core.BillItem>) -> Unit = {},
+               parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n }) {
     var similar by remember { mutableStateOf(true) }
-    var newName by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(entry.note) }
     TypingSheet(onDismiss = { if (note != entry.note) onNote(note); onDismiss() }) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
@@ -194,19 +243,11 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 }
                 Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold)
             }
-            ItemsList(items, onRemoveItems)
+            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence)
             Spacer(Modifier.height(18.dp))
             Text("Category", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (c in categories) FilterChip(c == entry.category, { if (c != entry.category) onCategory(c, similar) }, { Text(c, fontSize = 12.sp) },
-                    leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                OutlinedTextField(newName, { newName = it.take(40) }, singleLine = true, label = { Text("New category") }, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                FilledTonalButton(onClick = { if (newName.isNotBlank()) onCategory(newName.trim(), similar) }) { Text("Use") }
-            }
+            CategoryPicker(categories, parents, entry.category, { c -> if (c != entry.category) onCategory(c, similar) }, onNewCategory)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { similar = !similar }.padding(vertical = 8.dp)) {
                 Switch(similar, { similar = it })
                 Spacer(Modifier.width(10.dp))

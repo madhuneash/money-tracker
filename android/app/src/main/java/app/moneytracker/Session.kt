@@ -33,6 +33,9 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         private set
     var categories by mutableStateOf<List<String>>(emptyList())
         private set
+    /** Each subcategory and the category it is under. */
+    var parents by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
     var budgets by mutableStateOf<List<app.moneytracker.core.Budget>>(emptyList())
         private set
     var rules by mutableStateOf<Map<String, String>>(emptyMap())
@@ -106,6 +109,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         val r = repo ?: return
         entries = r.entries()
         categories = r.categories()
+        parents = r.parents()
         budgets = r.budgetList()
         rules = r.rules()
         imports = r.imports()
@@ -121,7 +125,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         main = null
         key?.fill(0)
         key = null
-        entries = emptyList(); categories = emptyList(); budgets = emptyList(); rules = emptyMap(); imports = emptyList(); pendingBills = emptyList(); itemized = emptySet()
+        entries = emptyList(); categories = emptyList(); parents = emptyMap(); budgets = emptyList(); rules = emptyMap(); imports = emptyList(); pendingBills = emptyList(); itemized = emptySet()
     }
 
     /** Erases everything: the database file and every key. */

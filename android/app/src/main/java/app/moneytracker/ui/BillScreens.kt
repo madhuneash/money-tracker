@@ -124,16 +124,37 @@ private fun ItemEditor(item: BillItem, onChange: (BillItem) -> Unit, onRemove: (
     }
 }
 
-/** What was bought, shown on a payment that has a bill. */
+/**
+ * What was bought, shown on a payment that has a bill. "Edit items" lets you correct a name, how many
+ * or the price paid of any line, for when the bill was read wrongly.
+ */
 @Composable
-fun ItemsList(items: List<BillItem>, onRemove: () -> Unit) {
+fun ItemsList(items: List<BillItem>, onRemove: () -> Unit, onSave: (List<BillItem>) -> Unit = {}, paid: Long = 0) {
     if (items.isEmpty()) return
+    var editing by remember(items) { mutableStateOf(false) }
     Spacer(Modifier.height(14.dp))
     Text("What you bought", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+    if (editing) {
+        val draft = remember(items) { mutableStateListOf(*items.toTypedArray()) }
+        draft.forEachIndexed { i, item -> ItemEditor(item, onChange = { draft[i] = it }, onRemove = { draft.removeAt(i) }) }
+        TextButton(onClick = { draft.add(BillItem("", 1, 0)) }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(4.dp)); Text("Add a line") }
+        val sum = draft.sumOf { it.pence }
+        Text("Items add up to ${Money.format(sum)}" + if (paid > 0) " · payment ${Money.format(paid)}" else "",
+            color = if (paid <= 0 || sum == paid) Palette.Green else Palette.Amber, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+            Button(onClick = { onSave(draft.filter { it.name.isNotBlank() }.toList()); editing = false },
+                enabled = draft.any { it.name.isNotBlank() }) { Text("Save items") }
+            TextButton(onClick = { editing = false }) { Text("Cancel") }
+        }
+        return
+    }
     for (i in items) Row(Modifier.padding(vertical = 3.dp)) {
         Text("${i.quantity} × ${i.name}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         if (i.saved > 0) Text("saved ${Money.format(i.saved)}  ", color = Palette.Green, style = MaterialTheme.typography.bodySmall)
         Text(Money.format(i.pence), style = MaterialTheme.typography.bodySmall)
     }
-    TextButton(onClick = onRemove) { Text("Remove these items", color = Palette.Muted) }
+    Row {
+        TextButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Edit items") }
+        TextButton(onClick = onRemove) { Text("Remove these items", color = Palette.Muted) }
+    }
 }

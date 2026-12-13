@@ -8,6 +8,15 @@ public final class Categories {
     public static final String TRANSFER = "Transfer";
     public static final String INCOME = "Income";
     public static final String OTHER = "Uncategorised";
+    public static final String BILLS = "Bills";
+
+    /** Subcategories of Bills that every database starts with. More can be added under it. */
+    public static List<String> billSubcategories(Country country) {
+        List<String> all = new ArrayList<>(List.of("Electricity", "Gas", "Water", "Rent", "Wifi & broadband", "Mobile",
+                "Council tax", "Insurance", "TV licence"));
+        if (country == Country.INDIA) all.removeAll(List.of("Council tax", "TV licence"));
+        return all;
+    }
 
     public static final List<String> ALL = List.of(
             "Groceries", "Eating out", "Shopping", "Electronics & home", "Transport", "Bills",
@@ -39,7 +48,17 @@ public final class Categories {
         rule("Electronics & home", "argos|currys|ikea|b&q|screwfix|john lewis");
         rule("Shopping", "amazon|amzn|ebay|primark|next\\b|tk ?maxx|temu|shein");
         rule("Transport", "tfl\\b|trainline|uber\\b|bolt\\b|shell\\b|bp\\b|esso|petrol|parking|national rail|ringgo");
-        rule("Bills", "council tax|british gas|octopus|edf\\b|e\\.on|thames water|water\\b|virgin media|sky\\b|bt\\b|vodafone|o2\\b|ee\\b|three\\b|tv licen|insurance|rent\\b|mortgage");
+        // Bills, split into its subcategories ([SUBCATEGORIES]); what fits none of them stays in Bills.
+        rule("Council tax", "council tax");
+        rule("TV licence", "tv licen");
+        rule("Electricity", "octopus|edf\\b|e\\.on|ovo\\b|so energy|electric");
+        rule("Gas", "british gas|gas\\b");
+        rule("Water", "thames water|southern water|anglian water|severn trent|affinity water|water\\b");
+        rule("Wifi & broadband", "virgin media|sky\\b|bt\\b|broadband|wi-?fi|fibre|plusnet|talktalk|hyperoptic");
+        rule("Mobile", "vodafone|o2\\b|ee\\b|three\\b|giffgaff|lebara|smarty|voxi|lyca");
+        rule("Insurance", "insurance|aviva|admiral|direct line");
+        rule("Rent", "rent\\b|lettings?\\b");
+        rule(BILLS, "mortgage");
         rule("Health", "boots\\b|superdrug|pharmacy|dentist|optician|specsavers");
         rule("Entertainment", "cinema|odeon|vue\\b|cineworld|steam\\b|playstation|xbox|ticketmaster");
         rule("Cash", "atm\\b|cash withdrawal|cashpoint");
@@ -54,7 +73,14 @@ public final class Categories {
         india("Electronics & home", "croma|reliance digital|vijay sales|ikea|pepperfry|urban ?company");
         india("Shopping", "amazon|amzn|flipkart|myntra|ajio|meesho|nykaa|tata ?cliq|lifestyle|westside|trends");
         india("Transport", "ola\\b|olacabs|uber|rapido|irctc|redbus|metro|fastag|petrol|fuel|hpcl|bpcl|indian ?oil|iocl|parking");
-        india("Bills", "electricity|eb bill|tneb|tangedco|bescom|msedcl|bses|tata power|airtel|jio\\b|vodafone|vi prepaid|bsnl|broadband|fibernet|recharge|lpg|indane|bharat gas|water tax|property tax|lic\\b|insurance|premium|rent\\b|maintenance|emi\\b|loan");
+        india("Electricity", "electricity|eb bill|tneb|tangedco|bescom|msedcl|bses|tata power");
+        india("Wifi & broadband", "broadband|fibernet|wi-?fi");
+        india("Mobile", "airtel|jio\\b|vodafone|vi prepaid|bsnl|recharge");
+        india("Gas", "lpg|indane|bharat gas|hp gas");
+        india("Water", "water tax|water bill");
+        india("Insurance", "lic\\b|insurance|premium");
+        india("Rent", "rent\\b");
+        india(BILLS, "property tax|maintenance|emi\\b|loan");
         india("Health", "apollo|pharmeasy|1mg|medplus|netmeds|pharmacy|medical|hospital|clinic|diagnostic|lab\\b");
         india("Entertainment", "bookmyshow|pvr|inox|cinema|steam\\b|playstation");
         india("Cash", "atm\\b|atw-|nwd-|cash wdl|cash withdrawal|cwdr");

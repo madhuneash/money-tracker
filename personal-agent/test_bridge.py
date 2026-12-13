@@ -3,6 +3,7 @@
 No real data and no Money tracker needed. Run:  python3 personal-agent/test_bridge.py
 """
 import json
+import re
 import os
 import subprocess
 import sys
@@ -13,12 +14,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "money_tracker_bridge.py")
 TOKEN = "t" * 40
 seen = []
+sessions = []
 
 
 class FakeTracker(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         seen.append((self.path, self.headers.get("Authorization") == "Bearer " + TOKEN))
+        sessions.append(self.headers.get("X-Agent-Session"))
         if body.get("id") is None:
             self.send_response(202); self.end_headers(); return
         result = {"tools": [{"name": "list_categories"}]} if body["method"] == "tools/list" else {}
@@ -65,6 +68,14 @@ def check(what, cond):
 r = run(MONEY_TRACKER_PORT=str(port))
 check("no WSL: connects to 127.0.0.1 by itself and gets the tools", tools(r) == 1)
 check("the token is sent, to /mcp", seen and all(p == "/mcp" and auth for p, auth in seen))
+check("one made-up session id for the run", len(set(sessions)) == 1 and re.fullmatch(r"bridge-[0-9a-f]{12}", sessions[0]))
+
+sessions.clear()
+run(MONEY_TRACKER_PORT=str(port), AGENT_SESSION_ID="zeus-phone-1")
+check("AGENT_SESSION_ID names the session", set(sessions) == {"zeus-phone-1"})
+sessions.clear()
+run(MONEY_TRACKER_PORT=str(port), AGENT_SESSION_ID="bad id; X-Evil: 1")
+check("an odd AGENT_SESSION_ID is not passed on", sessions and all(s.startswith("bridge-") for s in sessions))
 
 seen.clear()
 r = run(MONEY_TRACKER_URL=f"http://localhost:{port}/mcp")

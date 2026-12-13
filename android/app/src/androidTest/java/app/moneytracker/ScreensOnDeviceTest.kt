@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.data.Repository
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -87,7 +88,7 @@ class ScreensOnDeviceTest {
             compose.waitForIdle()
         }
         compose.onNodeWithContentDescription("Stats").performClick()
-        see("DEBITS")
+        see("CARRIED FORWARD") // the credits and debits row is on Transactions now
 
         // ---- a category with two payments opens on the chart to list them
         compose.onNodeWithContentDescription("Add a payment").performClick()
@@ -118,16 +119,45 @@ class ScreensOnDeviceTest {
         see(name(now.plusMonths(2)))
         swipe(2, back = true)
         see(name(now))
+        // ---- gift cards, in place of the old Ask tab: none until the laptop sends them
+        compose.onAllNodesWithText("Gift cards").onFirst().performClick()
+        see("No gift cards here yet")
+        see("Nothing waiting to sync")
+        compose.onAllNodesWithText("Ask").fetchSemanticsNodes().let { assertTrue("no Ask tab", it.isEmpty()) }
+        // Back to the Stats tab at the top (the bottom bar may say "Stats" too).
+        val stats = compose.onAllNodesWithText("Stats").fetchSemanticsNodes()
+        compose.onAllNodesWithText("Stats")[stats.indices.minBy { stats[it].boundsInRoot.top }].performClick()
+        see("CARRIED FORWARD")
         compose.onNodeWithContentDescription("Accounts").performClick()
         see("Bill photos")
         compose.onNodeWithContentDescription("Settings").performClick()
         see("Change PIN")
 
+        // ---- a new subcategory of Bills, made while adding a payment
+        compose.onNodeWithContentDescription("Transactions").performClick()
+        compose.onNodeWithContentDescription("Add a payment").performClick()
+        see("Amount debited")
+        compose.onAllNodesWithText("4").onLast().performClick()
+        compose.onNodeWithTag("new category").performScrollTo().performTextInput("Gym membership")
+        compose.onNodeWithText("On its own").performScrollTo().performClick()
+        tap("Under Bills")
+        compose.onNodeWithText("Add").performScrollTo().performClick()
+        compose.onNodeWithText("e.g. Corner shop").performScrollTo().performTextInput("Leisure centre")
+        tap("Save")
+        compose.onNodeWithContentDescription("Transactions").performClick()
+        see("Leisure centre")
+        tap("Leisure centre")
+        see("Bills ›") // its subcategories are listed under it: Electricity, Gas... and the new one
+        see("Gym membership")
+        // ---- the sheet closes when its handle is dragged down
+        compose.onNodeWithTag("sheet handle", useUnmergedTree = true).performTouchInput { swipeDown(startY = centerY, endY = centerY + 700f) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Also move similar payments", substring = true).fetchSemanticsNodes().isEmpty() }
+
         // ---- deleting the typed payment
         compose.onNodeWithContentDescription("Transactions").performClick()
         tap("Market stall")
         see("Delete this payment")
-        tap("Delete this payment")
+        compose.onNodeWithText("Delete this payment").performScrollTo().performClick() // below the categories
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Market stall").fetchSemanticsNodes().isEmpty() }
 
         // ---- locking and unlocking

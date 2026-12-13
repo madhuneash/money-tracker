@@ -894,6 +894,59 @@ public final class SpendTest {
         eq(2, ((List<?>) ((Map<?, ?>) ((List<?>) after3.get("giftCards")).get(0)).get("uses")).size(), "entry split");
         eq(true, Json.write(after3.get("groceries")).contains("Bread"), "items on the gift card purchase");
 
+        // Paid by gift card with no card for that shop: a payment straight away, linked to a card later.
+        auto.add("HSBC debit", Csv.parse("05/06/2025,VOUCHERSTORE,-8.00\n", false)); // £10 card bought at 20% off
+        long beforeGift = (Long) auto.summary("2025-06").get("total");
+        Map<String, Object> giftBill = auto.saveBill(made3.apply("Morrisons", "gift"));
+        eq("saved", giftBill.get("status"), "a gift card bill is added, not left to check");
+        eq(true, ((String) giftBill.get("note")).contains(Store.GIFT_ACCOUNT), "and says it was paid by gift card");
+        eq(beforeGift + 600, auto.summary("2025-06").get("total"), "counted at its full value until linked");
+        List<?> unlinked = (List<?>) auto.summary("2025-06").get("giftUnlinked");
+        eq(1, unlinked.size(), "waiting to be linked to a card");
+        eq(1L, auto.allLines().stream().filter(l -> Store.GIFT_ACCOUNT.equals(l.get("account"))
+                && "Morrisons".equals(l.get("description"))).count(), "in the transactions as a gift card payment");
+        String giftPayment = (String) ((Map<?, ?>) unlinked.get(0)).get("id");
+        Map<?, ?> voucherCard = ((List<?>) auto.summary("2025-06").get("giftCards")).stream().map(c -> (Map<?, ?>) c)
+                .filter(c -> c.get("date").equals("2025-06-05")).findFirst().orElseThrow();
+        eq("already", auto.saveBill(made3.apply("Morrisons", "gift")).get("status"), "the same bill again is already saved");
+        eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "still one payment");
+        auto.linkGiftPayment(giftPayment, (String) voucherCard.get("id"));
+        eq(beforeGift + 480, auto.summary("2025-06").get("total"), "linked: costs your share of the card's price");
+        eq(0, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "nothing left to link");
+        Map<?, ?> linkedCard = ((List<?>) auto.summary("2025-06").get("giftCards")).stream().map(c -> (Map<?, ?>) c)
+                .filter(c -> c.get("id").equals(voucherCard.get("id"))).findFirst().orElseThrow();
+        eq(400L, linkedCard.get("left"), "taken off the card's balance");
+        eq(true, Json.write(auto.summary("2025-06").get("groceries")).contains("Bread"), "the bill's items stay with it");
+        String linkedTwice = "";
+        try {
+            auto.linkGiftPayment(giftPayment, (String) voucherCard.get("id"));
+        } catch (IllegalArgumentException e) {
+            linkedTwice = e.getMessage();
+        }
+        eq(false, linkedTwice.isEmpty(), "not linked twice");
+        auto.undoGiftUse(giftPayment);
+        eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "undo: waiting to be linked again");
+        eq(beforeGift + 600, auto.summary("2025-06").get("total"), "undo: back at its full value, not removed");
+
+        // The same changes sent from the phone at a sync, in order; one that cannot be made is reported.
+        String morrisonsCard = (String) voucherCard.get("id");
+        List<String> giftFailed = auto.applyGiftActions(List.of(
+                Store.map("kind", "rename", "card", morrisonsCard, "label", "Morrisons card"),
+                Store.map("kind", "link", "card", morrisonsCard, "payment", giftPayment),
+                Store.map("kind", "link", "card", morrisonsCard, "payment", "not-a-payment"),
+                Store.map("kind", "fly")));
+        eq(2, giftFailed.size(), "an unknown payment and an unknown change are reported");
+        Map<?, ?> renamedCard = ((List<?>) auto.summary("2025-06").get("giftCards")).stream().map(c -> (Map<?, ?>) c)
+                .filter(c -> c.get("id").equals(morrisonsCard)).findFirst().orElseThrow();
+        eq("Morrisons card", renamedCard.get("label"), "renamed from the phone");
+        eq(1000L, renamedCard.get("face"), "renaming keeps its value");
+        eq(true, ((Map<?, ?>) ((List<?>) renamedCard.get("uses")).get(0)).get("unlink"), "a bill's payment can be unlinked");
+        eq(beforeGift + 480, auto.summary("2025-06").get("total"), "linked from the phone");
+        eq(-480L, auto.linesForPhone().stream().filter(l -> l.get("id").equals(giftPayment)).findFirst().orElseThrow()
+                .get("pence"), "the phone is sent what it cost");
+        eq(0, auto.applyGiftActions(List.of(Store.map("kind", "unlink", "payment", giftPayment))).size(), "unlinked from the phone");
+        eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "waiting for a card again");
+
         Store kept2 = new Store(dir.resolve("kept.db"));
         java.util.function.BiFunction<String, String, Map<String, Object>> made4 = (shop, day) -> Store.map(
                 "shop", shop, "date", day, "total", 250L, "tender", "card", "items",
@@ -1074,6 +1127,48 @@ public final class SpendTest {
                 TOTAL DISCOUNT 1.29
                 """);
         eq(109L, discounted.get("total"), "total discount is not the total");
+
+        // Iceland: an AMOUNT and a SAVING column, a QTY column, a multi-buy saving after the total, then the balance due.
+        String iceland = """
+                Iceland
+                QTY DESCRIPTION AMOUNT SAVING
+                1 LARGE EGGS 6 PACK £1.80 £0.00
+                2 SHORTBRD FINGER 300G £2.00 £0.00
+                1 CHILLI CRUNCH 450G £4.00 -£0.67
+                1 CHICKEN TENDERS 450G £4.00 -£0.67
+                1 SHREDDED CHICKEN £4.00 -£0.66
+                Sold Items: 6
+                Total £15.80
+                SAVINGS:
+                Mix & Match 3 For £10.00 - Core -£2.00
+                BALANCE DUE £13.80
+                TENDERS:
+                Gift Card £13.80
+                Your Total Savings Today is -£2.00
+                03/12/2026 18:57
+                """;
+        Map<String, Object> ice = Bill.fromText(iceland);
+        eq(1380L, ice.get("total"), "Iceland: the balance due is what was paid");
+        eq("gift", ice.get("tender"), "Iceland: paid by gift card");
+        eq("[LARGE EGGS 6 PACK 1 180 0, SHORTBRD FINGER 300G 2 200 0, CHILLI CRUNCH 450G 1 333 67, "
+                + "CHICKEN TENDERS 450G 1 333 67, SHREDDED CHICKEN 1 334 66]",
+                ((List<?>) ice.get("items")).stream().map(o -> (Map<?, ?>) o)
+                        .map(i -> i.get("name") + " " + i.get("quantity") + " " + i.get("pence") + " " + i.get("saved")).toList().toString(),
+                "Iceland: price from AMOUNT, money off from SAVING, count from QTY");
+        // The same bill photographed: both price columns are separate pieces, a little lower than their names.
+        List<Screenshot.Line> icePieces = new ArrayList<>();
+        String[] rowsRead = iceland.strip().split("\n");
+        for (int r = 0; r < rowsRead.length; r++) {
+            java.util.regex.Matcher two = java.util.regex.Pattern.compile("^(.*?) (-?£\\d+\\.\\d\\d) (-?£\\d+\\.\\d\\d)$").matcher(rowsRead[r]);
+            if (two.matches()) {
+                icePieces.add(new Screenshot.Line(r * 40, 20, two.group(1)));
+                icePieces.add(new Screenshot.Line(r * 40 + 14, 520, two.group(2)));
+                icePieces.add(new Screenshot.Line(r * 40 + 15, 640, two.group(3)));
+            } else icePieces.add(new Screenshot.Line(r * 40, 20, rowsRead[r]));
+        }
+        Map<String, Object> icePhoto = Bill.parse(Bill.level(icePieces));
+        eq(ice.get("items"), icePhoto.get("items"), "Iceland photo: both price columns stay with their item");
+        eq(1380L, icePhoto.get("total"), "Iceland photo: balance due");
         Map<String, Object> gratis = Bill.fromText("""
                 Lidl
                 Doughnut 0.49 A
@@ -1256,6 +1351,28 @@ public final class SpendTest {
         Map<String, Object> syncItems2 = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(),
                 List.of(Map.of("transaction_id", syncGym, "name", "Something else", "quantity", 1L, "pence", 300L)));
         eq(0, syncItems2.get("bills"), "laptop's items kept");
+        // Corrected by hand on the phone: the phone's list replaces the laptop's.
+        Map<String, Object> syncEdited = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(),
+                List.of(Map.of("transaction_id", syncGym, "name", "Bread", "quantity", 1L, "pence", 150L, "saved", 0L)),
+                List.of(), List.of(syncGym, "not-an-id"), Map.of());
+        eq(1, syncEdited.get("bills"), "phone's corrected items taken");
+        eq(true, syncEdited.get("items").toString().contains("pence=150") && !syncEdited.get("items").toString().contains("Milk"),
+                "laptop now has the corrected list only");
+        Map<String, Object> syncCleared = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of(),
+                List.of(), List.of(syncGym), Map.of());
+        eq(false, syncCleared.get("items").toString().contains(syncGym), "items removed on the phone are removed here");
+
+        // Bills has subcategories; one made on the phone goes under its parent here too.
+        Map<?, ?> parents = synced.categoryParents();
+        eq("Bills", parents.get("Electricity"), "electricity is under bills");
+        eq("Bills", parents.get("Wifi & broadband"), "wifi is under bills");
+        eq("Food", parents.get("Groceries"), "existing grouping kept");
+        Map<String, Object> syncParents = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), List.of(),
+                Map.of("Gym membership", "Bills", "Groceries", "Shopping", "Bad", "Income"));
+        Map<?, ?> phoneGrouping = (Map<?, ?>) syncParents.get("categoryParents");
+        eq("Bills", phoneGrouping.get("Gym membership"), "a subcategory made on the phone");
+        eq("Food", phoneGrouping.get("Groceries"), "the laptop's own grouping stays");
+        eq(false, phoneGrouping.containsKey("Bad"), "only spending categories are grouped");
         }
 
         // Personal agent tools: "total bills from June 2025 to April 2026, without mobile and wifi".
@@ -1750,7 +1867,7 @@ public final class SpendTest {
 
         eq("Eating out", Categories.categorise(Country.INDIA, "UPI-SWIGGY-ORDER", -1, Map.of()), "Swiggy");
         eq("Groceries", Categories.categorise(Country.INDIA, "UPI-SWIGGY INSTAMART", -1, Map.of()), "Instamart is groceries");
-        eq("Bills", Categories.categorise(Country.INDIA, "TANGEDCO ELECTRICITY BILL", -1, Map.of()), "electricity");
+        eq("Electricity", Categories.categorise(Country.INDIA, "TANGEDCO ELECTRICITY BILL", -1, Map.of()), "electricity");
         eq("Cash", Categories.categorise(Country.INDIA, "ATW-[number]-MADEUP ATM", -1, Map.of()), "ATM withdrawal");
         eq("Income", Categories.categorise(Country.INDIA, "NEFT CR-MADEUP EMPLOYER-SALARY OCT", 1, Map.of()), "salary");
         eq("Shopping", Categories.categorise(Country.INDIA, "UPI-FLIPKART", -1, Map.of()), "Flipkart");

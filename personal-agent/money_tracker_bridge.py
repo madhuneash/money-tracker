@@ -28,6 +28,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 HOME = os.path.expanduser("~")
 TOKEN_FILE = os.environ.get("MONEY_TRACKER_TOKEN_FILE") or os.path.join(HOME, ".personal-agent", "money-tracker", "token")
@@ -123,11 +124,21 @@ def refusing(message, why):
     return error(msg_id, "Money tracker tools are off: " + why + ".")
 
 
+def session_id():
+    """Names this agent session in the Money tracker's audit log: AGENT_SESSION_ID if it is a plain short id,
+    otherwise one made up for this run of the bridge. Never a secret."""
+    given = os.environ.get("AGENT_SESSION_ID", "").strip()
+    return given if re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", given) else "bridge-" + uuid.uuid4().hex[:12]
+
+
+SESSION = session_id()
+
+
 def forward(message, token):
     data = json.dumps(message).encode()
     request = urllib.request.Request(
         endpoint(), data=data, method="POST",
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token, "X-Agent-Session": SESSION})
     try:
         with urllib.request.urlopen(request, timeout=30) as r:
             body = r.read()
