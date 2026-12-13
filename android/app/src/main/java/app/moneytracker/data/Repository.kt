@@ -20,7 +20,11 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     companion object {
         const val AWAITING = "Awaiting statement" // a bill's payment until its statement is imported
-        private const val VERSION = 5 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings
+        const val GIFT_ACCOUNT = GiftCards.ACCOUNT // paid with a gift card; linked to its card
+        private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
+        private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
+        private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
+        private const val VERSION = 6 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -47,6 +51,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     private fun migrate() {
         if (db.version >= VERSION) return
+        val before = db.version
         db.beginTransaction()
         try {
             db.execSQL("""CREATE TABLE IF NOT EXISTS transactions (
@@ -84,11 +89,20 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 if (name !in budgetColumns) db.execSQL("ALTER TABLE budgets ADD COLUMN $name $type")
             // 5: each account's balance before its earliest statement that prints one.
             db.execSQL("CREATE TABLE IF NOT EXISTS openings (account TEXT PRIMARY KEY, date TEXT NOT NULL, pence INTEGER NOT NULL)")
+            // 6: subcategories, one level deep as on the laptop; Bills starts with electricity, gas, water...
+            val categoryColumns = db.rawQuery("PRAGMA table_info(categories)", emptyArray<String>()).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            }
+            if ("parent" !in categoryColumns) db.execSQL("ALTER TABLE categories ADD COLUMN parent TEXT")
+            for (name in Categories.billSubcategories(country))
+                db.execSQL("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, ?)", arrayOf<Any>(name, Categories.BILLS))
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+        // Payments filed under Bills by the built-in rules move to its new subcategories.
+        if (before in 1 until 6) transaction { refresh() }
     }
 
     private inline fun <T> transaction(work: () -> T): T {
@@ -116,6 +130,28 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             buildList { while (c.moveToNext()) add(c.getString(0)) }
         }
         return (Categories.all(country) + own).distinct()
+    }
+
+    /** Each subcategory and the category it is under. */
+    fun parents(): Map<String, String> = db.rawQuery("SELECT name, parent FROM categories WHERE parent IS NOT NULL", emptyArray<String>())
+        .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
+
+    /**
+     * A new category made here, under [parent] if one is given (one level deep, spending only). An
+     * existing one is left as it is. It reaches the laptop at the next sync.
+     */
+    fun addCategory(name: String, parent: String?): String = transaction {
+        val clean = name.trim().replace(Regex("\\s+"), " ")
+        require(clean.length in 2..40 && clean.any { it.isLetterOrDigit() }) { "A category name needs 2 to 40 letters or numbers." }
+        val existing = categories().firstOrNull { it.equals(clean, ignoreCase = true) }
+        if (existing != null) return@transaction existing
+        val top = parent?.takeIf { it.isNotBlank() }
+        if (top != null) {
+            require(top in categories() && top !in Categories.NOT_SPENDING && top != Categories.OTHER) { "Choose a spending category to put it under." }
+            require(top !in parents()) { "Only one level of subcategories is allowed." }
+        }
+        db.execSQL("INSERT INTO categories (name, parent) VALUES (?, ?)", arrayOf<Any?>(clean, top))
+        clean
     }
 
     fun rules(): Map<String, String> = db.rawQuery("SELECT keyword, category FROM rules ORDER BY keyword", emptyArray<String>())
@@ -252,6 +288,19 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     fun setItems(transactionId: String, items: List<BillItem>) = transaction { replaceItems(transactionId, items) }
 
+    /**
+     * Items corrected or removed by hand. The payment is remembered until the next sync, which tells the
+     * laptop to take this list in place of its own, so the correction is not undone.
+     */
+    fun editItems(transactionId: String, items: List<BillItem>) = transaction {
+        replaceItems(transactionId, items)
+        setSetting(ITEMS_EDITED, org.json.JSONArray((editedItems() + transactionId).distinct()).toString())
+    }
+
+    private fun editedItems(): List<String> = runCatching {
+        org.json.JSONArray(setting(ITEMS_EDITED) ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
     private fun replaceItems(transactionId: String, items: List<BillItem>) {
         db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(transactionId))
         for (i in items.take(100)) db.execSQL("INSERT INTO items (transaction_id, name, quantity, pence, saved) VALUES (?, ?, ?, ?, ?)",
@@ -261,7 +310,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     /**
      * Saves a bill against its payment only when there is no doubt: same shop, the bill's total paid
      * from a day before to four days after, and exactly one such payment. Otherwise it waits for you
-     * to check, and is tried again after each import or sync. Paid by gift card: the laptop handles those.
+     * to check, and is tried again after each import or sync. Paid by gift card, it is added as a "Gift card"
+     * payment, which is linked to its card on the laptop.
      */
     fun saveBill(draft: BillDraft): BillResult = transaction {
         // Nothing priced and no total: not a receipt. Keeping it would only leave an empty bill to check.
@@ -272,29 +322,34 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             result.status != "review" -> result
             awaitable(draft, result.note) -> {
                 addAwaiting(draft)
-                BillResult("saved", if (draft.tender == "cash") "Added to your payments as cash."
-                    else "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported.")
+                BillResult("saved", when (draft.tender) {
+                    "cash" -> "Added to your payments as cash."
+                    "gift" -> "Added to your payments as paid by \"$GIFT_ACCOUNT\". Link it to its card on the laptop, under Gift cards."
+                    else -> "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported."
+                })
             }
             else -> { keepBill(draft, result.note); result }
         }
     }
 
     /**
-     * A bill that can stand as a payment until its statement comes: date, shop and total read, not paid
-     * by gift card (the laptop keeps gift cards), and not one where several bank payments fit (you choose).
+     * A bill that can stand as a payment of its own: date, shop and total read, and not one where several
+     * bank payments fit (you choose).
      */
     private fun awaitable(b: BillDraft, note: String) = b.date.isNotEmpty() && b.shop.isNotBlank() && b.total > 0
-        && b.tender != "gift" && !note.startsWith("More than one") && runCatching { LocalDate.parse(b.date) }.isSuccess
+        && !note.startsWith("More than one") && runCatching { LocalDate.parse(b.date) }.isSuccess
 
     /**
-     * The bill as a payment of its own, so the spending shows now. Paid in cash it is final; otherwise it
-     * is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
+     * The bill as a payment of its own, so the spending shows now. Paid in cash it is final. Paid by gift
+     * card it is a "Gift card" payment at its full value, until the laptop links it to its card. Otherwise
+     * it is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
      */
     private fun addAwaiting(b: BillDraft) {
         val id = sha("bill-payment|${b.shop}|${b.date}|${b.total}|${b.items.size}")
         val values = ContentValues().apply {
             put("id", id); put("date", LocalDate.parse(b.date).toString())
-            put("account", if (b.tender == "cash") "Cash" else AWAITING); put("description", mask(b.shop).take(300))
+            put("account", when (b.tender) { "cash" -> "Cash"; "gift" -> GIFT_ACCOUNT; else -> AWAITING })
+            put("description", mask(b.shop).take(300))
             put("pence", -b.total); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
         }
         db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
@@ -363,7 +418,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             return BillResult("saved", "Matched to the ${p[2]} payment on ${p[1]}." +
                 if (b.sum == b.total) "" else " Check the items: they add up to ${Money.format(b.sum)}, not ${Money.format(b.total)}.")
         }
-        if (b.tender == "gift") return BillResult("review", "Paid with a gift card. The laptop keeps gift cards; choose a payment here or read it there.")
+        if (b.tender == "gift") return BillResult("review", "Paid with a gift card.")
         return BillResult("review", "No payment of ${Money.format(b.total)} at ${b.shop} yet. It is tried again after each import or sync.")
     }
 
@@ -448,13 +503,16 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         }
         return org.json.JSONObject().put("transactions", transactions).put("rules", org.json.JSONObject(rules() as Map<*, *>))
             .put("budgets", org.json.JSONObject(budgets() as Map<*, *>)).put("budgetList", budgetList)
-            .put("deleted", deleted).put("items", items).put("country", country.code)
+            .put("deleted", deleted).put("items", items).put("country", country.code).put("giftActions", giftActionsJson())
+            .put("itemsEdited", org.json.JSONArray(editedItems()))
+            .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
             }))
     }
 
-    data class Synced(val added: Int, val changed: Int, val sentAdded: Int, val conflicts: Int)
+    /** [giftNotes]: changes to gift cards made here that the laptop could not make, with why. */
+    data class Synced(val added: Int, val changed: Int, val sentAdded: Int, val conflicts: Int, val giftNotes: List<String> = emptyList())
 
     /**
      * Takes the laptop's reply. The laptop has already merged this phone's data, keeping its own category
@@ -487,7 +545,13 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             if (db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE) != -1L) {
                 added++
                 if (manual) ensureCategory(category)
-            } else if (manual) {
+                continue
+            }
+            // Linked to its card on the laptop, a gift card payment costs only your share of the card's price.
+            if (t.getString("account") == GIFT_ACCOUNT)
+                db.execSQL("UPDATE transactions SET pence = ? WHERE id = ? AND account = ?",
+                    arrayOf<Any>(t.getLong("pence"), id, GIFT_ACCOUNT))
+            if (manual) {
                 val mine = db.rawQuery("SELECT category, manual FROM transactions WHERE id = ?", arrayOf(id))
                     .use { if (it.moveToFirst()) it.getString(0) to (it.getInt(1) == 1) else null }
                 if (mine != null && (mine.first != category || !mine.second)) {
@@ -525,7 +589,18 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 runCatching { opening(it.getString("account"), LocalDate.parse(it.getString("date")), it.getLong("pence")) }
             }
         }
-        // What was bought, per payment: the laptop's list wins where both have one.
+        // Subcategories as the laptop now has them (it has taken any made here).
+        reply.optJSONObject("categoryParents")?.let { map ->
+            db.execSQL("UPDATE categories SET parent = NULL")
+            for (child in map.keys()) {
+                val parent = map.optString(child).takeIf { it.isNotBlank() } ?: continue
+                db.execSQL("INSERT OR IGNORE INTO categories (name) VALUES (?)", arrayOf<Any>(child))
+                db.execSQL("UPDATE categories SET parent = ? WHERE name = ?", arrayOf<Any>(parent, child))
+            }
+        }
+        // What was bought, per payment: the laptop's list wins where both have one. It has already taken
+        // the lists corrected here, so those need not be sent again.
+        setSetting(ITEMS_EDITED, null)
         reply.optJSONArray("items")?.let { list ->
             val byPayment = linkedMapOf<String, MutableList<BillItem>>()
             for (i in 0 until list.length()) list.getJSONObject(i).let {
@@ -535,10 +610,85 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             val known = db.rawQuery("SELECT id FROM transactions", emptyArray<String>()).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
             for ((id, items) in byPayment) if (id in known && itemsOf(id) != items) replaceItems(id, items)
         }
+        // Gift cards as the laptop now has them, with this phone's changes applied: those are done.
+        val giftNotes = mutableListOf<String>()
+        reply.optJSONArray("giftCards")?.let { cards ->
+            setSetting(GIFT_CARDS, cards.toString())
+            val done = reply.optInt("giftActionsDone")
+            setSetting(GIFT_ACTIONS, org.json.JSONArray(giftActionsJson().let { a -> (done until a.length()).map { a.get(it) } }).toString())
+            reply.optJSONArray("giftFailed")?.let { f -> for (i in 0 until f.length()) giftNotes += f.getString(i) }
+        }
         refresh()
         retryBills() // the laptop may have sent the bank payment a waiting bill needs
         setSetting("laptop.lastSync", LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES).toString())
-        Synced(added, changed, reply.optInt("added"), reply.optInt("conflicts"))
+        Synced(added, changed, reply.optInt("added"), reply.optInt("conflicts"), giftNotes)
+    }
+
+    // ------------------------------------------------------------ gift cards (kept by the laptop)
+
+    private fun giftActionsJson() = runCatching { org.json.JSONArray(setting(GIFT_ACTIONS) ?: "[]") }.getOrDefault(org.json.JSONArray())
+
+    fun giftActions(): List<GiftAction> = giftActionsJson().let { a ->
+        (0 until a.length()).map { a.getJSONObject(it) }.map {
+            GiftAction(it.optString("kind"), it.optString("card"), it.optString("payment"), it.optString("label"))
+        }
+    }
+
+    private fun queue(action: GiftAction) {
+        val a = giftActionsJson()
+        a.put(org.json.JSONObject().put("kind", action.kind).put("card", action.card).put("payment", action.payment).put("label", action.label))
+        setSetting(GIFT_ACTIONS, a.toString())
+    }
+
+    /** The laptop's gift cards from the last sync. */
+    private fun syncedGiftCards(): List<GiftCard> {
+        val a = runCatching { org.json.JSONArray(setting(GIFT_CARDS) ?: "[]") }.getOrDefault(org.json.JSONArray())
+        return (0 until a.length()).mapNotNull { i ->
+            runCatching {
+                val c = a.getJSONObject(i)
+                val uses = c.optJSONArray("uses") ?: org.json.JSONArray()
+                GiftCard(c.getString("id"), LocalDate.parse(c.getString("date")), c.optString("description"), c.optLong("paid"),
+                    c.getLong("face"), c.optString("label"), c.optBoolean("assumed"),
+                    (0 until uses.length()).map { uses.getJSONObject(it) }.map { u ->
+                        GiftUse(u.getString("id"), LocalDate.parse(u.getString("date")), u.optString("shop"), u.getLong("value"),
+                            u.optLong("cost"), u.optBoolean("unlink"))
+                    })
+            }.getOrNull()
+        }
+    }
+
+    /** The cards with the changes made on this phone since the last sync. */
+    fun giftCards(): List<GiftCard> = GiftCards.view(syncedGiftCards(), giftActions(), entries())
+
+    /** Gives the card a name of your own; the laptop takes it at the next sync. */
+    fun renameGiftCard(cardId: String, label: String) = transaction {
+        val name = mask(label).trim()
+        GiftCards.nameProblem(name)?.let { throw IllegalArgumentException(it) }
+        if (giftCards().none { it.id == cardId }) throw IllegalArgumentException("That card is not known yet. Sync with your laptop.")
+        queue(GiftAction("rename", card = cardId, label = name))
+    }
+
+    /** Says which card paid for a gift card payment. It costs its share of the card's price after the next sync. */
+    fun linkGiftPayment(paymentId: String, cardId: String) = transaction {
+        val payment = entries().firstOrNull { it.id == paymentId } ?: throw IllegalArgumentException("Unknown payment.")
+        GiftCards.linkProblem(giftCards(), payment, cardId)?.let { throw IllegalArgumentException(it) }
+        queue(GiftAction("link", card = cardId, payment = paymentId))
+    }
+
+    /** Takes a payment off its card again, at its full value, waiting for a card. */
+    fun unlinkGiftPayment(paymentId: String) = transaction {
+        val actions = giftActions()
+        // Linked here and not sent yet: the link is simply dropped.
+        if (actions.any { it.kind == "link" && it.payment == paymentId }) {
+            setSetting(GIFT_ACTIONS, org.json.JSONArray(giftActionsJson().let { a -> (0 until a.length()).map { a.getJSONObject(it) }
+                .filterNot { it.optString("kind") == "link" && it.optString("payment") == paymentId } }).toString())
+            return@transaction
+        }
+        val use = syncedGiftCards().flatMap { it.uses }.firstOrNull { it.paymentId == paymentId }
+            ?: throw IllegalArgumentException("That payment is not linked to a card.")
+        if (!use.canUnlink) throw IllegalArgumentException("A purchase recorded on the laptop is undone there.")
+        db.execSQL("UPDATE transactions SET pence = ? WHERE id = ? AND account = ?", arrayOf<Any>(-use.value, paymentId, GIFT_ACCOUNT))
+        queue(GiftAction("unlink", payment = paymentId))
     }
 
     fun setNote(id: String, note: String) =

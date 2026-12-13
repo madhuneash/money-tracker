@@ -37,7 +37,7 @@ private enum class Tab(val icon: ImageVector, val label: String) {
 }
 
 @Composable
-fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composable () -> Unit,
+fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composable () -> Unit,
                autoSync: suspend () -> String? = { null }) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -169,7 +169,7 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
                         openings = session.openings)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
-                        ask = ask, onOpen = { open = it }, openings = session.openings)
+                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents)
                     Tab.ACCOUNTS -> AccountsScreen(session.entries, session.imports, results, busy,
                         onPickStatements = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },
@@ -206,6 +206,12 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
             dismissButton = { TextButton(onClick = { ask.answer.complete(null); typed = "" }) { Text("Skip this file") } })
     }
 
+    // A category made while choosing one: saved (under its parent, if any), then chosen.
+    val newCategory: (String, String?) -> String? = { name, parent ->
+        runCatching { session.repo!!.addCategory(name, parent) }
+            .onSuccess { session.reload() }.onFailure { toast(it.message ?: "Could not add that category.") }.getOrNull()
+    }
+
     open?.let { e ->
         EntrySheet(e, session.categories, onDismiss = { open = null },
             onCategory = { c, similar ->
@@ -218,7 +224,9 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
             onNote = { n -> session.repo?.setNote(e.id, n); session.reload() },
             onDelete = { session.repo?.deleteManual(e.id); session.reload(); open = null; toast("Deleted.") },
             items = remember(e.id, session.itemized) { session.repo?.itemsOf(e.id).orEmpty() },
-            onRemoveItems = { session.repo?.setItems(e.id, emptyList()); session.reload(); open = null; toast("Items removed.") })
+            onRemoveItems = { session.repo?.editItems(e.id, emptyList()); session.reload(); open = null; toast("Items removed.") },
+            onSaveItems = { list -> session.repo?.editItems(e.id, list); session.reload(); open = null; toast("Items saved.") },
+            parents = session.parents, onNewCategory = newCategory)
     }
 
     checking?.let { bill ->
@@ -232,13 +240,14 @@ fun MainScreen(session: Session, ask: @Composable () -> Unit, laptop: @Composabl
 
     AnimatedVisibility(adding, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         BackHandler { adding = false }
-        AddScreen(session.categories, accountsFor(session.country), onClose = { adding = false }) { date, account, payee, pence, category, note ->
+        AddScreen(session.categories, accountsFor(session.country), onClose = { adding = false },
+            parents = session.parents, onNewCategory = newCategory) { date, account, payee, pence, category, note ->
             runCatching { session.repo!!.addManual(date, account, payee, pence, category, note) }
                 .onSuccess {
                     session.reload(); adding = false
                     // A reminder when this payment takes its category over budget for that month.
                     val month = java.time.YearMonth.from(date)
-                    val over = app.moneytracker.core.Ledger.budgetUse(session.entries, month, session.budgets)
+                    val over = app.moneytracker.core.Ledger.budgetUse(session.entries, month, session.budgets, session.parents)
                         .firstOrNull { it.category == category && it.over }
                     toast(if (over == null) "Saved." else "Saved. $category is now over budget by "
                         + app.moneytracker.core.Money.format(over.spent - over.budget) + ".")

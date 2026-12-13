@@ -170,7 +170,16 @@ public final class PhoneLink {
                         body.get("budgets") instanceof Map<?, ?> b ? b : Map.of(),
                         body.get("deleted") instanceof List<?> d ? d : none,
                         body.get("items") instanceof List<?> i ? i : none,
-                        body.get("budgetList") instanceof List<?> l ? l : none));
+                        body.get("budgetList") instanceof List<?> l ? l : none,
+                        body.get("itemsEdited") instanceof List<?> e ? e : none,
+                        body.get("categoryParents") instanceof Map<?, ?> p ? p : Map.of()));
+                // Gift card changes made on the phone (after its payments are in), then the cards as they now
+                // stand, and the payments again: linking one changes what it cost.
+                List<?> giftActions = body.get("giftActions") instanceof List<?> g ? g : none;
+                reply.put("giftFailed", store.applyGiftActions(giftActions));
+                reply.put("giftActionsDone", giftActions.size());
+                reply.put("giftCards", store.giftCards());
+                if (!giftActions.isEmpty()) reply.put("transactions", store.linesForPhone());
                 // Opening balances from statements read on either side; the earlier one wins.
                 store.mergeOpenings(body.get("openings") instanceof List<?> o ? o : none);
                 reply.put("openings", store.openings());

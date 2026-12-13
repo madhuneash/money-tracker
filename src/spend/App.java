@@ -59,6 +59,11 @@ public final class App {
             else PdfText.printLayout(Path.of(args[1]), args.length == 3 ? Path.of(args[2]) : null);
             return;
         }
+        if (args.length > 0 && args[0].equals("audit")) {
+            // The owner's view of the personal agent's audit log; reads the data folder, so only this account can.
+            spend.assistant.AuditLog.main(Settings.dataFile().toAbsolutePath().getParent(), args);
+            return;
+        }
         int port = Settings.number("port", 8420);
         boolean browser = "on".equals(Settings.get("open.browser", Settings.installed() ? "on" : "off"));
         if (args.length == 0 && browser && running(port)) {
@@ -362,6 +367,10 @@ public final class App {
                     throw new IllegalArgumentException("Choose the date of the purchase.");
                 store.useGiftCard(text(m, "id"), date, text(m, "shop"), whole(m, "value"),
                         text(m, "category"));
+            }
+            case "/api/giftcard/link" -> {
+                Map<?, ?> m = object(body);
+                store.linkGiftPayment(text(m, "payment"), text(m, "card"));
             }
             case "/api/giftcard/points" -> {
                 Map<?, ?> m = object(body);

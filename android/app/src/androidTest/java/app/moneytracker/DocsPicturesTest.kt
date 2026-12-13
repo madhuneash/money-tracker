@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.core.BillDraft
+import app.moneytracker.core.BillItem
 import app.moneytracker.core.Csv
 import app.moneytracker.data.Repository
 import org.junit.Assume.assumeTrue
@@ -72,7 +74,7 @@ class DocsPicturesTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
             scenario.recreate() // opens on the latest month with payments
 
-            tab("Stats"); see("DEBITS")
+            tab("Stats"); see("CARRIED FORWARD")
             if (YearMonth.now() > months.last()) { // show the last invented month
                 repeat(YearMonth.now().monthValue - months.last().monthValue + 12 * (YearMonth.now().year - months.last().year)) {
                     compose.onNodeWithTag("month swipe").performTouchInput { swipeRight() }
@@ -83,6 +85,20 @@ class DocsPicturesTest {
             shot("phone-stats")
             tap("Budget"); see("Tap a budget")
             shot("phone-budget")
+            // Invented gift cards, as a sync would bring them, and a bill paid by gift card waiting for its card.
+            repo.saveBill(BillDraft("Morrisons", "2026-11-08", 1840, "gift",
+                listOf(BillItem("Groceries", 1, 1840))))
+            fun card(id: Char, date: String, desc: String, paid: Long, face: Long, label: String, uses: org.json.JSONArray) =
+                org.json.JSONObject().put("id", id.toString().repeat(24)).put("date", date).put("description", desc)
+                    .put("paid", paid).put("face", face).put("label", label).put("assumed", false).put("uses", uses)
+            val argosUse = org.json.JSONObject().put("id", "e".repeat(24)).put("date", "2026-10-12").put("shop", "Kettle, Argos")
+                .put("value", 2500L).put("cost", 2000L).put("unlink", false)
+            repo.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", org.json.JSONArray()
+                .put(card('a', "2026-10-03", "VOUCHERSTORE", 4000, 5000, "Argos card", org.json.JSONArray().put(argosUse)))
+                .put(card('b', "2026-11-02", "VOUCHERSTORE", 2400, 3000, "Morrisons card", org.json.JSONArray()))))
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
+            tap("Gift cards"); see("Your cards"); see("Morrisons card")
+            shot("phone-gifts")
             tab("Transactions")
             tap("Week")
             shot("phone-transactions")

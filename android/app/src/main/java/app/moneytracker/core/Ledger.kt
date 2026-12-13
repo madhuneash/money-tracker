@@ -56,7 +56,9 @@ data class Totals(val income: Long, val outcome: Long, val india: Long, val save
     val total: Long get() = income - outcome - india - saved
 }
 
-data class CategoryShare(val name: String, val pence: Long, val share: Double, val accounts: List<String>, val count: Int)
+/** [parts]: for a category with subcategories, what each of them (and the category itself) adds up to. */
+data class CategoryShare(val name: String, val pence: Long, val share: Double, val accounts: List<String>, val count: Int,
+                         val parts: List<CategoryShare> = emptyList())
 
 /** A run of days inside a month, as the monthly view shows them. */
 data class Stretch(val number: Int, val from: LocalDate, val to: LocalDate, val count: Int, val income: Long, val outcome: Long)
@@ -130,10 +132,29 @@ object Ledger {
         entries.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
 
     /** The payments counted in a category's spending, newest first, as listed under it on the chart. */
-    fun paymentsIn(entries: List<Entry>, category: String): List<Entry> =
-        entries.filter { it.category == category && isSpending(it) }.sortedWith(compareByDescending<Entry> { it.date }.thenBy { it.pence })
+    /** A category's payments, its subcategories' included ([parents]: subcategory to the category it is under). */
+    fun paymentsIn(entries: List<Entry>, category: String, parents: Map<String, String> = emptyMap()): List<Entry> =
+        entries.filter { (it.category == category || parents[it.category] == category) && isSpending(it) }.sortedWith(compareByDescending<Entry> { it.date }.thenBy { it.pence })
 
-    fun byCategory(entries: List<Entry>): List<CategoryShare> {
+    /**
+     * Spending per category, biggest first. With [parents], a subcategory counts towards the category it is
+     * under, and is listed in that category's [CategoryShare.parts].
+     */
+    fun byCategory(entries: List<Entry>, parents: Map<String, String> = emptyMap()): List<CategoryShare> {
+        if (parents.isEmpty()) return flat(entries)
+        val own = flat(entries)
+        val total = own.sumOf { it.pence }
+        val spending = entries.filter(::isSpending).groupBy { parents[it.category] ?: it.category }
+            .filter { (_, list) -> -list.sumOf { it.pence } > 0 }
+        return spending.map { (name, list) ->
+            val pence = -list.sumOf { it.pence }
+            val parts = own.filter { it.name == name || parents[it.name] == name }
+            CategoryShare(name, pence, if (total > 0) pence.toDouble() / total else 0.0, list.map { it.account }.distinct().sorted(),
+                list.size, if (parts.any { it.name != name }) parts else emptyList())
+        }.sortedByDescending { it.pence }
+    }
+
+    private fun flat(entries: List<Entry>): List<CategoryShare> {
         val spending = entries.filter(::isSpending).groupBy { it.category }
             .mapValues { (_, list) -> list }
             .filter { (_, list) -> -list.sumOf { it.pence } > 0 }
@@ -168,8 +189,10 @@ object Ledger {
     }
 
     /** Budget use per category for a month; a parent's total includes its children. */
-    fun budgetUse(entries: List<Entry>, month: YearMonth, budgets: List<Budget>): List<BudgetUse> {
-        val spent = byCategory(entries.filter { YearMonth.from(it.date) == month }).associate { it.name to it.pence }
+    fun budgetUse(entries: List<Entry>, month: YearMonth, budgets: List<Budget>, parents: Map<String, String> = emptyMap()): List<BudgetUse> {
+        val inMonth = entries.filter { YearMonth.from(it.date) == month }
+        // A subcategory's budget counts its own spending; a parent's counts its subcategories too.
+        val spent = flat(inMonth).associate { it.name to it.pence } + byCategory(inMonth, parents).associate { it.name to it.pence }
         return budgets.filter { it.covers(month) }.map { BudgetUse(it.category, spent[it.category] ?: 0L, it.pence, it.last) }
             .sortedByDescending { it.spent.toDouble() / it.budget }
     }

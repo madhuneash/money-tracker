@@ -84,6 +84,7 @@ public final class Store {
         if (db.version() == Database.VERSION) {
             separateCategories();
             if (country == Country.UK) mergeIndiaNames();
+            splitBills();
             returnPerksToGiftCards();
             refresh();
             return;
@@ -101,6 +102,7 @@ public final class Store {
             migrate(old);
             return null;
         });
+        splitBills();
     }
 
     // ---------------------------------------------------------------- imports
@@ -598,6 +600,26 @@ public final class Store {
     }
 
     /**
+     * Once per database: puts Bills' subcategories (electricity, gas, water, rent...) under Bills. A
+     * category of the same name that already exists keeps any parent it has; later changes are yours.
+     */
+    private void splitBills() throws IOException {
+        if (db.number("SELECT COUNT(*) FROM done_once WHERE name = 'bill-subcategories'") > 0) return;
+        db.transaction(() -> {
+            long bills = categoryId(Categories.BILLS);
+            if (db.number("SELECT COUNT(*) FROM categories WHERE id = ? AND parent_id IS NULL AND kind = 'spend'", bills) > 0)
+                for (String name : Categories.billSubcategories(country)) {
+                    if (!(db.value("SELECT id FROM categories WHERE name = ?", name) instanceof Long))
+                        createCategory(name, "spend", true);
+                    db.run("UPDATE categories SET parent_id = ? WHERE name = ? AND parent_id IS NULL AND kind = 'spend' "
+                            + "AND id NOT IN (SELECT parent_id FROM categories WHERE parent_id IS NOT NULL)", bills, name);
+                }
+            db.run("INSERT INTO done_once (name) VALUES ('bill-subcategories')");
+            return null;
+        });
+    }
+
+    /**
      * Once: PerksAtWork payments that an earlier rule filed as ordinary spending go back to Gift
      * cards. Payments you set one by one are left alone. A copy of the database is kept first.
      */
@@ -656,9 +678,12 @@ public final class Store {
                     : perks ? paid : Math.round(paid / (1 - USUAL_DISCOUNT));
             card.put("perks", perks);
             card.put("points", paid == 0);
+            // "unlink": a payment from a bill or the phone, which undoing sends back to waiting for a card.
             List<Map<String, Object>> uses = db.rows("SELECT u.transaction_id AS id, s.date, u.shop, u.value, "
-                    + "-s.pence AS cost, s.category FROM gift_uses u JOIN spend_lines s ON s.id = u.transaction_id "
+                    + "-s.pence AS cost, s.category, t.import_id IS NOT NULL AS unlink FROM gift_uses u "
+                    + "JOIN spend_lines s ON s.id = u.transaction_id JOIN transactions t ON t.id = u.transaction_id "
                     + "WHERE u.card_id = ? ORDER BY s.date, s.id", card.get("id"));
+            for (var u : uses) u.put("unlink", ((Number) u.get("unlink")).intValue() == 1);
             long used = uses.stream().mapToLong(u -> (Long) u.get("value")).sum();
             long cost = uses.stream().mapToLong(u -> (Long) u.get("cost")).sum();
             card.put("face", face);
@@ -828,21 +853,10 @@ public final class Store {
         String where = label(shop);
         change(() -> {
             Map<String, Object> card = card(id);
-            long face = (Long) card.get("face"), paid = (Long) card.get("paid"), left = (Long) card.get("left");
-            if (value > left)
-                throw new IllegalArgumentException("Only " + money(left) + " is left on this card.");
-            if (day.compareTo((String) card.get("date")) < 0)
-                throw new IllegalArgumentException("That is before the card was bought.");
             long categoryId = named(category);
             if (db.number("SELECT COUNT(*) FROM categories WHERE id = ? AND kind = 'spend'", categoryId) == 0)
                 throw new IllegalArgumentException("Choose a spending category.");
-            // The last purchase takes whatever is left of the price, so rounding never loses a penny.
-            long already = (Long) card.get("used") - (Long) card.get("saved");
-            long cost = value == left ? paid - already : Math.round((double) value * paid / face);
-            // Fix the card as it stands, so later rules cannot move it or change its value.
-            db.run("INSERT OR REPLACE INTO gift_cards (transaction_id, face, label) VALUES (?, ?, ?)",
-                    id, face, card.get("label"));
-            db.run("UPDATE transactions SET categorised_by = 'user' WHERE id = ?", id);
+            long cost = takeFromCard(card, day, value);
             String use = hash("gift|" + id + "|" + day + "|" + where + "|" + value + "|" + System.nanoTime());
             insert(use, day, -cost, where, account(GIFT_ACCOUNT), categoryId, null, "user");
             db.run("INSERT INTO gift_uses (transaction_id, card_id, value, shop) VALUES (?, ?, ?, ?)",
@@ -851,11 +865,100 @@ public final class Store {
         });
     }
 
+    /**
+     * Checks that [value] can come off the card on [day] and returns what it cost you: the card's
+     * price shared out by value. The last purchase takes whatever is left of the price, so rounding
+     * never loses a penny. The card is fixed as it stands, so later rules cannot move it or change its value.
+     */
+    private long takeFromCard(Map<String, Object> card, String day, long value) {
+        long face = (Long) card.get("face"), paid = (Long) card.get("paid"), left = (Long) card.get("left");
+        if (value > left)
+            throw new IllegalArgumentException("Only " + money(left) + " is left on this card.");
+        if (day.compareTo((String) card.get("date")) < 0)
+            throw new IllegalArgumentException("That is before the card was bought.");
+        long already = (Long) card.get("used") - (Long) card.get("saved");
+        long cost = value == left ? paid - already : Math.round((double) value * paid / face);
+        db.run("INSERT OR REPLACE INTO gift_cards (transaction_id, face, label) VALUES (?, ?, ?)",
+                card.get("id"), face, card.get("label"));
+        db.run("UPDATE transactions SET categorised_by = 'user' WHERE id = ?", card.get("id"));
+        return cost;
+    }
+
+    /**
+     * Payments made with a gift card whose card is not chosen yet, such as a bill paid by gift card.
+     * They count as spending at their full value until they are linked to a card.
+     */
+    public synchronized List<Map<String, Object>> unlinkedGiftPayments() {
+        return db.rows("SELECT s.id, s.date, s.description AS shop, -s.pence AS value, s.category FROM spend_lines s "
+                + "WHERE s.account = ? AND s.pence < 0 AND s.id NOT IN (SELECT transaction_id FROM gift_uses) "
+                + "ORDER BY s.date DESC, s.id", GIFT_ACCOUNT);
+    }
+
+    /** A payment made by gift card becomes one of that card's purchases; it then costs your share of its price. */
+    public synchronized void linkGiftPayment(String paymentId, String cardId) throws IOException {
+        change(() -> {
+            var payment = unlinkedGiftPayments().stream().filter(p -> p.get("id").equals(paymentId)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown gift card payment."));
+            long value = (Long) payment.get("value");
+            long cost = takeFromCard(card(cardId), (String) payment.get("date"), value);
+            String shop = mask((String) payment.get("shop")).strip();
+            db.run("UPDATE transactions SET pence = ? WHERE id = ?", -cost, paymentId);
+            db.run("INSERT INTO gift_uses (transaction_id, card_id, value, shop) VALUES (?, ?, ?, ?)",
+                    paymentId, cardId, value, shop.substring(0, Math.min(40, shop.length())));
+            return null;
+        });
+    }
+
+    /**
+     * Changes to gift cards made on the phone, in the order they were made: "rename" (card, label),
+     * "link" (payment, card) and "unlink" (payment). One that can no longer be made is skipped, and
+     * the reason is returned for the phone to show.
+     */
+    public synchronized List<String> applyGiftActions(List<?> actions) throws IOException {
+        if (actions.size() > 500) throw new IllegalArgumentException("Too much to sync at once.");
+        List<String> failed = new ArrayList<>();
+        for (Object o : actions) {
+            if (!(o instanceof Map<?, ?> a)) continue;
+            String kind = a.get("kind") instanceof String k ? k : "";
+            String card = a.get("card") instanceof String c ? c : "", payment = a.get("payment") instanceof String p ? p : "";
+            try {
+                switch (kind) {
+                    case "rename" -> setGiftCard(card, (Long) card(card).get("face"),
+                            a.get("label") instanceof String l ? l : "");
+                    case "link" -> linkGiftPayment(payment, card);
+                    case "unlink" -> {
+                        if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ? AND import_id IS NOT NULL", payment) == 0)
+                            throw new IllegalArgumentException("A purchase recorded on the laptop is undone there.");
+                        undoGiftUse(payment);
+                    }
+                    default -> throw new IllegalArgumentException("Unknown change.");
+                }
+            } catch (IllegalArgumentException e) {
+                failed.add("Gift card: " + e.getMessage());
+            }
+        }
+        return failed;
+    }
+
+    /** Every payment as the phone gets it at a sync (points cards stay on the laptop). */
+    public synchronized List<Map<String, Object>> linesForPhone() {
+        return db.rows("SELECT id, date, account, description, pence, category, "
+                        + "categorised_by = 'user' AS manual FROM spend_lines WHERE account <> ? ORDER BY date", POINTS_ACCOUNT)
+                .stream().peek(r -> r.put("manual", ((Number) r.get("manual")).intValue() == 1)).toList();
+    }
+
+    /**
+     * Undoes a purchase recorded from a card. A payment that came from a bill or the phone stays a
+     * payment, at its full value, waiting to be linked again; one typed in here is removed.
+     */
     public synchronized void undoGiftUse(String useId) throws IOException {
         change(() -> {
-            if (db.run("DELETE FROM gift_uses WHERE transaction_id = ?", useId) == 0)
-                throw new IllegalArgumentException("Unknown purchase.");
-            db.run("DELETE FROM transactions WHERE id = ?", useId);
+            Object value = db.value("SELECT value FROM gift_uses WHERE transaction_id = ?", useId);
+            if (!(value instanceof Long v)) throw new IllegalArgumentException("Unknown purchase.");
+            db.run("DELETE FROM gift_uses WHERE transaction_id = ?", useId);
+            if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ? AND import_id IS NOT NULL", useId) > 0)
+                db.run("UPDATE transactions SET pence = ? WHERE id = ?", -v, useId);
+            else db.run("DELETE FROM transactions WHERE id = ?", useId);
             return null;
         });
     }
@@ -892,12 +995,24 @@ public final class Store {
 
     /** A bill as a payment of its own: in cash it is final; otherwise it waits for the statement. */
     public synchronized String addAwaiting(String date, String shop, long total, List<Receipts.Line> lines, boolean cash) throws IOException {
+        return addBillPayment(date, shop, total, lines, cash ? "Cash" : AWAITING);
+    }
+
+    /**
+     * A bill paid by gift card as a payment of its own, so it counts straight away at its full value.
+     * Linking it to its card later ([linkGiftPayment]) brings it down to your share of the card's price.
+     */
+    public synchronized String addGiftPayment(String date, String shop, long total, List<Receipts.Line> lines) throws IOException {
+        return addBillPayment(date, shop, total, lines, GIFT_ACCOUNT);
+    }
+
+    private String addBillPayment(String date, String shop, long total, List<Receipts.Line> lines, String account) throws IOException {
         LocalDate.parse(date);
         if (total <= 0 || total > 100_000_000) throw new IllegalArgumentException("The bill's total could not be read.");
         return change(() -> {
             String id = hash("bill-payment|" + shop + "|" + date + "|" + total + "|" + lines.size());
             long importId = newImport("bill", null, "bill");
-            finishImport(importId, insert(id, date, -total, mask(shop), account(cash ? "Cash" : AWAITING),
+            finishImport(importId, insert(id, date, -total, mask(shop), account(account),
                     categoryId(Categories.OTHER), importId, "prediction"));
             if (!lines.isEmpty() && db.number("SELECT COUNT(*) FROM receipts WHERE transaction_id = ?", id) == 0)
                 extras.setItems(id, lines, false, true);
@@ -1122,7 +1237,7 @@ public final class Store {
 
         String total = "SELECT -SUM(pence) FROM spend_lines WHERE kind = 'spend' AND month = ?";
         return map("month", month, "months", months, "overview", overview(), "savings", savings(LocalDate.now()),
-                "suspects", suspects(), "giftCards", giftCards(),
+                "suspects", suspects(), "giftCards", giftCards(), "giftUnlinked", unlinkedGiftPayments(),
                 "pendingCards", extras.pending(), "unmatchedBills", purchases.unmatched(), "toConfirm", purchases.toConfirm(), "autoNamed", purchases.autoNamed(), "reminders", extras.reminders(LocalDate.now()),
                 "groceries", extras.groceries(month),
                 "balances", db.rows("SELECT name, kind, pence, updated FROM balances ORDER BY kind, pence DESC"),
@@ -1187,7 +1302,24 @@ public final class Store {
      */
     public synchronized Map<String, Object> syncWithPhone(List<?> transactions, Map<?, ?> rules, Map<?, ?> oldBudgets,
                                                           List<?> deleted, List<?> items, List<?> budgetList) throws IOException {
-        if (budgetList.size() > 500) throw new IllegalArgumentException("Too much to sync at once.");
+        return syncWithPhone(transactions, rules, oldBudgets, deleted, items, budgetList, List.of(), Map.of());
+    }
+
+    /**
+     * [itemsEdited]: payments whose items were corrected (or removed) by hand on the phone since its last
+     * sync. For those the phone's list replaces this laptop's, so a correction is not undone by the sync.
+     * [categoryParents]: the phone's subcategories (name to parent). A subcategory made on the phone is
+     * put under its parent here; for categories this laptop already had, its own grouping stays.
+     */
+    public synchronized Map<String, Object> syncWithPhone(List<?> transactions, Map<?, ?> rules, Map<?, ?> oldBudgets,
+                                                          List<?> deleted, List<?> items, List<?> budgetList,
+                                                          List<?> itemsEdited, Map<?, ?> categoryParents) throws IOException {
+        if (budgetList.size() > 500 || itemsEdited.size() > 10_000 || categoryParents.size() > 500)
+            throw new IllegalArgumentException("Too much to sync at once.");
+        Set<String> knownCategories = new HashSet<>();
+        for (var r : db.rows("SELECT name FROM categories")) knownCategories.add(((String) r.get("name")).toLowerCase(Locale.UK));
+        Set<String> edited = new HashSet<>();
+        for (Object o : itemsEdited) if (o instanceof String id && SYNC_ID.matcher(id).matches()) edited.add(id);
         if (items.size() > 20_000) throw new IllegalArgumentException("Too much to sync at once.");
         if (transactions.size() > 100_000 || rules.size() > 2_000 || oldBudgets.size() > 500 || deleted.size() > 10_000)
             throw new IllegalArgumentException("Too much to sync at once.");
@@ -1197,6 +1329,8 @@ public final class Store {
                 if (o instanceof String id && SYNC_ID.matcher(id).matches())
                     counts[3] += db.run("DELETE FROM transactions WHERE id = ? AND import_id IN "
                             + "(SELECT id FROM imports WHERE kind = 'phone')", id);
+            // A gift card payment removed on the phone gives its card's value back.
+            db.run("DELETE FROM gift_uses WHERE transaction_id NOT IN (SELECT id FROM transactions)");
             // Typed in on the phone ("phone": may be deleted from there) or read from a statement there.
             long typedImport = newImport("phone", null, "phone sync"), statementImport = newImport("phone-statement", null, "phone sync");
             int typed = 0;
@@ -1265,8 +1399,22 @@ public final class Store {
                 bills.computeIfAbsent(id, k -> new ArrayList<>()).add(new Receipts.Line(LocalDate.now(), "", mask(name),
                         (int) Math.max(1, Math.min(999, quantity)), Math.max(0, pence), "", saved));
             }
+            // Corrected on the phone: its list (or none, if it removed them) replaces whatever is here.
+            for (String id : edited)
+                if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", id) > 0) {
+                    if (bills.containsKey(id)) {
+                        try {
+                            extras.setItems(id, bills.get(id), false, true); // checked before anything is removed
+                        } catch (IllegalArgumentException bad) {
+                            continue; // an unreadable line: this laptop keeps what it has
+                        }
+                    }
+                    db.run("DELETE FROM receipts WHERE transaction_id = ? AND id <> ?", id, "manual|" + id);
+                    if (!bills.containsKey(id)) db.run("DELETE FROM receipts WHERE transaction_id = ?", id);
+                    else counts[4]++;
+                }
             for (var e : bills.entrySet())
-                if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", e.getKey()) > 0
+                if (!edited.contains(e.getKey()) && db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", e.getKey()) > 0
                         && db.number("SELECT COUNT(*) FROM receipts WHERE transaction_id = ?", e.getKey()) == 0) {
                     try {
                         extras.setItems(e.getKey(), e.getValue(), false, true);
@@ -1275,22 +1423,43 @@ public final class Store {
                         // An unreadable line: that bill is left on the phone only.
                     }
                 }
+            // Subcategories made on the phone, one level deep and spending only, as on the dashboard.
+            for (var e : categoryParents.entrySet()) {
+                if (!(e.getKey() instanceof String child) || !(e.getValue() instanceof String parent)
+                        || knownCategories.contains(child.trim().toLowerCase(Locale.UK))) continue;
+                try {
+                    long c = named(child), p = named(parent);
+                    if (c != p && db.number("SELECT COUNT(*) FROM categories WHERE id IN (?, ?) AND kind <> 'spend'", c, p) == 0
+                            && db.number("SELECT COUNT(*) FROM categories WHERE parent_id = ?", c) == 0
+                            && db.number("SELECT COUNT(*) FROM categories WHERE id = ? AND parent_id IS NOT NULL", p) == 0)
+                        db.run("UPDATE categories SET parent_id = ? WHERE id = ?", p, c);
+                } catch (IllegalArgumentException bad) {
+                    // a name that is not allowed: left as it is
+                }
+            }
             refresh();
             return null;
         });
         return map("added", counts[0], "recategorised", counts[1], "conflicts", counts[2], "removed", counts[3],
-                "transactions", db.rows("SELECT id, date, account, description, pence, category, "
-                        + "categorised_by = 'user' AS manual FROM spend_lines WHERE account <> ? ORDER BY date", POINTS_ACCOUNT)
-                        .stream().peek(r -> r.put("manual", ((Number) r.get("manual")).intValue() == 1)).toList(),
+                "transactions", linesForPhone(),
                 "rules", db.rows("SELECT r.keyword, c.name AS category FROM category_rules r JOIN categories c ON c.id = r.category_id"),
                 // Phones before 1.4 read "budgets": only the ones running this month.
                 "budgets", db.rows("SELECT c.name AS category, b.pence FROM budgets b JOIN categories c ON c.id = b.category_id "
                         + "WHERE " + Budgets.activeIn("b"), YearMonth.now().toString(), YearMonth.now().toString()),
                 "budgetList", budgets.all(),
                 "bills", counts[4],
+                "categoryParents", categoryParents(),
                 "items", db.rows("SELECT r.transaction_id, p.name, i.quantity, i.pence, i.saved FROM receipts r "
                         + "JOIN receipt_items i ON i.receipt_id = r.id JOIN products p ON p.id = i.product_id "
                         + "WHERE r.transaction_id IS NOT NULL ORDER BY r.transaction_id, i.rowid"));
+    }
+
+    /** Every subcategory and the category it is under. */
+    public synchronized Map<String, Object> categoryParents() {
+        Map<String, Object> out = new TreeMap<>();
+        for (var r : db.rows("SELECT c.name, p.name AS parent FROM categories c JOIN categories p ON p.id = c.parent_id"))
+            out.put((String) r.get("name"), r.get("parent"));
+        return out;
     }
 
     private static void validCategory(String name) {

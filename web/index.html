@@ -353,6 +353,12 @@
           <div id="shotResult" role="status"></div>
           <p id="giftStatus" class="over" role="status"></p>
         </section>
+        <section id="giftUnlinkedBox" hidden>
+          <h2>Paid by gift card: choose the card</h2>
+          <p class="hint">Bills paid with a gift card are added to your payments at their full value. Choose the card
+            each was paid with, and it counts only what that part of the card cost you.</p>
+          <table id="giftUnlinked"></table>
+        </section>
         <section>
           <div class="card-head"><h2>Your cards</h2>
             <div class="row"><button id="usePerks">Mark all PerksAtWork cards as used</button></div></div>
@@ -1052,6 +1058,33 @@ function renderGifts(d) {
     return box;
   }));
   if (!d.giftCards.length) $('giftCards').append(el('p', 'No gift cards yet. Mark a payment as "Gift card" to add one.', 'muted'));
+  renderUnlinked(d);
+}
+
+// Bills paid by gift card, waiting for you to say which card paid them.
+function renderUnlinked(d) {
+  $('giftUnlinkedBox').hidden = !d.giftUnlinked.length;
+  const table = $('giftUnlinked');
+  table.replaceChildren();
+  for (const p of d.giftUnlinked) {
+    const word = p.shop.toLowerCase().split(/[ '&-]/)[0];
+    // Cards bought by then with enough left, oldest first; the shop's own card is suggested.
+    const fit = d.giftCards.filter(c => c.date <= p.date && c.left >= p.value).sort((a, b) => a.date.localeCompare(b.date));
+    const own = fit.find(c => word.length > 2 && (c.label || c.description).toLowerCase().includes(word));
+    const pick = el('select');
+    pick.setAttribute('aria-label', 'Gift card for ' + p.shop);
+    for (const c of fit) {
+      const o = el('option', `${c.label || c.description} · bought ${c.date} · ${money(c.left)} left`);
+      o.value = c.id;
+      pick.append(o);
+    }
+    if (own) pick.value = own.id;
+    const link = el('button', 'Link to card');
+    link.disabled = !fit.length;
+    link.onclick = () => gift('/api/giftcard/link', { payment: p.id, card: pick.value });
+    row(table, [p.date, p.shop + ' · ' + p.category, num(money(p.value)),
+      fit.length ? pick : el('span', 'No card with ' + money(p.value) + ' left yet', 'muted'), link]);
+  }
 }
 
 function renderHistory(d) {
@@ -1692,7 +1725,7 @@ async function load(month = $('month').value) {
   // Things waiting for you, shown as counts on the tabs.
   badge('transactions', d.suspects.length);
   badge('groceries', d.groceries.filter(t => !t.items.length && !t.unknown).length + d.unmatchedBills.length);
-  badge('gifts', d.pendingCards.length);
+  badge('gifts', d.pendingCards.length + d.giftUnlinked.length);
 }
 
 let latest; // the summary as last loaded

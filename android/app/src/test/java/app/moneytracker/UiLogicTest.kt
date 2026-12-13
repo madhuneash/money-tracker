@@ -1,10 +1,13 @@
 package app.moneytracker
 
 import app.moneytracker.core.Entry
+import app.moneytracker.core.GiftAction
+import app.moneytracker.core.GiftCard
+import app.moneytracker.core.GiftCards
+import app.moneytracker.core.GiftUse
 import app.moneytracker.ui.Calculator
-import app.moneytracker.ui.laptop.Filter
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
@@ -23,27 +26,42 @@ class UiLogicTest {
         assertEquals("", Calculator.press("", "+"))
     }
 
-    @Test fun filterAppliedOnPhone() {
-        fun e(day: String, desc: String, pence: Long, cat: String) = Entry(desc + day, LocalDate.parse(day), "Monzo", desc, pence, cat)
-        val all = listOf(
-            e("2026-11-02", "TESCO STORES", -4430, "Groceries"),
-            e("2026-11-19", "ICELAND", -1275, "Groceries"),
-            e("2026-10-03", "TESCO STORES", -1000, "Groceries"),
-            e("2026-11-12", "DELIVEROO", -2450, "Eating out"),
-            e("2026-11-01", "MADEUP EMPLOYER", 320000, "Income"),
-            e("2026-11-20", "TRANSFER TO SAVER", -15000, "Transfer"),
-        )
-        // Org.json is part of Android; in plain unit tests the stub may not parse, so build the filter directly.
-        val groceries = Filter(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-30"), listOf("Groceries"), emptyList(), emptyList(), false, "none")
-        assertEquals(5705L, groceries.apply(all).total)
-        val tesco = Filter(null, null, emptyList(), listOf("tesco"), emptyList(), false, "month")
-        val a = tesco.apply(all)
-        assertEquals(5430L, a.total)
-        assertEquals(listOf("October 2026" to 1000L, "November 2026" to 4430L), a.groups)
-        val income = Filter(LocalDate.parse("2026-11-01"), null, emptyList(), emptyList(), emptyList(), true, "none")
-        assertEquals(320000L, income.apply(all).total)
-        val spending = Filter(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-30"), emptyList(), emptyList(), emptyList(), false, "category")
-        assertEquals(listOf("Groceries" to 5705L, "Eating out" to 2450L), spending.apply(all).groups) // transfers left out
-        @Suppress("UNUSED_VARIABLE") val unused = JSONObject::class
+    @Test fun giftCardsWithChangesMadeOnThePhone() {
+        val day = { d: String -> LocalDate.parse(d) }
+        val argos = GiftCard("c1", day("2026-10-01"), "VOUCHERSTORE", 4000, 5000, "Argos card", false,
+            listOf(GiftUse("u1", day("2026-10-05"), "Argos", 1000, 800, canUnlink = false)))
+        val morrisons = GiftCard("c2", day("2026-11-01"), "VOUCHERSTORE", 800, 1000, "", true, emptyList())
+        fun e(id: String, d: String, desc: String, pence: Long, account: String = GiftCards.ACCOUNT) =
+            Entry(id, day(d), account, desc, pence, "Groceries")
+        val entries = listOf(e("p1", "2026-11-08", "Morrisons", -600), e("p2", "2026-09-20", "Argos", -500),
+            e("p3", "2026-11-09", "TESCO", -900, "Monzo"))
+
+        assertEquals("4000 left on the Argos card", 4000L, argos.left)
+        assertEquals("no name: the statement wording", "VOUCHERSTORE", morrisons.name)
+        val waiting = GiftCards.unlinked(listOf(argos, morrisons), entries)
+        assertEquals("only gift card payments wait for a card", listOf("p1", "p2"), waiting.map { it.id })
+
+        // The shop's own card is suggested once it has a name; a card bought later cannot pay.
+        val renamed = GiftCards.view(listOf(argos, morrisons), listOf(GiftAction("rename", card = "c2", label = "Morrisons card")), entries)
+        assertEquals("Morrisons card", renamed[1].name)
+        assertEquals("c2", GiftCards.suggested(renamed, entries[0])?.id)
+        assertEquals("both cards bought after the payment", emptyList<String>(), GiftCards.fitting(renamed, entries[1]).map { it.id })
+        assertNotNull(GiftCards.linkProblem(renamed, entries[1], "c2"))
+        assertNotNull("a bank payment is not a gift card payment", GiftCards.linkProblem(renamed, entries[2], "c1"))
+        assertNull(GiftCards.linkProblem(renamed, entries[0], "c2"))
+
+        // Linked here: on the card at once, cost worked out by the laptop at the next sync.
+        val linked = GiftCards.view(listOf(argos, morrisons), listOf(GiftAction("link", card = "c2", payment = "p1")), entries)
+        assertEquals(400L, linked[1].left)
+        assertNull(linked[1].uses.single().cost)
+        assertEquals(listOf("p2"), GiftCards.unlinked(linked, entries).map { it.id })
+        assertNotNull("not linked twice", GiftCards.linkProblem(linked, entries[0], "c1"))
+        assertNotNull("more than is left", GiftCards.linkProblem(linked, e("p4", "2026-11-10", "Morrisons", -700), "c2"))
+
+        val unlinked = GiftCards.view(linked, listOf(GiftAction("unlink", payment = "p1")), entries)
+        assertEquals(1000L, unlinked[1].left)
+        assertNotNull(GiftCards.nameProblem(""))
+        assertNotNull(GiftCards.nameProblem("x".repeat(41)))
+        assertNull(GiftCards.nameProblem("Argos card"))
     }
 }

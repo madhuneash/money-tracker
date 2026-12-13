@@ -35,6 +35,12 @@ public final class Bill {
     /** A quantity and unit price at the end of a name; the reader may see "£0" as "EO" or "Q". */
     private static final Pattern EACH = Pattern.compile(
             "(\\d{1,2})\\s?[xX]\\s+[£EQ]?\\s?[\\dOoQlI]{0,3}\\s?[.,]\\s?[\\dOo]{2}$");
+    /** A column heading for the money off beside each price ("AMOUNT SAVING"), as on Iceland's bills. */
+    private static final Pattern SAVING_COLUMN = Pattern.compile("(?i)\\bamount\\b.*\\bsavings?\\b");
+    /** A column heading for how many of each, before the names ("QTY DESCRIPTION"). */
+    private static final Pattern QTY_COLUMN = Pattern.compile("(?i)^\\s*qty\\b");
+    private static final Pattern LEADING_QTY = Pattern.compile("^(\\d{1,2})\\s+(?=\\p{L})");
+    private static final Pattern DUE = Pattern.compile("(?i)\\b(balance due|to pay|amount due)\\b");
     /** The reader sometimes adds spaces inside a date, as in "10/1 1 / 2026". */
     private static final Pattern DATE = Pattern.compile(
             "(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)");
@@ -103,9 +109,9 @@ public final class Bill {
      * with discounts.
      */
     public static List<Screenshot.Line> level(List<Screenshot.Line> lines) {
-        List<Screenshot.Line> prices = rightPrices(lines).stream().sorted(Comparator.comparingInt(Screenshot.Line::y)).toList();
-        if (prices.size() < 3) return lines;
-        List<Screenshot.Line> words = lines.stream().filter(l -> !prices.contains(l))
+        List<Screenshot.Line> all = rightPrices(lines).stream().sorted(Comparator.comparingInt(Screenshot.Line::y)).toList();
+        if (all.size() < 3) return lines;
+        List<Screenshot.Line> words = lines.stream().filter(l -> !all.contains(l))
                 .sorted(Comparator.comparingInt(Screenshot.Line::y)).toList();
         if (words.size() < 3) return lines;
         List<Integer> gaps = new ArrayList<>();
@@ -116,6 +122,13 @@ public final class Bill {
         if (gaps.isEmpty()) return lines;
         Collections.sort(gaps);
         double row = gaps.get(gaps.size() / 2);
+        // A second price column (the money off beside each price) moves with the price to its left.
+        Map<Screenshot.Line, Screenshot.Line> leadOf = new HashMap<>();
+        for (Screenshot.Line p : all)
+            all.stream().filter(q -> q.x() < p.x() - 10 && Math.abs(q.y() - p.y()) <= row * 0.4)
+                    .min(Comparator.comparingInt(q -> Math.abs(q.y() - p.y()))).ifPresent(q -> leadOf.put(p, q));
+        List<Screenshot.Line> prices = all.stream().filter(p -> !leadOf.containsKey(p)).toList();
+        if (prices.size() < 3) return lines;
 
         // For each price: the lines of words it might sit beside (index into words), or -1 for none.
         int n = prices.size();
@@ -181,10 +194,12 @@ public final class Bill {
             shifts[j] = shiftOf[j][k];
             k = j > 0 ? from[j][k] : k;
         }
+        Map<Screenshot.Line, Double> shiftFor = new HashMap<>();
+        for (int j = 0; j < n; j++) shiftFor.put(prices.get(j), shifts[j]);
         List<Screenshot.Line> out = new ArrayList<>(words);
-        for (int j = 0; j < n; j++) {
-            Screenshot.Line p = prices.get(j);
-            out.add(new Screenshot.Line((int) Math.round(p.y() + shifts[j]), p.x(), p.text()));
+        for (Screenshot.Line p : all) {
+            double shift = shiftFor.getOrDefault(p, shiftFor.getOrDefault(leadOf.get(p), 0.0));
+            out.add(new Screenshot.Line((int) Math.round(p.y() + shift), p.x(), p.text()));
         }
         return out;
     }
@@ -254,6 +269,8 @@ public final class Bill {
         List<String> unpriced = new ArrayList<>(); // names among the items whose price was not read
         List<Integer> unpricedAt = new ArrayList<>();
         List<Long> unpricedSaved = new ArrayList<>(); // money off read under each of them
+        boolean savingColumn = false, qtyColumn = false;
+        long due = 0; // what was left to pay after money off taken at the end
         for (String text : rows) {
             // A leading 1 is often read apart from the rest of its number: "1 0.50" is 10.50.
             // It may also come out as a small L or capital i: "l.89" is 1.89.
@@ -262,6 +279,8 @@ public final class Bill {
             if (PHONE_BAR.matcher(row).find()) continue;
             Matcher price = PRICE.matcher(row);
             if (!price.find()) {
+                if (items.isEmpty() && SAVING_COLUMN.matcher(row).find()) savingColumn = true;
+                if (items.isEmpty() && QTY_COLUMN.matcher(row).find()) qtyColumn = true;
                 if (!pastItems && !items.isEmpty() && !NOT_AN_ITEM.matcher(row).find()
                         && !row.matches("(?i).*(kg|/kg|@|coupon|reward|off|cut|plus).*")
                         && row.chars().filter(Character::isLetter).count() >= 4) {
@@ -275,8 +294,21 @@ public final class Bill {
             String name = row.substring(0, price.start()).strip();
             if (TOTAL.matcher(name).find() && !name.toLowerCase(Locale.UK).contains("sub")
                     && !name.toLowerCase(Locale.UK).contains("saving")
-                    && !name.toLowerCase(Locale.UK).contains("discount")) total = Math.max(total, pence);
+                    && !name.toLowerCase(Locale.UK).contains("discount")) {
+                total = Math.max(total, pence);
+                if (DUE.matcher(name).find() && pence > 0) due = pence;
+            }
             boolean off = price.group(1) != null || price.group(3) != null;
+            // Under an "AMOUNT SAVING" heading each item has two prices: its price, then the money off it.
+            long columnSaved = 0;
+            Matcher first = savingColumn && !pastItems ? PRICE.matcher(name) : null;
+            if (first != null && first.find() && first.group(1) == null && first.group(3) == null) {
+                long full = Csv.pence(first.group(2).replace(" ", "").replace(',', '.').replace('O', '0').replace('o', '0'));
+                columnSaved = Math.min(pence, full);
+                pence = full - columnSaved;
+                name = name.substring(0, first.start()).strip();
+                off = false;
+            }
             if (off && !pastItems && !TOTAL.matcher(name).find()) {
                 // Money off, such as a loyalty saving, belongs to the item above it.
                 // Under a name whose own price was not read, it is that item's, not the one before.
@@ -304,6 +336,11 @@ public final class Bill {
             // "2 x £2.89" on the same row as the item gives the quantity. The line's price divided by the
             // unit price is more reliable than the count read, which can merge with a product code.
             int quantity = 1;
+            Matcher counted = qtyColumn ? LEADING_QTY.matcher(name) : null;
+            if (counted != null && counted.find()) {
+                quantity = Math.max(1, Integer.parseInt(counted.group(1)));
+                name = name.substring(counted.end());
+            }
             Matcher each = EACH.matcher(name), unit = UNIT.matcher(name);
             long one = 0;
             if (unit.find())
@@ -328,8 +365,10 @@ public final class Bill {
             name = name.replaceAll("\\s+\\d{4,}\\b", "").replaceAll("\\s+[xX]$", "")
                     .replaceAll("\\s+00\\d*$", "").strip();
             if (name.chars().filter(Character::isLetter).count() >= 2)
-                items.add(new Item(Store.mask(name.length() > 60 ? name.substring(0, 60) : name), quantity, pence, 0));
+                items.add(new Item(Store.mask(name.length() > 60 ? name.substring(0, 60) : name), quantity, pence, columnSaved));
         }
+        // Money off taken at the end ("Mix & Match", then "Balance due"): what was paid is the balance.
+        if (due > 0 && due < total) total = due;
         // One item without a price can only be what is left of the total.
         long left = total - items.stream().mapToLong(Item::pence).sum();
         if (unpriced.size() == 1 && left > 0 && left < 10_000) {

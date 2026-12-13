@@ -33,6 +33,12 @@ object Bills {
     private val DATE = Regex("(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)")
     private val SKIP_UNPRICED = Regex(".*(kg|/kg|@|coupon|reward|off|cut|plus).*", RegexOption.IGNORE_CASE)
     private val BARE_COUNT = Regex("(\\d)\\s?[xX]$")
+    /** A column heading for the money off beside each price ("AMOUNT SAVING"), as on Iceland's bills. */
+    private val SAVING_COLUMN = Regex("\\bamount\\b.*\\bsavings?\\b", RegexOption.IGNORE_CASE)
+    /** A column heading for how many of each, before the names ("QTY DESCRIPTION"). */
+    private val QTY_COLUMN = Regex("^\\s*qty\\b", RegexOption.IGNORE_CASE)
+    private val LEADING_QTY = Regex("^(\\d{1,2})\\s+(?=\\p{L})")
+    private val DUE = Regex("\\b(balance due|to pay|amount due)\\b", RegexOption.IGNORE_CASE)
     private val SHOPS = listOf("Tesco", "Iceland", "Argos", "Currys", "Amazon", "Asda", "Sainsbury's", "Morrisons", "Waitrose",
         "Lidl", "Aldi", "John Lewis", "Marks & Spencer", "M&S", "IKEA", "B&Q", "Boots", "Primark", "Costa", "Deliveroo", "B&M",
         "Co-op", "Ocado")
@@ -63,6 +69,9 @@ object Bills {
         val unpriced = mutableListOf<String>()
         val unpricedAt = mutableListOf<Int>()
         val unpricedSaved = mutableListOf<Long>() // money off read under each of them
+        var savingColumn = false
+        var qtyColumn = false
+        var due = 0L // what was left to pay after money off taken at the end
         for (text in rows) {
             // A leading 1 read apart ("1 0.50" is 10.50), or read as a small L or capital i ("l.89").
             val row = text.replace(Regex("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))"), "$11")
@@ -70,6 +79,8 @@ object Bills {
             if (PHONE_BAR.containsMatchIn(row)) continue
             val price = PRICE.find(row)
             if (price == null) {
+                if (items.isEmpty() && SAVING_COLUMN.containsMatchIn(row)) savingColumn = true
+                if (items.isEmpty() && QTY_COLUMN.containsMatchIn(row)) qtyColumn = true
                 if (!pastItems && items.isNotEmpty() && !NOT_AN_ITEM.containsMatchIn(row) && !SKIP_UNPRICED.matches(row)
                     && row.count { it.isLetter() } >= 4) {
                     unpriced.add(row)
@@ -78,11 +89,24 @@ object Bills {
                 }
                 continue
             }
-            val pence = amount(price.groupValues[2])
+            var pence = amount(price.groupValues[2])
             var name = row.substring(0, price.range.first).trim()
             val lower = name.lowercase(Locale.UK)
-            if (TOTAL.containsMatchIn(name) && "sub" !in lower && "saving" !in lower && "discount" !in lower) total = maxOf(total, pence)
-            val off = price.groupValues[1].isNotEmpty() || price.groupValues[3].isNotEmpty()
+            if (TOTAL.containsMatchIn(name) && "sub" !in lower && "saving" !in lower && "discount" !in lower) {
+                total = maxOf(total, pence)
+                if (DUE.containsMatchIn(name) && pence > 0) due = pence
+            }
+            var off = price.groupValues[1].isNotEmpty() || price.groupValues[3].isNotEmpty()
+            // Under an "AMOUNT SAVING" heading each item has two prices: its price, then the money off it.
+            var columnSaved = 0L
+            val first = if (savingColumn && !pastItems) PRICE.find(name) else null
+            if (first != null && first.groupValues[1].isEmpty() && first.groupValues[3].isEmpty()) {
+                val full = amount(first.groupValues[2])
+                columnSaved = minOf(pence, full)
+                pence = full - columnSaved
+                name = name.substring(0, first.range.first).trim()
+                off = false
+            }
             if (off && !pastItems && !TOTAL.containsMatchIn(name)) {
                 // Money off belongs to the item above it; under a name whose own price was not read, to that item.
                 if (unpriced.isNotEmpty() && unpricedAt.last() == items.size) {
@@ -106,6 +130,10 @@ object Bills {
                 continue
             }
             var quantity = 1
+            if (qtyColumn) LEADING_QTY.find(name)?.let {
+                quantity = it.groupValues[1].toInt().coerceAtLeast(1)
+                name = name.substring(it.range.last + 1)
+            }
             val each = EACH.find(name)
             val unit = UNIT.find(name)
             val one = unit?.let { amount(it.groupValues[1]) } ?: 0L
@@ -122,8 +150,10 @@ object Bills {
             name = name.replace(Regex("(?<=\\s)[Il](?=(kg|g|ml|l|ltr|k)\\b)"), "1").replace(Regex("\\b([Mm])i\\s?[1lI]k\\b"), "\$1ilk")
             // Product codes mean nothing to a person.
             name = name.replace(Regex("\\s+\\d{4,}\\b"), "").replace(Regex("\\s+[xX]$"), "").replace(Regex("\\s+00\\d*$"), "").trim()
-            if (name.count { it.isLetter() } >= 2) items.add(BillItem(mask(name.take(60)), quantity, pence))
+            if (name.count { it.isLetter() } >= 2) items.add(BillItem(mask(name.take(60)), quantity, pence, columnSaved))
         }
+        // Money off taken at the end ("Mix & Match", then "Balance due"): what was paid is the balance.
+        if (due in 1 until total) total = due
         // One item without a price can only be what is left of the total.
         val left = total - items.sumOf { it.pence }
         if (unpriced.size == 1 && left in 1 until 10_000) {
@@ -182,13 +212,19 @@ object Bills {
         val loose = lines.filter { !PRICE_ONLY.matches(it.text.trim()) }
         if (loose.isEmpty()) return lines
         val middleX = loose.map { it.x }.sorted()[loose.size / 2]
-        val prices = lines.filter { PRICE_ONLY.matches(it.text.trim()) && it.x > middleX }.sortedBy { it.y }
-        if (prices.size < 3) return lines
-        val words = lines.filter { it !in prices }.sortedBy { it.y }
+        val all = lines.filter { PRICE_ONLY.matches(it.text.trim()) && it.x > middleX }.sortedBy { it.y }
+        if (all.size < 3) return lines
+        val words = lines.filter { it !in all }.sortedBy { it.y }
         if (words.size < 3) return lines
         val gaps = words.zipWithNext { a, b -> b.y - a.y }.filter { it > 4 }.sorted()
         if (gaps.isEmpty()) return lines
         val row = gaps[gaps.size / 2].toDouble()
+        // A second price column (the money off beside each price) moves with the price to its left.
+        val leadOf = all.associateWith { p ->
+            all.filter { q -> q.x < p.x - 10 && abs(q.y - p.y) <= row * 0.4 }.minByOrNull { abs(it.y - p.y) }
+        }
+        val prices = all.filter { leadOf[it] == null }
+        if (prices.size < 3) return lines
 
         // For each price, the lines of words it might sit beside (index into words), or -1 for none.
         val options = prices.map { p -> words.indices.filter { abs(words[it].y - p.y) <= row * 0.75 } + -1 }
@@ -232,7 +268,8 @@ object Bills {
             shifts[j] = shiftOf[j][k]
             if (j > 0) k = from[j][k]
         }
-        return words + prices.mapIndexed { j, p -> p.copy(y = (p.y + shifts[j]).roundToInt()) }
+        val shiftFor = prices.indices.associate { prices[it] to shifts[it] }
+        return words + all.map { p -> p.copy(y = (p.y + (shiftFor[p] ?: shiftFor[leadOf[p]] ?: 0.0)).roundToInt()) }
     }
 
     /** Pieces at the same height joined into one row, left to right. */

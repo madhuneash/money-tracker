@@ -37,12 +37,21 @@ public final class BillMatch {
         String id = waiting ? (String) bill.get("id") : Purchases.idOf(bill);
         // No bank payment for it yet: it becomes a payment of its own so the spending is counted now,
         // and is swapped for the bank's payment when the statement is imported.
+        // Paid by gift card with no card recorded for it: it is a payment straight away, linked to its card later.
         if ("review".equals(result.get("status")) && awaitable(bill, (String) result.get("note"))) {
-            boolean cash = "cash".equals(bill.get("tender"));
-            store.addAwaiting((String) bill.get("date"), (String) bill.get("shop"), (Long) bill.get("total"), lines(bill), cash);
+            String tender = (String) bill.getOrDefault("tender", "");
+            String date = (String) bill.get("date"), shop = (String) bill.get("shop");
+            long total = (Long) bill.get("total");
+            if (tender.equals("gift")) store.addGiftPayment(date, shop, total, lines(bill));
+            else store.addAwaiting(date, shop, total, lines(bill), tender.equals("cash"));
             purchases.drop(id);
-            Map<String, Object> added = saved(cash ? "Added to your payments as cash."
-                    : "Added to your payments as \"" + Store.AWAITING + "\". It is matched to the bank's payment when the statement is imported.");
+            Map<String, Object> added = saved(switch (tender) {
+                case "cash" -> "Added to your payments as cash.";
+                case "gift" -> "Added to your payments as paid by \"" + Store.GIFT_ACCOUNT
+                        + "\". Link it to its card under Gift cards when the card is recorded.";
+                default -> "Added to your payments as \"" + Store.AWAITING
+                        + "\". It is matched to the bank's payment when the statement is imported.";
+            });
             added.put("id", id);
             return added;
         }
@@ -202,12 +211,13 @@ public final class BillMatch {
     }
 
     /**
-     * A bill that can stand as a payment until its statement comes: date, shop and total read, not paid
-     * by gift card (the gift card is the payment), and not one where several bank payments fit (you choose).
+     * A bill that can stand as a payment of its own: date, shop and total read, and not one where
+     * several bank payments fit (you choose). Paid by gift card, it is a gift card payment waiting to
+     * be linked to its card; otherwise it waits for its statement.
      */
     private static boolean awaitable(Map<String, Object> bill, String note) {
         return !((String) bill.get("date")).isEmpty() && !((String) bill.get("shop")).isBlank()
-                && bill.get("total") instanceof Long total && total > 0 && !"gift".equals(bill.get("tender"))
+                && bill.get("total") instanceof Long total && total > 0
                 && (note == null || !note.startsWith("More than one"));
     }
 

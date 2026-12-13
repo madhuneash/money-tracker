@@ -5,6 +5,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,7 +21,9 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,6 +33,7 @@ import app.moneytracker.core.Mode
 import app.moneytracker.core.Money
 import app.moneytracker.core.Period
 import app.moneytracker.core.Totals
+import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -201,15 +206,61 @@ fun TypingSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         val nobody = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        // Pulled down by its handle, or from the top of what it holds, the sheet follows the finger and closes
+        // when let go far enough down (or flicked); otherwise it slides back.
+        var pulled by remember { mutableFloatStateOf(0f) }
+        val scope = rememberCoroutineScope()
+        val closeAt = with(androidx.compose.ui.platform.LocalDensity.current) { 110.dp.toPx() }
+        val settle: (Float) -> Unit = { speed ->
+            if (pulled > closeAt || (pulled > 0f && speed > 1800f)) onDismiss()
+            else scope.launch { androidx.compose.animation.core.animate(pulled, 0f) { v, _ -> pulled = v } }
+        }
+        val pull = remember {
+            object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                override fun onPreScroll(available: androidx.compose.ui.geometry.Offset,
+                                         source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                    // Pushing back up first lifts the sheet, then scrolls its contents.
+                    if (available.y < 0 && pulled > 0f) {
+                        val used = maxOf(available.y, -pulled)
+                        pulled += used
+                        return androidx.compose.ui.geometry.Offset(0f, used)
+                    }
+                    return androidx.compose.ui.geometry.Offset.Zero
+                }
+
+                override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset,
+                                          source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                    // Contents already at the top: the rest of a downward drag moves the sheet.
+                    if (available.y > 0 && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                        pulled += available.y
+                        return androidx.compose.ui.geometry.Offset(0f, available.y)
+                    }
+                    return androidx.compose.ui.geometry.Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                    if (pulled <= 0f) return androidx.compose.ui.unit.Velocity.Zero
+                    settle(available.y)
+                    return available
+                }
+            }
+        }
         Box(Modifier.fillMaxSize().clickable(nobody, null, onClick = onDismiss).imePadding(), contentAlignment = Alignment.BottomCenter) {
             androidx.compose.material3.Surface(color = Palette.Surface,
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).wrapContentHeight(Alignment.Bottom)
+                    .offset { androidx.compose.ui.unit.IntOffset(0, pulled.toInt()) }
+                    .nestedScroll(pull)
                     .clickable(nobody, null) {}) {
                 Column(Modifier.navigationBarsPadding()) {
-                    // The handle from the design, as on the old sheet.
-                    Box(Modifier.padding(vertical = 14.dp).align(Alignment.CenterHorizontally).size(32.dp, 4.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Palette.Muted.copy(alpha = 0.5f)))
+                    // The handle from the design: drag it down to close the sheet.
+                    Box(Modifier.fillMaxWidth().testTag("sheet handle")
+                        .draggable(rememberDraggableState { d -> pulled = (pulled + d).coerceAtLeast(0f) },
+                            androidx.compose.foundation.gestures.Orientation.Vertical, onDragStopped = { v -> settle(v) })
+                        .padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(32.dp, 4.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                            .background(Palette.Muted.copy(alpha = 0.5f)))
+                    }
                     content()
                 }
             }

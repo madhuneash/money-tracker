@@ -94,6 +94,14 @@ Enter.
   listed under **Your category rules**, where they can be removed.
 - **Group categories** puts categories one level under another (Groceries and Eating out start under
   Food). A parent's total and budget include its subcategories.
+- **Bills** starts with subcategories: Electricity, Gas, Water, Rent, Wifi & broadband, Mobile, Council
+  tax, Insurance and TV licence (India: no council tax or TV licence). The built-in rules file bills
+  there (British Gas → Gas, Virgin Media → Wifi & broadband, EE → Mobile); anything else stays in Bills.
+- On the phone, when choosing a category for a payment or adding one by hand, subcategories are listed
+  under their parent ("Bills ›"). Type a name under **New category**, choose **On its own** or
+  **Under Bills** (or another category), and press **Add**: it is made and chosen at once, and reaches
+  the laptop at the next sync. On Stats, tap Bills to see each subcategory's total.
+- On the phone, a payment's sheet closes when you drag it down by its handle, or from the top of the list.
 - Built-in rules are in the code and can be changed ([how](CONFIGURATION.md#categories-and-keyword-rules)).
 
 ### Transfers between your own accounts
@@ -134,8 +142,18 @@ can show any product month by month.
      **"Awaiting statement"**, so the spend is counted. When you import the statement later, it is swapped
      for the bank's payment, which takes the items. Nothing is counted twice.
    - **Paid in cash:** saved as a cash payment.
+   - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
+     Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
+     waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
    - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
      correct the lines and choose the payment.
+
+Bills with an AMOUNT and a SAVING column (Iceland, for example) count each item at its price less its
+saving. When a multi-buy saving comes after the total, the **balance due** is taken as what was paid.
+
+On the phone, open a payment that has items and tap **Edit items** to correct a name, how many, or the
+price of any line. The correction is sent to the laptop at the next sync and replaces its list for that
+payment.
 
 Flat, well-lit photos read best. A bill held in the hand, tilted or curled, is fine. HEIC photos are
 not supported: set your phone's camera to JPEG, or convert the photo first.
@@ -193,6 +211,12 @@ instead of spending, because buying a card is not spending. When you record a pu
 card, your share of the price counts as spending on that day, and the discount counts as saving. A
 card is assumed to have been bought at 20% off until you enter its real value (PerksAtWork cards are
 full price).
+
+**Bills paid by gift card:** a bill photo that shows it was paid by gift card is added to your payments
+straight away (on the laptop or the phone), at its full value. Under **Gift cards → Paid by gift card:
+choose the card**, pick the card it was paid with (the shop's own card is suggested) and press **Link to
+card**. It then counts only your share of the card's price, and comes off the card's balance. **Undo** on
+the card puts it back in that list, at its full value.
 
 **Screenshots:** under **Gift cards**, choose a PNG or JPEG screenshot of a card or a purchase history
 and press **Read screenshot**. Only the shop, amount, date and order number you confirm are kept. The

@@ -73,6 +73,9 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 <td align="center"><img src="images/phone-accounts.png" alt="Accounts and import" width="200"><br><b>Accounts</b><br>Import statements or CSVs, and photograph bills. Nothing is uploaded.</td>
 <td align="center"><img src="images/phone-settings.png" alt="Settings" width="200"><br><b>Settings</b><br>Security, how your data is protected, and pairing with the laptop.</td>
 </tr>
+<tr>
+<td align="center"><img src="images/phone-gifts.png" alt="Gift cards" width="200"><br><b>Gift cards</b><br>What is left on each card. Name a card, and choose which card paid a gift card payment.</td>
+</tr>
 </table>
 
 The phone app blocks screenshots on a real phone (`FLAG_SECURE`). These were taken inside the app's own
