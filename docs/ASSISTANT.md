@@ -58,6 +58,9 @@ can offer it tools to answer questions about your money and to manage budgets. T
 | `list_bill_items` | Items on your bills and receipts, by dates, shops, item words and [food types](USING.md#food-types): price paid, quantity, price each, money off, food types and the payment each bill belongs to, with spend for each type. Till short forms match, so "chocolate" finds "MILK CHOC 100G". "How much protein did I buy?" lists the meat, fish and eggs: kinds of food, not grams |
 | `month_summary` | Income, spending and the biggest categories for a month |
 | `savings` | Current savings, as on the dashboard |
+| `unusual_payments` | Possible double charges and payments far above what you usually pay that payee, from the last 60 days imported |
+| `tax_year_summary` | Income, spending, money into savings and money sent to India for each tax year (UK 6 April, India 1 April). Not tax advice |
+| `regular_payments` | Regular payments and subscriptions with their monthly and yearly cost, price rises, ones that seem stopped, and the bills still to come this month with the money left over after them |
 | `list_budgets` | Budgets and their months |
 | `add_budget`, `update_budget`, `extend_budget`, `remove_budget` | Change budgets, and only budgets. Adding one asks whether it repeats (12 months) |
 
