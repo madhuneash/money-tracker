@@ -126,6 +126,18 @@ for a range of months, and asked for through the [assistant](ASSISTANT.md) ("cap
 month"). The dashboard and the phone warn when a category is over its budget or close to it, and when a
 budget is about to end.
 
+### Subscriptions and bills still to come
+
+**Spending** also lists every regular payment (same payee, similar amount, roughly monthly, at least
+three times) with what it costs a month and a year, and totals for all of them and for subscriptions
+alone. A price rise is marked, and a payment whose next date is more than a week before the last
+imported day, and never came, is marked **seems stopped** and left out of the totals.
+
+**Still to come this month** lists the regular payments expected before the month ends, the total, and
+the money left over after them. Statements arrive late, so this counts from the last day every account
+in use is imported to, which is shown at the top: a payment due after that day may already be paid. One
+due before that day that has not appeared is marked **late**.
+
 ## 4. Add bills (item-level spending)
 
 Bills show what you bought, not just where. Every bill's items are stored, so the **Groceries** page

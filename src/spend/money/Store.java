@@ -1258,7 +1258,7 @@ public final class Store {
                 "merchants", db.rows("SELECT merchant AS name, -SUM(pence) AS pence FROM spend_lines "
                         + "WHERE kind = 'spend' AND pence < 0 AND month = ? GROUP BY merchant "
                         + "ORDER BY pence DESC LIMIT 8", month),
-                "recurring", recurring(), "items", bought(month),
+                "recurring", recurring(), "regular", regular(LocalDate.now()), "items", bought(month),
                 "transfers", db.rows("SELECT o.date, -o.pence AS pence, o.account AS \"from\", i.account AS \"to\", "
                         + "o.description AS \"out\", i.description AS \"in\" FROM transfers x "
                         + "JOIN spend_lines o ON o.id = x.out_id JOIN spend_lines i ON i.id = x.in_id "
@@ -1721,6 +1721,51 @@ public final class Store {
     /** An amount in this database's currency, e.g. £12.50 or ₹1,250.00. */
     public String money(long pence) {
         return country.money(pence);
+    }
+
+    /**
+     * Regular payments with what each costs a year, and the ones still to come this month.
+     *
+     * Statements arrive late, so "still to come" is judged from the last day every account in use is
+     * imported to, not from today: a bill due after that day may already be paid, it just isn't here yet.
+     * A payment whose next date is more than a week before that day and never came is taken as stopped.
+     */
+    public synchronized Map<String, Object> regular(LocalDate today) {
+        Object cut = savings(today).get("to");
+        LocalDate importedTo = cut == null ? today : LocalDate.parse((String) cut);
+        LocalDate first = today.withDayOfMonth(1), monthEnd = YearMonth.from(today).atEndOfMonth();
+        List<Map<String, Object>> all = new ArrayList<>(), due = new ArrayList<>();
+        long monthly = 0, subscriptions = 0, dueTotal = 0;
+        for (Object o : recurring()) {
+            Map<?, ?> r = (Map<?, ?>) o;
+            long pence = (Long) r.get("pence"), previous = (Long) r.get("previous");
+            LocalDate next = LocalDate.parse((String) r.get("last")).plusMonths(1);
+            Map<String, Object> kind = db.rows("SELECT category, parent FROM spend_lines WHERE description = ? "
+                    + "ORDER BY date DESC LIMIT 1", r.get("name")).stream().findFirst().orElse(Map.of());
+            boolean subscription = "Subscriptions".equals(kind.get("category")) || "Subscriptions".equals(kind.get("parent"));
+            boolean stopped = next.isBefore(importedTo.minusDays(7));
+            // Dates between the last import and the start of this month are unknown: assume those were paid.
+            while (!stopped && next.isAfter(importedTo) && next.isBefore(first)) next = next.plusMonths(1);
+            boolean late = !stopped && !next.isAfter(importedTo);
+            Map<String, Object> item = map("name", r.get("name"), "category", kind.get("category"),
+                    "subscription", subscription, "pence", pence, "previous", previous, "rose", pence > previous,
+                    "yearly", pence * 12, "last", r.get("last"), "next", next.toString(), "stopped", stopped, "late", late);
+            all.add(item);
+            if (stopped) continue;
+            monthly += pence;
+            if (subscription) subscriptions += pence;
+            if (!next.isAfter(monthEnd) && (late || !next.isBefore(first))) {
+                due.add(item);
+                dueTotal += pence;
+            }
+        }
+        all.sort(Comparator.comparing((Map<String, Object> m) -> (Boolean) m.get("stopped"))
+                .thenComparing(m -> -(Long) m.get("pence")));
+        due.sort(Comparator.comparing(m -> (String) m.get("next")));
+        Long leftOver = cut == null ? null : (Long) savings(today).get("total");
+        return map("importedTo", cut, "payments", all, "monthly", monthly, "yearly", monthly * 12,
+                "subscriptionsMonthly", subscriptions, "subscriptionsYearly", subscriptions * 12,
+                "due", due, "dueTotal", dueTotal, "leftAfterBills", leftOver == null ? null : leftOver - dueTotal);
     }
 
     /** Same payee, similar amount, roughly monthly, at least three times. */

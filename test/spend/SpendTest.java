@@ -57,6 +57,7 @@ public final class SpendTest {
         eq(-500L, Csv.parse("01/11/2026,SHOP,5.00\n", true).get(0).pence(), "flipped sign");
         eq(-725L, Csv.parse("Date,Description,Paid out,Paid in\n2026-11-01,X,7.25,\n", false).get(0).pence(), "split columns");
         countries(dir);
+        regularPayments(dir);
 
         eq("Eating out", Categories.categorise("UBER EATS", -1, Map.of()), "Uber Eats");
         eq("Transport", Categories.categorise("UBER TRIP", -1, Map.of()), "Uber");
@@ -1396,10 +1397,10 @@ public final class SpendTest {
         eq(null, agent.rpc(Json.parse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")), "notification needs no answer");
         List<?> tools = (List<?>) ((Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"))).get("result")).get("tools");
-        eq(11, tools.size(), "six read-only tools and five for budgets");
+        eq(12, tools.size(), "seven read-only tools and five for budgets");
         String toolsJson = Json.write(tools);
         eq(false, toolsJson.contains(":null"), "no empty values in the tool schemas (agents reject every tool for one)");
-        eq(11, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
+        eq(12, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
         java.util.function.Function<String, String> tool = toolArgs -> {
             Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":" + toolArgs + "}"))).get("result");
@@ -1818,6 +1819,50 @@ public final class SpendTest {
     }
 
     /** UK and India are separate databases with their own currency and rules. Made-up data only. */
+    /** Subscriptions, price rises, stopped payments and bills still to come, from made-up statements. */
+    private static void regularPayments(Path dir) throws Exception {
+        Store store = new Store(dir.resolve("regular.db"));
+        store.add("Monzo", Csv.parse("""
+                01/06/2026,SPOTIFY,-11.99
+                01/07/2026,SPOTIFY,-11.99
+                01/08/2026,SPOTIFY,-11.99
+                05/09/2026,NETFLIX,-10.99
+                05/10/2026,NETFLIX,-10.99
+                05/11/2026,NETFLIX,-12.99
+                20/09/2026,MADEUP COUNCIL,-150.00
+                20/10/2026,MADEUP COUNCIL,-150.00
+                20/11/2026,MADEUP COUNCIL,-150.00
+                28/08/2026,MADEUP MOBILE,-25.00
+                28/09/2026,MADEUP MOBILE,-25.00
+                28/10/2026,MADEUP MOBILE,-25.00
+                01/11/2026,MADEUP EMPLOYER,1000.00
+                25/11/2026,MADEUP GROCER,-30.00
+                """, false));
+        Map<String, Object> r = store.regular(LocalDate.of(2026, 11, 26));
+        eq("2026-11-25", r.get("importedTo"), "judged from the last imported day");
+        Map<String, Map<?, ?>> by = new HashMap<>();
+        for (Object o : (List<?>) r.get("payments")) by.put(((String) ((Map<?, ?>) o).get("name")).toUpperCase(Locale.UK), (Map<?, ?>) o);
+        eq(Set.of("SPOTIFY", "NETFLIX", "MADEUP COUNCIL", "MADEUP MOBILE"), by.keySet(), "four regular payments");
+        eq(true, by.get("NETFLIX").get("rose"), "price rise seen");
+        eq(true, by.get("NETFLIX").get("subscription"), "Netflix is a subscription");
+        eq(1299L * 12, by.get("NETFLIX").get("yearly"), "yearly cost");
+        eq(true, by.get("SPOTIFY").get("stopped"), "Spotify stopped in August");
+        eq(false, by.get("MADEUP COUNCIL").get("stopped"), "council tax still running");
+        eq(1299L + 15000 + 2500, r.get("monthly"), "monthly total leaves out stopped payments");
+        eq(1299L * 12, r.get("subscriptionsYearly"), "only running subscriptions");
+        List<?> due = (List<?>) r.get("due");
+        eq(1, due.size(), "one bill still to come");
+        eq("2026-11-28", ((Map<?, ?>) due.get(0)).get("next"), "the mobile bill on the 28th");
+        eq(2500L, r.get("dueTotal"), "total still to come");
+        eq((Long) store.savings(LocalDate.of(2026, 11, 26)).get("total") - 2500, r.get("leftAfterBills"), "left over after bills");
+
+        // A month later with nothing new imported: the mobile bill is late, not stopped, and still listed.
+        Map<String, Object> later = store.regular(LocalDate.of(2026, 12, 2));
+        Map<?, ?> mobile = (Map<?, ?>) ((List<?>) later.get("due")).stream()
+                .filter(o -> "MADEUP MOBILE".equalsIgnoreCase((String) ((Map<?, ?>) o).get("name"))).findFirst().orElseThrow();
+        eq(false, mobile.get("late"), "after the last import, so not known to be late");
+    }
+
     private static void countries(Path dir) throws Exception {
         eq("£1,234.50", Country.UK.money(123450), "pounds");
         eq("₹1,23,456.78", Country.INDIA.money(12345678), "rupees in lakh grouping");

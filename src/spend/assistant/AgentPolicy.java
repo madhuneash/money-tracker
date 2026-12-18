@@ -91,6 +91,7 @@ public final class AgentPolicy {
                 Set.of()));
         t.put("month_summary", new Tool(OWNER, args(Map.of(), "month", Arg.of(Kind.MONTH)), Set.of("month")));
         t.put("savings", new Tool(OWNER, args(), Set.of()));
+        t.put("regular_payments", new Tool(OWNER, args(), Set.of()));
         t.put("list_budgets", new Tool(OWNER, args(), Set.of()));
         t.put("add_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
                 "recurring", Arg.of(Kind.BOOL), "start_month", Arg.of(Kind.MONTH)), Set.of("category", "amount", "recurring")));

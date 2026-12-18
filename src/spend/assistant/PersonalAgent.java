@@ -341,6 +341,10 @@ public final class PersonalAgent {
                     Map.of("month", prop("string", "YYYY-MM"))),
             tool("savings", "Current savings: income less spending, (UK) money sent to India and unused gift card money, up to the latest day all accounts in use are imported to.",
                     Map.of()),
+            tool("regular_payments", "Regular monthly payments (subscriptions and bills): each one's monthly and yearly cost, "
+                            + "price rises and ones that seem to have stopped, plus the bills still to come this month and the money "
+                            + "left over after them. Statements arrive late, so it says the date they are imported to.",
+                    Map.of()),
             tool("list_budgets", "Every budget (monthly spending limit) running or still to start: amount, months it covers, "
                             + "and this month's spending against it, with notices about budgets gone over or ending soon.",
                     Map.of()),
@@ -434,6 +438,7 @@ public final class PersonalAgent {
                 out.put("unused_gift_card_money", store().money((Long) s.get("onCards")));
                 yield out;
             }
+            case "regular_payments" -> regularPayments();
             default -> throw new IllegalArgumentException("Unknown tool " + name + ".");
         };
     }
@@ -520,6 +525,41 @@ public final class PersonalAgent {
         out.put("shown", lines.stream().limit(limit).map(l -> Store.map("date", l.get("date"), "payee", l.get("description"),
                 "amount", store().money(f.amount(l)), "category", l.get("category"), "account", l.get("account"))).toList());
         warnings(f, out);
+        return out;
+    }
+
+    private Map<String, Object> regularPayments() {
+        Map<String, Object> r = store().regular(LocalDate.now());
+        Store s = store();
+        List<Object> payments = new ArrayList<>(), due = new ArrayList<>();
+        for (Object o : (List<?>) r.get("payments")) {
+            Map<?, ?> p = (Map<?, ?>) o;
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("name", p.get("name"));
+            out.put("category", p.get("category"));
+            out.put("monthly", s.money((Long) p.get("pence")));
+            out.put("yearly", s.money((Long) p.get("yearly")));
+            if (Boolean.TRUE.equals(p.get("rose"))) out.put("rose_from", s.money((Long) p.get("previous")));
+            out.put("last_paid", p.get("last"));
+            if (Boolean.TRUE.equals(p.get("stopped"))) out.put("seems_stopped", true);
+            else out.put("next_expected", p.get("next"));
+            payments.add(out);
+        }
+        for (Object o : (List<?>) r.get("due")) {
+            Map<?, ?> p = (Map<?, ?>) o;
+            due.add(Store.map("name", p.get("name"), "amount", s.money((Long) p.get("pence")), "expected", p.get("next"),
+                    "late", p.get("late")));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("today", LocalDate.now().toString());
+        out.put("statements_imported_to", r.get("importedTo"));
+        out.put("regular_payments", payments);
+        out.put("monthly_total", s.money((Long) r.get("monthly")));
+        out.put("subscriptions_per_year", s.money((Long) r.get("subscriptionsYearly")));
+        out.put("still_to_come_this_month", due);
+        out.put("still_to_come_total", s.money((Long) r.get("dueTotal")));
+        if (r.get("leftAfterBills") != null) out.put("left_over_after_them", s.money((Long) r.get("leftAfterBills")));
+        if (payments.isEmpty()) out.put("note", "No regular payments found yet: it needs at least three months of statements.");
         return out;
     }
 
