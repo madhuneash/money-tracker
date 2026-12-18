@@ -276,6 +276,12 @@
           <table id="suspects"></table>
         </section>
 
+        <section id="unusualSection" hidden>
+          <div class="card-head"><h2>Worth a second look</h2><span class="muted" id="unusualNote"></span></div>
+          <p class="hint">Possible double charges, and payments far above what you usually pay that payee. Often fine: check them against your receipts.</p>
+          <div class="scroll"><table id="unusual"></table></div>
+        </section>
+
         <section>
           <div class="card-head"><h2>Transactions</h2><span class="muted" id="txnSummary"></span></div>
           <div class="toolbar">
@@ -415,6 +421,11 @@
             <p id="goalStatus" class="over" role="status"></p>
           </section>
         </div>
+        <section>
+          <h2>Tax years</h2>
+          <p class="hint" id="taxHint">Totals from your imported statements, for your own records. Not tax advice.</p>
+          <div class="scroll"><table id="taxYears"></table></div>
+        </section>
       </div>
 
       <!-- ============ Insights ============ -->
@@ -660,6 +671,37 @@ function regularPayments(r) {
   if (!r.due.length) row($('due'), ['Nothing else expected this month.']);
 }
 
+// Possible double charges and payments far above usual, for the owner to check.
+function unusualPayments(u) {
+  const t = $('unusual');
+  t.replaceChildren();
+  $('unusualSection').hidden = !u.repeats.length && !u.large.length;
+  $('unusualNote').textContent = u.from ? u.from + ' to ' + u.to : '';
+  header(t, ['Payment', 'Amount', 'Why']);
+  for (const r of u.repeats) {
+    const what = el('div', r.description);
+    what.append(el('div', r.account + ' · ' + r.date + ' and ' + r.again, 'muted'));
+    row(t, [what, num(money(r.pence)), { text: 'same amount twice', cls: 'over' }]);
+  }
+  for (const r of u.large) {
+    const what = el('div', r.description);
+    what.append(el('div', r.account + ' · ' + r.date, 'muted'));
+    row(t, [what, num(money(r.pence)), { text: 'usually ' + money(r.usual), cls: 'over' }]);
+  }
+}
+
+// Income and spending for each tax year (UK 6 April, India 1 April).
+function taxYears(years) {
+  const t = $('taxYears');
+  t.replaceChildren();
+  const uk = country === 'uk';
+  header(t, ['Tax year', 'Income', 'Spending', 'Into savings', ...(uk ? ['Sent to India'] : []), 'Imported']);
+  for (const y of years)
+    row(t, [y.year, num(money(y.income)), num(money(y.spent)), num(money(y.saved)), ...(uk ? [num(money(y.india))] : []),
+      num(y.first + ' to ' + y.last)]);
+  if (!years.length) row(t, ['Nothing imported yet.']);
+}
+
 function header(table, names) {
   const tr = el('tr');
   names.forEach((n, i) => tr.append(el('th', n, i ? 'num' : '')));
@@ -824,6 +866,7 @@ function renderWorth(d) {
     return goal;
   }));
   if (!d.goals.length) $('savings').append(el('p', 'No goals yet.', 'muted'));
+  taxYears(d.taxYears);
 }
 
 const pence = id => Math.round(Number($(id).value) * 100);
@@ -1703,6 +1746,7 @@ async function load(month = $('month').value) {
   }
   if (!d.recurring.length) row($('recurring'), ['Needs at least three months of history.']);
   regularPayments(d.regular);
+  unusualPayments(d.unusual);
 
   $('items').replaceChildren();
   for (const i of d.items) {

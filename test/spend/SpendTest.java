@@ -58,6 +58,7 @@ public final class SpendTest {
         eq(-725L, Csv.parse("Date,Description,Paid out,Paid in\n2026-11-01,X,7.25,\n", false).get(0).pence(), "split columns");
         countries(dir);
         regularPayments(dir);
+        unusualAndTaxYears(dir);
 
         eq("Eating out", Categories.categorise("UBER EATS", -1, Map.of()), "Uber Eats");
         eq("Transport", Categories.categorise("UBER TRIP", -1, Map.of()), "Uber");
@@ -1397,10 +1398,10 @@ public final class SpendTest {
         eq(null, agent.rpc(Json.parse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")), "notification needs no answer");
         List<?> tools = (List<?>) ((Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"))).get("result")).get("tools");
-        eq(12, tools.size(), "seven read-only tools and five for budgets");
+        eq(14, tools.size(), "nine read-only tools and five for budgets");
         String toolsJson = Json.write(tools);
         eq(false, toolsJson.contains(":null"), "no empty values in the tool schemas (agents reject every tool for one)");
-        eq(12, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
+        eq(14, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
         java.util.function.Function<String, String> tool = toolArgs -> {
             Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":" + toolArgs + "}"))).get("result");
@@ -1861,6 +1862,37 @@ public final class SpendTest {
         Map<?, ?> mobile = (Map<?, ?>) ((List<?>) later.get("due")).stream()
                 .filter(o -> "MADEUP MOBILE".equalsIgnoreCase((String) ((Map<?, ?>) o).get("name"))).findFirst().orElseThrow();
         eq(false, mobile.get("late"), "after the last import, so not known to be late");
+    }
+
+    /** Double charges, payments far above usual, and UK tax years (6 April to 5 April). */
+    private static void unusualAndTaxYears(Path dir) throws Exception {
+        Store store = new Store(dir.resolve("unusual.db"));
+        store.add("Monzo", Csv.parse("""
+                01/02/2026,MADEUP CAFE,-4.00
+                08/02/2026,MADEUP CAFE,-5.00
+                15/02/2026,MADEUP CAFE,-4.50
+                01/03/2026,MADEUP CAFE,-60.00
+                05/04/2026,MADEUP EMPLOYER,1000.00
+                06/04/2026,MADEUP EMPLOYER,2000.00
+                10/04/2026,MADEUP SHOP,-25.00
+                11/04/2026,MADEUP SHOP,-25.00
+                20/04/2026,MADEUP BAKERY,-3.00
+                """, false));
+        Map<String, Object> u = store.unusual();
+        List<?> large = (List<?>) u.get("large");
+        eq(1, large.size(), "one payment far above usual");
+        eq(6000L, ((Map<?, ?>) large.get(0)).get("pence"), "the 60 pound cafe bill");
+        eq(450L, ((Map<?, ?>) large.get(0)).get("usual"), "against the usual 4.50");
+        List<?> repeats = (List<?>) u.get("repeats");
+        eq(1, repeats.size(), "one possible double charge");
+        eq("2026-04-11", ((Map<?, ?>) repeats.get(0)).get("again"), "charged again the next day");
+
+        List<Map<String, Object>> years = store.taxYears();
+        eq(List.of("2026-27", "2025-26"), years.stream().map(y -> y.get("year")).toList(), "two UK tax years");
+        eq(200000L, years.get(0).get("income"), "6 April starts the new year");
+        eq(100000L, years.get(1).get("income"), "5 April ends the old one");
+        eq("2026-04-06", years.get(0).get("from"), "UK tax year start");
+        eq(5300L, years.get(0).get("spent"), "spending in the new year");
     }
 
     private static void countries(Path dir) throws Exception {

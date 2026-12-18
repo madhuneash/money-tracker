@@ -1258,7 +1258,7 @@ public final class Store {
                 "merchants", db.rows("SELECT merchant AS name, -SUM(pence) AS pence FROM spend_lines "
                         + "WHERE kind = 'spend' AND pence < 0 AND month = ? GROUP BY merchant "
                         + "ORDER BY pence DESC LIMIT 8", month),
-                "recurring", recurring(), "regular", regular(LocalDate.now()), "items", bought(month),
+                "recurring", recurring(), "regular", regular(LocalDate.now()), "unusual", unusual(), "taxYears", taxYears(), "items", bought(month),
                 "transfers", db.rows("SELECT o.date, -o.pence AS pence, o.account AS \"from\", i.account AS \"to\", "
                         + "o.description AS \"out\", i.description AS \"in\" FROM transfers x "
                         + "JOIN spend_lines o ON o.id = x.out_id JOIN spend_lines i ON i.id = x.in_id "
@@ -1766,6 +1766,68 @@ public final class Store {
         return map("importedTo", cut, "payments", all, "monthly", monthly, "yearly", monthly * 12,
                 "subscriptionsMonthly", subscriptions, "subscriptionsYearly", subscriptions * 12,
                 "due", due, "dueTotal", dueTotal, "leftAfterBills", leftOver == null ? null : leftOver - dueTotal);
+    }
+
+    /**
+     * Payments worth a second look, in the 60 days up to the newest imported payment: the same amount to the
+     * same payee from the same account twice within two days (10 pounds or more), and a payment at least three
+     * times what you usually pay that payee (the median of three or more earlier payments) and 20 pounds above it.
+     */
+    public synchronized Map<String, Object> unusual() {
+        String newest = (String) db.value("SELECT MAX(date) FROM spend_lines WHERE kind = 'spend' AND account NOT IN (?)",
+                POINTS_ACCOUNT);
+        if (newest == null) return map("from", null, "to", null, "repeats", List.of(), "large", List.of());
+        String from = LocalDate.parse(newest).minusDays(60).toString();
+        List<Map<String, Object>> repeats = db.rows("SELECT a.date, b.date AS again, a.account, a.description, "
+                + "-a.pence AS pence FROM spend_lines a JOIN spend_lines b ON b.account = a.account "
+                + "AND b.description = a.description AND b.pence = a.pence "
+                + "AND (b.date > a.date OR (b.date = a.date AND b.id > a.id)) "
+                + "AND julianday(b.date) - julianday(a.date) BETWEEN 0 AND 2 "
+                + "WHERE a.kind = 'spend' AND b.kind = 'spend' AND a.pence <= -1000 AND a.date >= ? "
+                + "ORDER BY a.date DESC LIMIT 20", from);
+
+        Map<String, List<Long>> earlier = new HashMap<>();
+        List<Map<String, Object>> large = new ArrayList<>();
+        for (var r : db.rows("SELECT date, account, description, merchant, -pence AS pence FROM spend_lines "
+                + "WHERE kind = 'spend' AND pence < 0 AND account NOT IN (?) ORDER BY date, id", POINTS_ACCOUNT)) {
+            String payee = String.valueOf(r.get("merchant")).toLowerCase(Locale.UK);
+            List<Long> before = earlier.computeIfAbsent(payee, k -> new ArrayList<>());
+            long pence = (Long) r.get("pence");
+            if (before.size() >= 3 && ((String) r.get("date")).compareTo(from) >= 0) {
+                List<Long> sorted = before.stream().sorted().toList();
+                long usual = sorted.get(sorted.size() / 2);
+                if (pence >= usual * 3 && pence - usual >= 2000)
+                    large.add(map("date", r.get("date"), "account", r.get("account"), "description", r.get("description"),
+                            "pence", pence, "usual", usual, "times", (long) before.size()));
+            }
+            before.add(pence);
+        }
+        large.sort(Comparator.comparing((Map<String, Object> m) -> (String) m.get("date")).reversed());
+        return map("from", from, "to", newest, "repeats", repeats, "large", large.size() > 20 ? large.subList(0, 20) : large);
+    }
+
+    /**
+     * Totals for each tax year: 6 April to 5 April in the UK, 1 April to 31 March (the financial year) in India.
+     * "first" and "last" show which days of the year are imported, so a part year is clear.
+     */
+    public synchronized List<Map<String, Object>> taxYears() {
+        boolean india = country == Country.INDIA;
+        String start = india ? "04-01" : "04-06", end = india ? "03-31" : "04-05";
+        String year = "(CAST(substr(date, 1, 4) AS INTEGER) - (substr(date, 6, 5) < '" + start + "'))";
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (var r : db.rows("SELECT " + year + " AS y, "
+                + "SUM(CASE WHEN kind = 'income' THEN pence ELSE 0 END) AS income, "
+                + "-SUM(CASE WHEN kind = 'spend' THEN pence ELSE 0 END) AS spent, "
+                + "-SUM(CASE WHEN category = ? THEN pence ELSE 0 END) AS india, "
+                + "-SUM(CASE WHEN category = ? THEN pence ELSE 0 END) AS saved, "
+                + "MIN(date) AS first, MAX(date) AS last FROM spend_lines WHERE account NOT IN (?) "
+                + "GROUP BY y ORDER BY y DESC", SENT_TO_INDIA, SAVINGS, POINTS_ACCOUNT)) {
+            long y = ((Number) r.get("y")).longValue();
+            out.add(map("year", y + "-" + String.format("%02d", (y + 1) % 100), "from", y + "-" + start,
+                    "to", (y + 1) + "-" + end, "income", r.get("income"), "spent", r.get("spent"),
+                    "india", r.get("india"), "saved", r.get("saved"), "first", r.get("first"), "last", r.get("last")));
+        }
+        return out;
     }
 
     /** Same payee, similar amount, roughly monthly, at least three times. */

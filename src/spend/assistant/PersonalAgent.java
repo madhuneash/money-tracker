@@ -345,6 +345,14 @@ public final class PersonalAgent {
                             + "price rises and ones that seem to have stopped, plus the bills still to come this month and the money "
                             + "left over after them. Statements arrive late, so it says the date they are imported to.",
                     Map.of()),
+            tool("unusual_payments", "Payments worth a second look in the 60 days up to the newest imported payment: "
+                            + "possible double charges (same amount, payee and account within two days) and payments far above "
+                            + "what the owner usually pays that payee. These are for checking, not proof of a problem.",
+                    Map.of()),
+            tool("tax_year_summary", "Income, spending, money moved into savings and (UK) money sent to India for each tax "
+                            + "year: 6 April to 5 April in the UK, 1 April to 31 March in India. Says which days are imported, "
+                            + "so a part year is clear. Not tax advice.",
+                    Map.of()),
             tool("list_budgets", "Every budget (monthly spending limit) running or still to start: amount, months it covers, "
                             + "and this month's spending against it, with notices about budgets gone over or ending soon.",
                     Map.of()),
@@ -439,6 +447,24 @@ public final class PersonalAgent {
                 yield out;
             }
             case "regular_payments" -> regularPayments();
+            case "unusual_payments" -> unusualPayments();
+            case "tax_year_summary" -> {
+                Store s = store();
+                List<Object> years = new ArrayList<>();
+                for (var y : s.taxYears()) {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("tax_year", y.get("year"));
+                    out.put("runs", y.get("from") + " to " + y.get("to"));
+                    out.put("imported", y.get("first") + " to " + y.get("last"));
+                    out.put("income", s.money((Long) y.get("income")));
+                    out.put("spending", s.money((Long) y.get("spent")));
+                    out.put("moved_to_savings", s.money((Long) y.get("saved")));
+                    if (s.country == Country.UK) out.put("sent_to_india", s.money((Long) y.get("india")));
+                    years.add(out);
+                }
+                yield years.isEmpty() ? Store.map("tax_years", years, "note", "Nothing imported yet.")
+                        : Store.map("tax_years", years, "note", "Totals from imported statements only; not tax advice.");
+            }
             default -> throw new IllegalArgumentException("Unknown tool " + name + ".");
         };
     }
@@ -525,6 +551,30 @@ public final class PersonalAgent {
         out.put("shown", lines.stream().limit(limit).map(l -> Store.map("date", l.get("date"), "payee", l.get("description"),
                 "amount", store().money(f.amount(l)), "category", l.get("category"), "account", l.get("account"))).toList());
         warnings(f, out);
+        return out;
+    }
+
+    private Map<String, Object> unusualPayments() {
+        Store s = store();
+        Map<String, Object> u = s.unusual();
+        List<Object> repeats = new ArrayList<>(), large = new ArrayList<>();
+        for (var r : (List<?>) u.get("repeats")) {
+            Map<?, ?> m = (Map<?, ?>) r;
+            repeats.add(Store.map("payee", m.get("description"), "account", m.get("account"), "amount", s.money((Long) m.get("pence")),
+                    "dates", m.get("date") + " and " + m.get("again")));
+        }
+        for (var r : (List<?>) u.get("large")) {
+            Map<?, ?> m = (Map<?, ?>) r;
+            large.add(Store.map("payee", m.get("description"), "account", m.get("account"), "date", m.get("date"),
+                    "amount", s.money((Long) m.get("pence")), "usually", s.money((Long) m.get("usual")),
+                    "earlier_payments", m.get("times")));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("checked_from", u.get("from"));
+        out.put("checked_to", u.get("to"));
+        out.put("possible_double_charges", repeats);
+        out.put("far_above_usual", large);
+        if (repeats.isEmpty() && large.isEmpty()) out.put("note", "Nothing unusual found.");
         return out;
     }
 

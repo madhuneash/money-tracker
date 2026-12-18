@@ -40,7 +40,7 @@ public class SecurityTest {
         AuditLog audit = new AuditLog(auditFile, OWNER);
         PersonalAgent agent = new PersonalAgent(Map.of(store.country, store), OWNER, audit);
         List<String> all = List.of("list_categories", "spending_total", "list_payments", "list_bill_items", "month_summary",
-                "savings", "regular_payments", "list_budgets", "add_budget", "update_budget", "extend_budget", "remove_budget");
+                "savings", "regular_payments", "unusual_payments", "tax_year_summary", "list_budgets", "add_budget", "update_budget", "extend_budget", "remove_budget");
 
         // ---- who sees which tools
         t.eq(all, tools(agent, Role.ADMIN).stream().map(x -> ((Map<?, ?>) x).get("name")).toList(), "the owner sees every tool");
@@ -116,6 +116,9 @@ public class SecurityTest {
         t.yes(text(call(agent, Role.ADMIN, "regular_payments", "{}")).contains("still_to_come_total"), "regular payments answered");
         t.yes(text(call(agent, Role.ADMIN, "regular_payments", "{\"extra\":1}")).startsWith("Error"), "regular payments takes no arguments");
         t.yes(text(call(agent, Role.GUEST, "regular_payments", "{}")).startsWith("Error"), "regular payments refused for a guest");
+        t.yes(text(call(agent, Role.ADMIN, "unusual_payments", "{}")).contains("possible_double_charges"), "unusual payments answered");
+        t.yes(text(call(agent, Role.ADMIN, "tax_year_summary", "{}")).contains("tax_year"), "tax years answered");
+        t.yes(text(call(agent, Role.GUEST, "tax_year_summary", "{}")).startsWith("Error"), "tax years refused for a guest");
         t.eq("Error: months must be 1 to 24.", text(call(agent, Role.ADMIN, "extend_budget", "{\"category\":\"Bills\",\"months\":99}")), "months range");
         Map<?, ?> notObject = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                 "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"savings\",\"arguments\":\"all\"}}"),
