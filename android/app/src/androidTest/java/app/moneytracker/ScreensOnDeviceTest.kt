@@ -124,9 +124,8 @@ class ScreensOnDeviceTest {
         see("No gift cards here yet")
         see("Nothing waiting to sync")
         compose.onAllNodesWithText("Ask").fetchSemanticsNodes().let { assertTrue("no Ask tab", it.isEmpty()) }
-        // Back to the Stats tab at the top (the bottom bar may say "Stats" too).
-        val stats = compose.onAllNodesWithText("Stats").fetchSemanticsNodes()
-        compose.onAllNodesWithText("Stats")[stats.indices.minBy { stats[it].boundsInRoot.top }].performClick()
+        // Back to Spending, the first of the Stats tab's own tabs.
+        tap("Spending")
         see("CARRIED FORWARD")
         compose.onNodeWithContentDescription("Accounts").performClick()
         see("Bill photos")

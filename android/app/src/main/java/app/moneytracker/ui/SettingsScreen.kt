@@ -1,5 +1,6 @@
 package app.moneytracker.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,7 +26,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
     var erasing by remember { mutableStateOf(false) }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-        item { TopBar("Settings") }
+
         item { Heading("SECURITY") }
         item {
             SectionCard {
@@ -61,18 +62,45 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
                 )) Text("• $line", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         }
+        item { Heading("LOOK") }
+        item {
+            SectionCard {
+                Text("Light or dark", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(10.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val modes = listOf("system" to "Phone", "light" to "Light", "dark" to "Dark")
+                    modes.forEachIndexed { i, (key, name) ->
+                        SegmentedButton(Look.mode == key, { Look.setMode(activity, key) }, SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(name) }
+                    }
+                }
+                if (Look.wallpaperAvailable) {
+                    HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Palette, null, tint = Palette.AccentLight)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Colours from your wallpaper")
+                            Text("Off: the app's own violet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(Look.wallpaper, { Look.setWallpaper(activity, it) })
+                    }
+                }
+            }
+        }
         item { Heading("LAPTOP") }
         item { laptop() }
         item { Heading("CATEGORY RULES") }
         if (session.rules.isEmpty()) item {
             SectionCard { Text("None yet. Change a payment's category with \"move similar payments\" on to make one.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall) }
         }
-        items(session.rules.entries.toList(), key = { it.key }) { (keyword, category) ->
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("\"$keyword\"", modifier = Modifier.weight(1f))
-                Text(category, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                IconButton(onClick = { session.repo?.removeRule(keyword); session.reload(); toast("Rule removed.") }) {
-                    Icon(Icons.Rounded.Close, "Remove rule", tint = Palette.Muted)
+        // Swipe a rule left, or tap its ✕, to remove it; Undo brings it back.
+        items(session.rules.entries.filter { "rule:" + it.key !in Ui.hidden }, key = { it.key }) { (keyword, category) ->
+            val remove = { Ui.undoable(listOf("rule:$keyword"), "Rule \"$keyword\" removed") { session.repo?.removeRule(keyword); session.reload() } }
+            SwipeRow(keyword, startAction = null, endAction = SwipeAction(Icons.Rounded.Delete, "Remove", Palette.Red) { remove() }) {
+                Row(Modifier.fillMaxWidth().background(Palette.Background).padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("\"$keyword\"", modifier = Modifier.weight(1f))
+                    Text(category, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    IconButton(onClick = { remove() }) { Icon(Icons.Rounded.Close, "Remove rule", tint = Palette.Muted) }
                 }
             }
         }
@@ -88,7 +116,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
         runCatching { session.withKey { session.vault.changePin(it, pin.toCharArray()) } }
             .onSuccess { toast("PIN changed."); changing = false }.onFailure { toast(it.message ?: "Could not change the PIN.") }
     }
-    if (erasing) AlertDialog(onDismissRequest = { erasing = false },
+    if (erasing) FormSheet(onDismissRequest = { erasing = false },
         icon = { Icon(Icons.Rounded.Warning, null, tint = Palette.Red) },
         title = { Text("Erase everything?") },
         text = { Text("All transactions, budgets, rules and the laptop pairing are deleted from this phone, and the keys are destroyed. This cannot be undone.") },
@@ -117,11 +145,11 @@ private fun PinChangeDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var a by remember { mutableStateOf("") }
     var b by remember { mutableStateOf("") }
     val ok = a.length in 6..12 && a == b
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("New PIN") },
+    FormSheet(onDismissRequest = onDismiss, title = { Text("New PIN") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((value, set, label) in listOf(Triple(a, { s: String -> a = s }, "New PIN"), Triple(b, { s: String -> b = s }, "Again")))
-                    OutlinedTextField(value, { set(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
+                    InputField(value, { set(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
                 if (b.isNotEmpty() && a != b) Text("The PINs do not match.", color = Palette.Red, style = MaterialTheme.typography.bodySmall)

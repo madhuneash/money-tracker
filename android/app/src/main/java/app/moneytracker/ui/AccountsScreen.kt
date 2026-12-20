@@ -44,7 +44,7 @@ fun AccountsScreen(
     var csvFor by remember { mutableStateOf(false) }
     val month = YearMonth.now()
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-        item { TopBar("Accounts") }
+
         item {
             SectionCard {
                 Text("Import", style = MaterialTheme.typography.titleMedium)
@@ -73,7 +73,11 @@ fun AccountsScreen(
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
                 Text("HSBC credit card, HSBC current account, Monzo, HDFC and City Union Bank PDFs. A statement is imported only if its rows agree with its printed totals.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+                if (busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp), strokeCap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    // Rows to come, while the statement or photo is read.
+                    Loading(rows = 3)
+                }
                 for (r in results) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
                     Icon(if (r.error == null) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null,
                         tint = if (r.error == null) Palette.Green else Palette.Red, modifier = Modifier.size(18.dp))
@@ -126,7 +130,7 @@ fun AccountsScreen(
             }
         }
     }
-    if (csvFor) AlertDialog(onDismissRequest = { csvFor = false }, title = { Text("Which account is this CSV from?") },
+    if (csvFor) FormSheet(onDismissRequest = { csvFor = false }, title = { Text("Which account is this CSV from?") },
         text = {
             Column {
                 for (a in accountsFor(Money.country)) Text(a, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))

@@ -38,7 +38,7 @@ import kotlin.math.sin
 
 private val DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.UK)
 
-private enum class StatsTab(val label: String) { STATS("Stats"), BUDGET("Budget"), GIFTS("Gift cards") }
+private enum class StatsTab(val label: String) { STATS("Spending"), BUDGET("Budget"), GIFTS("Gift cards") }
 
 @Composable
 fun StatsScreen(
@@ -53,15 +53,10 @@ fun StatsScreen(
     val inMonth = remember(entries, month) { Ledger.within(entries, ym.atDay(1), ym.atEndOfMonth()) }
 
     Column(Modifier.fillMaxSize()) {
-        // Tabs across the top, as in the design.
-        Row(Modifier.fillMaxWidth().background(Palette.Surface)) {
-            for (t in StatsTab.entries) {
-                val chosen = t == tab
-                Box(Modifier.weight(1f).clickable { tab = t }.background(if (chosen) Palette.CardHigh else Color.Transparent)
-                    .padding(vertical = 14.dp), Alignment.Center) {
-                    Text(t.label, color = if (chosen) Palette.Text else Palette.Muted, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+        // Spending, Budget and Gift cards: Material tabs under the title.
+        SecondaryTabRow(tab.ordinal, containerColor = Palette.Background, contentColor = Palette.Text, divider = { HorizontalDivider(color = Palette.Line) }) {
+            for (t in StatsTab.entries) Tab(t == tab, { tab = t }, text = { Text(t.label, style = MaterialTheme.typography.titleSmall) },
+                selectedContentColor = MaterialTheme.colorScheme.primary, unselectedContentColor = Palette.Muted)
         }
         if (tab == StatsTab.GIFTS) { gifts(); return@Column }
         PeriodHeader(Period(Mode.CALENDAR, ym.atDay(1)), step)
@@ -268,10 +263,10 @@ private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget
 @Composable
 fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
     var text by remember { mutableStateOf(if (initial > 0) (initial / 100).toString() else "") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+    FormSheet(onDismissRequest = onDismiss, title = { Text(title) },
         text = {
             Column {
-                OutlinedTextField(text, { text = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, singleLine = true,
+                InputField(text, { text = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, singleLine = true,
                     prefix = { Text(app.moneytracker.core.Money.symbol) }, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
                 Text("0 or empty removes it.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }

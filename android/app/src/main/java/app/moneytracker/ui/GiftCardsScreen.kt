@@ -85,12 +85,12 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
 
     renaming?.let { c ->
         var name by remember(c) { mutableStateOf(c.label) }
-        AlertDialog(onDismissRequest = { renaming = null },
+        FormSheet(onDismissRequest = { renaming = null },
             title = { Text("Name this card") },
             text = {
                 Column {
                     Text("${c.description} · bought ${c.date.format(DAY)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(name, { name = it.take(40) }, singleLine = true, placeholder = { Text("e.g. Argos card") },
+                    InputField(name, { name = it.take(40) }, singleLine = true, placeholder = { Text("e.g. Argos card") },
                         modifier = Modifier.padding(top = 8.dp))
                 }
             },
@@ -101,7 +101,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     linking?.let { p ->
         val fit = remember(p, cards) { GiftCards.fitting(cards, p) }
         var chosen by remember(p) { mutableStateOf(GiftCards.suggested(cards, p)?.id) }
-        AlertDialog(onDismissRequest = { linking = null },
+        FormSheet(onDismissRequest = { linking = null },
             title = { Text("Which card paid?") },
             text = {
                 Column {

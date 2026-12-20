@@ -34,7 +34,8 @@ private val DM = DateTimeFormatter.ofPattern("dd/MM", Locale.UK)
 
 @Composable
 fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: () -> Unit, itemized: Set<String> = emptySet(),
-                       openings: List<app.moneytracker.core.Opening> = emptyList()) {
+                       openings: List<app.moneytracker.core.Opening> = emptyList(),
+                       onDelete: (List<String>) -> Unit = {}, onShare: (List<String>) -> Unit = {}, onAdd: () -> Unit = {}) {
     var period by rememberSaveable(saver = PeriodSaver) { mutableStateOf(Period(Mode.DAY, Ledger.lastActiveDay(entries, LocalDate.now()))) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -50,20 +51,21 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     val inPeriod = remember(matching, period) { Ledger.within(matching, period.from, period.to) }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("Transaction",
-            left = { IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, "Search") } },
-            right = {
-                // Opens the month on the calendar; tapped again, goes back to the list it came from.
-                val open = period.mode == Mode.CALENDAR
-                IconButton(onClick = {
-                    direction = 0
-                    if (open) period = period.copy(mode = beforeCalendar)
-                    else { beforeCalendar = period.mode; period = Period(Mode.CALENDAR, period.anchor) }
-                }) { Icon(Icons.Rounded.CalendarMonth, "Calendar", tint = if (open) Palette.Accent else LocalContentColor.current) }
-            })
+        // Search and the calendar sit in the top bar while this tab is open.
+        BarActions {
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, "Search") }
+            // Opens the month on the calendar; tapped again, goes back to the list it came from.
+            val open = period.mode == Mode.CALENDAR
+            IconButton(onClick = {
+                direction = 0
+                if (open) period = period.copy(mode = beforeCalendar)
+                else { beforeCalendar = period.mode; period = Period(Mode.CALENDAR, period.anchor) }
+            }) { Icon(Icons.Rounded.CalendarMonth, "Calendar", tint = if (open) Palette.Accent else LocalContentColor.current) }
+        }
         AnimatedVisibility(searching) {
-            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Payee, category, account or note") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(14.dp),
+            // Filters as you type; the list below follows straight away.
+            InputField(query, { query = it }, singleLine = true, placeholder = { Text("Payee, category, account or note") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = androidx.compose.foundation.shape.CircleShape,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
         PeriodHeader(period, step)
@@ -78,25 +80,28 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
             val sign = if (initialState.mode != targetState.mode) 0 else direction
             (slideInHorizontally(tween(260)) { it / 4 * sign } + fadeIn(tween(260))) togetherWith fadeOut(tween(120))
         }, label = "list", modifier = Modifier.weight(1f).swipeToStep(step)) { p ->
-            val list = Ledger.within(matching, p.from, p.to)
+            val list = Ledger.within(matching, p.from, p.to).filter { it.id !in Ui.hidden }
             when {
                 entries.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                    Empty(Icons.Rounded.UploadFile, "No transactions yet", "Import a statement PDF from HSBC or Monzo, or add a payment with +.")
-                    TextButton(onClick = onImport, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Import a statement") }
+                    Empty(Icons.Rounded.UploadFile, "No transactions yet", "Import a statement PDF from HSBC or Monzo, or add a payment with +.",
+                        "Import a statement", onImport)
                 }
                 // A stretch opens its month on the calendar, where each day can be opened.
                 p.mode == Mode.YEAR -> YearList(matching, p.anchor.year) { from, _ -> direction = 0; period = Period(Mode.CALENDAR, from) }
                 p.mode == Mode.CALENDAR -> CalendarView(matching, YearMonth.from(p.anchor)) { day -> direction = 0; period = Period(Mode.DAY, day) }
-                list.isEmpty() -> Empty(Icons.Rounded.EventBusy, "Nothing here", if (query.isBlank()) "No payments in this period. Swipe or use the arrows." else "No payments match \"$query\".")
+                list.isEmpty() -> if (query.isBlank()) Empty(Icons.Rounded.EventBusy, "Nothing here", "No payments in this period. Swipe or use the arrows.", "Add a payment", onAdd)
+                    else Empty(Icons.Rounded.SearchOff, "No matches", "No payments match \"$query\".")
                 // Day, Week and Month list their own payments, day by day.
-                else -> DayList(list, showDayHeads = p.mode != Mode.DAY, itemized, onOpen)
+                else -> DayList(list, showDayHeads = p.mode != Mode.DAY, itemized, onOpen, listOf(
+                    BulkAction(Icons.Rounded.Share, "Share", onShare), BulkAction(Icons.Rounded.Delete, "Delete", onDelete)))
             }
         }
     }
 }
 
 @Composable
-private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<String>, onOpen: (Entry) -> Unit) {
+private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<String>, onOpen: (Entry) -> Unit, actions: List<BulkAction>) {
+    val all = remember(list) { list.map { it.id } }
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
         for ((day, items) in Ledger.byDay(list)) {
             if (showDayHeads) item(key = "h$day") {
@@ -108,9 +113,11 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
                     if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Red, style = MaterialTheme.typography.bodySmall)
                 }
             }
+            // Long-press a payment to pick it, then more, for sharing or deleting together.
             items(items, key = { it.id }) { e ->
-                EntryRow(e, e.id in itemized) { onOpen(e) }
-                HorizontalDivider(color = Palette.Line.copy(alpha = 0.5f), modifier = Modifier.padding(start = 66.dp))
+                Box(Modifier.animateItem()) {
+                    SelectableRow("payments", e.id, all, actions, onOpen = { onOpen(e) }) { EntryContent(e, e.id in itemized) }
+                }
             }
         }
     }

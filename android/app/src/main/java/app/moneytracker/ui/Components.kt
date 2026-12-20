@@ -93,7 +93,7 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
         for (o in options) {
             val chosen = o == selected
             val bg by animateColorAsState(if (chosen) Palette.CardHigh else Color.Transparent, label = "pill")
-            Text(label(o), color = if (chosen) Palette.Text else Palette.Muted, style = MaterialTheme.typography.bodyMedium,
+            Text(label(o), color = if (chosen) MaterialTheme.colorScheme.onSecondaryContainer else Palette.Muted, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).clickable { onSelect(o) }
                     .padding(horizontal = 16.dp, vertical = 8.dp))
         }
@@ -103,9 +103,8 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
 /** Credits (money in) and debits (money out) in the period, and the balance in the accounts at its end. */
 @Composable
 fun SummaryStrip(t: Totals, balance: Long) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(Palette.Surface).height(IntrinsicSize.Min)) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).clip(MaterialTheme.shapes.large).background(Palette.Surface).height(IntrinsicSize.Min)) {
         Cell("CREDITS", Icons.Rounded.Download, t.income, Palette.Green, Modifier.weight(1f))
-        VerticalDivider(color = Palette.Line)
         Cell("DEBITS", Icons.Rounded.Upload, -t.outcome, Palette.Red, Modifier.weight(1f))
         Cell("BALANCE", Icons.Rounded.AccountBalanceWallet, balance, if (balance < 0) Palette.Red else Palette.Text,
             Modifier.weight(1f).background(Palette.CardHigh))
@@ -127,8 +126,8 @@ private fun Cell(label: String, icon: ImageVector, pence: Long, color: Color, mo
 
 @Composable
 fun CategoryBadge(category: String, tint: Color = Palette.Text) {
-    Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Card), Alignment.Center) {
-        Icon(categoryIcon(category), null, tint = tint, modifier = Modifier.size(20.dp))
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
+        Icon(categoryIcon(category), null, tint = if (tint == Palette.Text) MaterialTheme.colorScheme.onSecondaryContainer else tint, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -136,7 +135,12 @@ fun CategoryBadge(category: String, tint: Color = Palette.Text) {
 @Composable
 fun EntryRow(e: Entry, hasItems: Boolean = false, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+        verticalAlignment = Alignment.CenterVertically) { EntryContent(e, hasItems) }
+}
+
+/** What a payment row shows, for [EntryRow] and for lists where payments can be picked. */
+@Composable
+fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false) {
         CategoryBadge(e.category)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(0.9f)) {
@@ -147,13 +151,13 @@ fun EntryRow(e: Entry, hasItems: Boolean = false, onClick: () -> Unit) {
             }
         }
         Text(e.note.ifBlank { e.description }, color = Palette.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1.1f).clip(RoundedCornerShape(6.dp)).background(Palette.Card).padding(horizontal = 8.dp, vertical = 5.dp))
+            modifier = Modifier.weight(1.1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 8.dp, vertical = 5.dp))
         Spacer(Modifier.width(10.dp))
         Text(Money.format(e.pence, sign = true), color = amountColour(e), fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(min = 76.dp), maxLines = 1)
-    }
 }
 
+@Composable
 fun amountColour(e: Entry) = when {
     e.matched || e.category == app.moneytracker.core.Categories.TRANSFER -> Palette.Muted
     e.pence > 0 -> Palette.Green
@@ -161,17 +165,8 @@ fun amountColour(e: Entry) = when {
 }
 
 @Composable
-fun Empty(icon: ImageVector, title: String, hint: String) {
-    Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(64.dp).clip(CircleShape).background(Palette.Card), Alignment.Center) {
-            Icon(icon, null, tint = Palette.AccentLight, modifier = Modifier.size(30.dp))
-        }
-        Spacer(Modifier.height(14.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
-        Text(hint, color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    }
-}
+fun Empty(icon: ImageVector, title: String, hint: String, action: String? = null, onAction: (() -> Unit)? = null) =
+    EmptyState(icon, title, hint, action, onAction)
 
 /** Sideways swipes step the period, like the arrows. */
 /**
@@ -192,7 +187,7 @@ fun Modifier.swipeToStep(onStep: (Long) -> Unit): Modifier = composed {
 
 @Composable
 fun SectionCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(MaterialTheme.shapes.large)
         .background(Palette.Surface).padding(16.dp), content = content)
 }
 

@@ -237,7 +237,7 @@ fun LockScreen(session: Session) {
         }
         Spacer(Modifier.height(20.dp))
     }
-    if (confirmErase) AlertDialog(onDismissRequest = { confirmErase = false },
+    if (confirmErase) FormSheet(onDismissRequest = { confirmErase = false },
         title = { Text("Erase everything on this phone?") },
         text = { Text("Your data here cannot be opened, so it is deleted with its keys. Anything synced to the laptop stays there and comes back at the next sync.") },
         confirmButton = {

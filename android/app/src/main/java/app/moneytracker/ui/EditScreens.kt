@@ -35,6 +35,7 @@ private val PICKED = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)", Locale.UK)
 @Composable
 fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> Unit,
               parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { _, _ -> null },
+              payees: List<String> = emptyList(),
               onSave: (LocalDate, String, String, Long, String, String) -> Unit) {
     var income by remember { mutableStateOf(false) }
     var date by remember { mutableStateOf(LocalDate.now()) }
@@ -82,7 +83,11 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                     for (a in (listOf("Cash") + accounts).distinct()) FilterChip(account == a, { account = a }, { Text(a, fontSize = 12.sp) })
                 }
             }
-            Field("Payee or shop") { Plain(payee, { payee = it.take(60) }, "e.g. Corner shop") }
+            Field("Payee or shop") {
+                // Shops already in your payments drop down as you type; a tap fills the box.
+                Plain(payee, { payee = it.take(60) }, "e.g. Corner shop")
+                Suggestions(payee, remember(payee, payees) { suggest(payee, payees) }) { payee = it }
+            }
             Field("Notes") { Plain(note, { note = it.take(200) }, "Optional") }
             if (error.isNotEmpty()) Text(error, color = Palette.Red, modifier = Modifier.padding(vertical = 6.dp))
         }
@@ -136,7 +141,7 @@ fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chose
     // Subcategories go one level deep under a spending category, as on the laptop.
     val tops = groups.map { it.first }.filter { it !in Categories.NOT_SPENDING && it != Categories.OTHER }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
-        OutlinedTextField(newName, { newName = it.take(40) }, singleLine = true, label = { Text("New category") },
+        InputField(newName, { newName = it.take(40) }, singleLine = true, label = { Text("New category") },
             modifier = Modifier.weight(1f).testTag("new category"))
         Spacer(Modifier.width(8.dp))
         FilledTonalButton(onClick = { onCreate(newName.trim(), under)?.let { onPick(it); newName = "" } },
@@ -253,7 +258,7 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 Spacer(Modifier.width(10.dp))
                 Text("Also move similar payments, now and in later imports", style = MaterialTheme.typography.bodySmall)
             }
-            OutlinedTextField(note, { note = it.take(200) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
+            InputField(note, { note = it.take(200) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
             if (entry.typedIn) TextButton(onClick = onDelete, modifier = Modifier.padding(top = 8.dp)) {
                 Icon(Icons.Rounded.Delete, null, tint = Palette.Red); Spacer(Modifier.width(6.dp)); Text("Delete this payment", color = Palette.Red)
             }

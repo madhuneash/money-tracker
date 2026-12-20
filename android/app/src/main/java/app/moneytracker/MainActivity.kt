@@ -27,10 +27,9 @@ class MainActivity : FragmentActivity() {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
             if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         }
-        enableEdgeToEdge(
-            statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        // Drawn behind the status and navigation bars; the theme picks light or dark icons for them.
+        enableEdgeToEdge()
+        app.moneytracker.ui.Look.load(this)
         val session = (application as MoneyTrackerApp).session
         setContent {
             MoneyTheme {

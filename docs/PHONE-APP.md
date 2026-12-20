@@ -58,9 +58,19 @@ Never commit it: `.gitignore` leaves out `*.p12`, and `scripts\check-private-dat
 ## First start
 
 1. Choose a **PIN** of 6 to 12 digits. Then turn on fingerprint or face if you like.
-2. The app starts on **Stats**. Use the bottom tabs for Transactions, Accounts, Budget and Settings.
+2. The app starts on **Stats** (Spending, Budget and Gift cards). Use the bottom tabs for Transactions, Accounts and Settings.
 
 The security details are in [SECURITY.md](SECURITY.md#phone-app).
+
+## Using the app
+
+- **Light or dark:** Settings → **Look** follows the phone, or keeps it light or dark. On Android 12 and later,
+  **Colours from your wallpaper** uses your phone's own colours in place of the app's violet.
+- **Payee suggestions:** when you add a payment, shops you have paid before drop down as you type; tap one to fill it in.
+- **Picking payments:** on Transactions, press and hold a payment to pick it, then tap others to add them. The bar
+  at the top can **Share** them as text, or **Delete** the ones you added on the phone (payments from statements stay).
+  **Undo** appears for a few seconds after deleting.
+- **Category rules:** in Settings, swipe a rule to the left, or tap its ✕, to remove it; **Undo** brings it back.
 
 ## Adding data on the phone
 

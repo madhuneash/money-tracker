@@ -140,7 +140,7 @@ fun LaptopCard(session: Session) {
                 else -> "2. Laptop address:"
             }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             // Fixed once connected: the certificate checked below belongs to this address.
-            OutlinedTextField(host, { host = it.trim().take(60) }, singleLine = true, placeholder = { Text("e.g. 192.168.1.20") },
+            InputField(host, { host = it.trim().take(60) }, singleLine = true, placeholder = { Text("e.g. 192.168.1.20") },
                 readOnly = seen != null, enabled = seen == null,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
@@ -158,7 +158,7 @@ fun LaptopCard(session: Session) {
                         modifier = Modifier.padding(vertical = 6.dp))
                     Text("If it does not match, stop: something else is answering.", color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
                     Text("4. Type the pairing code from the laptop:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-                    OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, singleLine = true, placeholder = { Text("8 digits") },
+                    InputField(code, { code = it.filter(Char::isDigit).take(8) }, singleLine = true, placeholder = { Text("8 digits") },
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
                     Button(onClick = {
                         val pin = seen!!

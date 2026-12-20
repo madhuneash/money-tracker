@@ -108,14 +108,14 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
 private fun ItemEditor(item: BillItem, onChange: (BillItem) -> Unit, onRemove: () -> Unit) {
     var price by remember(item) { mutableStateOf(if (item.pence > 0) Money.format(item.pence).removePrefix(Money.symbol) else "") }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-        OutlinedTextField(item.name, { onChange(item.copy(name = it.take(60))) }, singleLine = true, placeholder = { Text("Item") },
+        InputField(item.name, { onChange(item.copy(name = it.take(60))) }, singleLine = true, placeholder = { Text("Item") },
             modifier = Modifier.weight(1f), textStyle = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.width(6.dp))
-        OutlinedTextField(item.quantity.toString(), { s -> s.filter(Char::isDigit).take(3).toIntOrNull()?.let { onChange(item.copy(quantity = it.coerceAtLeast(1))) } },
+        InputField(item.quantity.toString(), { s -> s.filter(Char::isDigit).take(3).toIntOrNull()?.let { onChange(item.copy(quantity = it.coerceAtLeast(1))) } },
             singleLine = true, modifier = Modifier.width(56.dp), textStyle = MaterialTheme.typography.bodySmall,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         Spacer(Modifier.width(6.dp))
-        OutlinedTextField(price, { s ->
+        InputField(price, { s ->
             price = s.filter { it.isDigit() || it == '.' }.take(8)
             runCatching { Money.pence(price.ifBlank { "0" }) }.getOrNull()?.let { onChange(item.copy(pence = it)) }
         }, singleLine = true, prefix = { Text(app.moneytracker.core.Money.symbol) }, modifier = Modifier.width(96.dp), textStyle = MaterialTheme.typography.bodySmall,
