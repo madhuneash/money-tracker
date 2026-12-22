@@ -95,20 +95,38 @@ class QuickTest {
         assertNull(Ledger.nextActiveDay(list, LocalDate.of(2026, 12, 9), 1))
     }
 
+    /** A card's balance is what is owed: buying adds to it, repaying takes it down, and its limit is never money. */
+    @Test fun creditCardIsADebtAndItsLimitIsNotMoney() {
+        val card = "HSBC Rewards credit card"
+        val list = listOf(e("a", "2026-10-01", "SALARY", 100000, "Income"),
+            e("b", "2026-10-05", "SHOP", -30000, "Groceries").copy(account = card),
+            e("c", "2026-10-20", "HSBC CARD PYMT", -20000, "Transfer"),
+            e("d", "2026-10-21", "PAYMENT RECEIVED", 20000, "Transfer").copy(account = card))
+        val end = LocalDate.of(2026, 10, 31)
+        assertEquals(Ledger.Standing(80000, -10000, 0), Ledger.standing(list, end))
+        assertEquals("the repayment only moves money: income less what was bought", 70000L, Ledger.balanceAt(list, end))
+        val limit = Opening(card, LocalDate.of(2026, 10, 5), 600000)
+        assertEquals("a credit limit adds nothing", 70000L, Ledger.balanceAt(list, end, listOf(limit)))
+        assertEquals(70000L, Ledger.broughtForward(list, java.time.YearMonth.of(2026, 11), listOf(limit)))
+        // The statement says 150.00 is owed: 50.00 was owed before the first payment imported.
+        val owed = Ledger.openingFor(list, listOf(limit), card, end, -15000)
+        assertEquals(Opening(card, LocalDate.of(2026, 10, 5), -5000), owed)
+        assertEquals(Ledger.Standing(80000, -15000, 0), Ledger.standing(list, end, listOf(owed)))
+        assertEquals(65000L, Ledger.balanceAt(list, end, listOf(owed)))
+    }
+
     /** An account with no starting balance counts from zero; giving its balance on a day puts that right. */
     @Test fun settingABalanceCorrectsBroughtForward() {
         val list = listOf(e("a", "2026-10-05", "SALARY", 200000, "Income"), e("b", "2026-10-20", "RENT", -150000, "Bills"),
             e("c", "2026-11-10", "SHOP", -10000, "Groceries"))
         val account = list[0].account
         val nov = java.time.YearMonth.of(2026, 11)
-        assertEquals(listOf(account), Ledger.withoutOpening(list, emptyList()))
         assertEquals(50000L, Ledger.broughtForward(list, nov))
         val held = LocalDate.of(2026, 11, 10)
         val o = Ledger.openingFor(list, emptyList(), account, held, 120000) // the bank said 1,200.00 that day
         assertEquals(Opening(account, LocalDate.of(2026, 10, 5), 80000), o)
         assertEquals(120000L, Ledger.balanceAt(list, held, listOf(o)))
         assertEquals(130000L, Ledger.broughtForward(list, nov, listOf(o)))
-        assertTrue(Ledger.withoutOpening(list, listOf(o)).isEmpty())
         // Set again: dated earlier, so it wins over the first on both devices.
         val again = Ledger.openingFor(list, listOf(o), account, held, 100000)
         assertEquals(Opening(account, LocalDate.of(2026, 10, 4), 60000), again)

@@ -1907,6 +1907,21 @@ public final class SpendTest {
                 Map.of("account", "CUB savings", "date", "bad", "pence", 1), "odd"));
         eq(List.of(Map.of("account", "HDFC savings", "date", "2026-09-01", "pence", 50000L)),
                 s.openings(), "an earlier opening from the phone wins; odd ones are skipped");
+
+        // A credit card starts with a debt or nothing; its limit is never money.
+        Path file = dir.resolve("card-limit.db");
+        Store card = new Store(file);
+        card.add("HSBC Rewards credit card", Csv.parse("05/10/2026,TESCO STORES,-300.00\n", false));
+        card.add("HSBC debit", Csv.parse("01/10/2026,EMPLOYER SALARY,1000.00\n", false));
+        card.mergeOpenings(List.of(Map.of("account", "HSBC Rewards credit card", "date", "2026-10-05", "pence", 600000)));
+        eq(List.of(), card.openings(), "a limit sent by the phone is not taken");
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file); var st = c.createStatement()) {
+            st.execute("INSERT INTO openings (account, date, pence) VALUES ('HSBC Rewards credit card', '2026-10-05', 600000)");
+        }
+        eq(70000L, card.broughtForward("2026-11"), "one saved earlier is not counted");
+        eq(List.of(), card.openings(), "or sent to the phone");
+        card.opening("HSBC Rewards credit card", LocalDate.of(2026, 10, 6), -5000);
+        eq(65000L, card.broughtForward("2026-11"), "what was owed takes its place and is taken off");
     }
 
     private static void refused(java.util.concurrent.Callable<?> read, String says, String what) {

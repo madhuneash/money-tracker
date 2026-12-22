@@ -45,7 +45,6 @@ fun StatsScreen(
     entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
     onSetBudget: (String, Long) -> Unit, gifts: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
     openings: List<app.moneytracker.core.Opening> = emptyList(), parents: Map<String, String> = emptyMap(),
-    onSetBalance: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
     var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
@@ -69,15 +68,15 @@ fun StatsScreen(
         // Money in is income on the bank accounts; money out is everything else that left them this month.
         val moneyIn = Ledger.totals(inMonth.filter(Ledger::inBank)).income
         MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried)
-        // Without a starting balance an account is counted from zero, so say so rather than look exact.
-        val unknown = remember(entries, openings) { Ledger.withoutOpening(entries, openings) }
-        if (unknown.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable(onClick = onSetBalance).background(Palette.Surface)
-            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Info, null, tint = Palette.Amber, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Brought forward starts from zero for ${unknown.joinToString(", ")}. Tap to set the balance.",
-                color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
-        }
+        // Where the carried forward is: money in the bank, less what is owed on credit cards.
+        val now = remember(entries, month, openings) { Ledger.standing(entries, ym.atEndOfMonth(), openings) }
+        if (now.cards != 0L || now.waiting != 0L) Text(
+            listOfNotNull("In the bank ${Money.format(now.bank)}",
+                now.cards.takeIf { it != 0L }?.let { if (it < 0) "Owed on credit cards ${Money.format(-it)}" else "Credit cards overpaid by ${Money.format(it)}" },
+                now.waiting.takeIf { it != 0L }?.let { "Awaiting statement ${Money.format(-it)}" }).joinToString(" · "),
+            color = Palette.Muted, style = MaterialTheme.typography.labelMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().background(Palette.Surface).padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
         if (totals.india > 0 || totals.saved > 0) Text(
             listOfNotNull(totals.india.takeIf { it > 0 }?.let { "Sent to India ${Money.format(it)}" },
                 totals.saved.takeIf { it > 0 }?.let { "Moved to savings ${Money.format(it)}" }).joinToString(" · "),

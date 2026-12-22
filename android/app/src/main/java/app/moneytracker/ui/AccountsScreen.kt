@@ -134,10 +134,16 @@ fun AccountsScreen(
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = Palette.Edge)
                     if (mine.isNotEmpty() && a !in Ledger.NOT_BANK && a != Ledger.AWAITING) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val known = openings.any { it.account == a }
-                        Text(if (known) "Balance ${Money.format(Ledger.balanceAt(mine, LocalDate.now(), openings.filter { it.account == a }))}" else "Starting balance not known",
-                            color = if (known) Palette.Text else Palette.Amber, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { balanceFor = a }) { Text("Set balance") }
+                        val card = Ledger.isCreditCard(a)
+                        val held = Ledger.balanceAt(mine, LocalDate.now(), openings.filter { it.account == a })
+                        Text(when {
+                            !card -> "Balance ${Money.format(held)}"
+                            held < 0 -> "You owe ${Money.format(-held)}"
+                            held > 0 -> "Overpaid by ${Money.format(held)}"
+                            else -> "Nothing owed"
+                        }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        // Bank accounts count from 0, or from the balance their statement prints; only a card can start with a debt.
+                        if (card) TextButton(onClick = { balanceFor = a }) { Text("Set amount owed") }
                     }
                     val latest = mine.sortedByDescending { it.date }.take(5)
                     if (latest.isEmpty()) Text("No payments yet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
@@ -161,29 +167,28 @@ fun AccountsScreen(
         }
     }
     balanceFor?.let { a ->
-        val card = a.contains("credit", ignoreCase = true)
         val day = entries.filter { it.account == a && !it.typedIn }.maxOfOrNull { it.date } ?: LocalDate.now()
         var text by remember(a) { mutableStateOf("") }
-        var minus by remember(a) { mutableStateOf(card) }
+        // What it means for the day the records begin; a card cannot have started with money on it.
+        val start = if (text.isBlank()) null else Ledger.openingFor(entries, openings, a, day, -Money.pence(text))
         FormSheet(onDismissRequest = { balanceFor = null }, title = { Text(a) },
             text = {
                 Column {
-                    Text("What was the balance at the end of ${day.format(D)}, the last day imported? Use the closing balance on that statement.",
+                    Text("How much did you owe on this card at the end of ${day.format(D)}, the last day imported? It is the New Balance on that statement, not your credit limit or available credit.",
                         style = MaterialTheme.typography.bodyMedium)
-                    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!minus, { minus = false }, label = { Text("In credit") })
-                        FilterChip(minus, { minus = true }, label = { Text(if (card) "I owed this" else "Overdrawn") })
-                    }
-                    InputField(text, { text = Money.typed(text, it, 12) }, singleLine = true, label = { Text("Balance") }, prefix = { Text(Money.symbol) },
+                    InputField(text, { text = Money.typed(text, it, 12) }, singleLine = true, label = { Text("Amount owed") }, prefix = { Text(Money.symbol) },
+                        modifier = Modifier.padding(top = 10.dp),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
-                    Text("Brought forward and carried forward are worked out from this. No payment is changed.", color = Palette.Muted,
+                    Text(when {
+                        start == null -> "Your credit limit is never counted as money. No payment is changed."
+                        start.pence > 0 -> "Your imported payments already come to more than that. Check the amount, or import the missing statements."
+                        else -> "So you owed ${Money.format(-start.pence)} before the first payment imported. If that looks wrong, check the amount."
+                    }, color = if (start != null && start.pence > 0) Palette.Amber else Palette.Muted,
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                 }
             },
-            confirmButton = { PopButton(onClick = {
-                val pence = Money.pence(text)
-                onSetBalance(a, day, if (minus) -pence else pence); balanceFor = null
-            }, enabled = text.isNotBlank()) { Text("Save") } },
+            confirmButton = { PopButton(onClick = { onSetBalance(a, day, -Money.pence(text)); balanceFor = null },
+                enabled = start != null && start.pence <= 0) { Text("Save") } },
             dismissButton = { TextButton(onClick = { balanceFor = null }) { Text("Cancel") } })
     }
     if (csvFor) FormSheet(onDismissRequest = { csvFor = false }, title = { Text("Which account is this CSV from?") },

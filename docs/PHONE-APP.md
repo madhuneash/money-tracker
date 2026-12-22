@@ -78,9 +78,11 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 - **Swiping a payment:** right shows a **Copy** button (to copy it to today); left shows **Delete** for one you added
   on the phone. Nothing happens until you tap the button and say yes, and both can be undone. Tap
   its icon to change its category. Swipe the heading, or use the arrows, for another day, week or month. The day view skips days without payments.
-- **Brought forward** counts every payment since your first statement. If the app does not know what an account held
-  before that, it says so: open the account's card under **Accounts**, tap **Set balance**, and enter the closing
-  balance printed on its latest statement.
+- **Brought forward** is the money in your bank accounts less what you owe on credit cards. Bank accounts count from 0,
+  or from the opening balance their statement prints. A credit card's balance is what you owe: buying adds to it,
+  and repaying it only moves money. Its credit limit is never counted. If you owed something before the first
+  statement you imported, open the card under **Accounts**, tap **Set amount owed**, and enter the New Balance
+  printed on its latest statement.
 - **Budget pace:** under Stats → **Budget**, the thin mark is where even spending would be today. Green is on pace,
   blue a little ahead, red over.
 - **Picking payments:** on Transactions, press and hold a payment to pick it, then tap others to add them. The bar

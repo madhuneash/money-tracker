@@ -190,17 +190,22 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         "SELECT account, MAX(date) FROM transactions WHERE source <> 'manual' GROUP BY account", emptyArray<String>())
         .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), LocalDate.parse(c.getString(1))) } }
 
-    /** Remembers an account's balance before a statement starting on [date]; an earlier statement's wins. */
+    /**
+     * Remembers an account's balance before a statement starting on [date]; an earlier statement's wins.
+     * A credit card never starts with money, so such a figure is not taken, and one already here gives way.
+     */
     fun opening(account: String, date: LocalDate, pence: Long) {
+        if (!Ledger.counts(app.moneytracker.core.Opening(account, date, pence))) return
         db.execSQL("INSERT INTO openings (account, date, pence) VALUES (?, ?, ?) ON CONFLICT (account) " +
-            "DO UPDATE SET date = excluded.date, pence = excluded.pence WHERE excluded.date < openings.date",
+            "DO UPDATE SET date = excluded.date, pence = excluded.pence WHERE excluded.date < openings.date " +
+            "OR (openings.pence > 0 AND openings.account LIKE '%credit card%')",
             arrayOf<Any>(account.take(40), date.toString(), pence))
     }
 
     fun openings(): List<app.moneytracker.core.Opening> =
         db.rawQuery("SELECT account, date, pence FROM openings ORDER BY account", emptyArray<String>()).use { c ->
             buildList { while (c.moveToNext()) add(app.moneytracker.core.Opening(c.getString(0), LocalDate.parse(c.getString(1)), c.getLong(2))) }
-        }
+        }.filter(Ledger::counts)
 
     fun setting(key: String): String? = db.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key))
         .use { c -> if (c.moveToFirst()) c.getString(0) else null }

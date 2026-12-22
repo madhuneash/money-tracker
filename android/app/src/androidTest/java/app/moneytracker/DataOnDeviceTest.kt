@@ -92,6 +92,27 @@ class DataOnDeviceTest {
         assertEquals(BillDraft("Boots", "", 700, "gift", listOf(BillItem("Soap", 1, 700))), bill)
     }
 
+    @Test fun creditLimitIsNeverAnOpeningBalance() {
+        val r = open()
+        val card = "HSBC Rewards credit card"
+        val day = LocalDate.of(2026, 11, 5)
+        r.opening(card, day, 600000)
+        assertEquals("not taken", 0, r.openings().size)
+        r.close(); repo = null
+        // One saved by an earlier version is ignored, not sent to the laptop, and gives way to a real figure.
+        val old = net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(File(context.noBackupFilesDir, Country.UK.file).path,
+            ByteArray(32) { it.toByte() }, null, net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null, null)
+        old.execSQL("INSERT INTO openings (account, date, pence) VALUES ('$card', '2026-11-05', 600000)")
+        old.close()
+        val again = open()
+        assertEquals(0, again.openings().size)
+        assertEquals(0, again.syncPayload().getJSONArray("openings").length())
+        again.opening(card, day, -5000)
+        assertEquals(-5000L, again.openings().single().pence)
+        again.opening("HSBC debit", day, 12000)
+        assertEquals("a bank account can start with money", 2, again.openings().size)
+    }
+
     @Test fun dataIsEncryptedAtRest() {
         open().add("Monzo", Csv.parse(statement), "statement")
         repo!!.close(); repo = null

@@ -270,7 +270,8 @@ statement** and are saved by themselves when the payment is imported.
   when you buy them, so what you later buy with one is not taken off again; the same goes for cash.
 - **Balance (phone):** on Stats and Transactions, the money in your bank and card accounts: each account's
   opening balance plus every payment on it. Savings, money sent abroad and gift cards bought all count;
-  a move between two of your own accounts cancels out. Cash, gift card and points accounts are left out.
+  a move between two of your own accounts, such as repaying a credit card, cancels out. A credit card counts
+  as what you owe on it, never its limit. Cash, gift card and points accounts are left out.
   It matches your banks when every account's statements are imported from the earliest one.
 - **Goals & net worth:** figures you type in yourself. Nothing is read from your banks for them, and
   they are never given to the language model.

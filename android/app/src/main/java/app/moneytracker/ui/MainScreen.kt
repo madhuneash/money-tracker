@@ -285,7 +285,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         onDuplicate = { askCopy = it }, onCategory = { swapping = it }, onRefresh = refresh)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
-                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, onSetBalance = { go(Tab.ACCOUNTS) })
+                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents)
                     Tab.ACCOUNTS -> AccountsScreen(session.entries, session.imports, results, busy,
                         onPickStatements = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },
@@ -297,7 +297,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                             runCatching {
                                 val o = app.moneytracker.core.Ledger.openingFor(session.entries, session.openings, a, day, held)
                                 session.repo!!.opening(o.account, o.date, o.pence); session.reload()
-                            }.onSuccess { toast("Balance saved.") }.onFailure { toast(it.message ?: "Could not save.") }
+                            }.onSuccess { toast("Amount owed saved.") }.onFailure { toast(it.message ?: "Could not save.") }
                         })
                 }
             }

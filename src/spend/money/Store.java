@@ -507,17 +507,23 @@ public final class Store {
     /**
      * Remembers an account's balance before a statement that starts on [date]. An earlier statement
      * replaces a later one's, so brought forward always starts from the oldest money known.
+     * A credit card holds no money of yours: it can start with a debt, never with money. A figure above
+     * zero is its credit limit typed in by mistake, so it is not taken, and one already here gives way.
      */
     public synchronized void opening(String account, LocalDate date, long pence) throws IOException {
         String a = label(account);
         if (Math.abs(pence) > LARGEST) throw new IllegalArgumentException("That balance is too large.");
+        if (pence > 0 && a.toLowerCase(Locale.UK).contains("credit card")) return;
         change(() -> db.run("INSERT INTO openings (account, date, pence) VALUES (?, ?, ?) ON CONFLICT (account) "
-                + "DO UPDATE SET date = excluded.date, pence = excluded.pence WHERE excluded.date < openings.date",
+                + "DO UPDATE SET date = excluded.date, pence = excluded.pence WHERE excluded.date < openings.date "
+                + "OR NOT " + OPENING_COUNTS,
                 a, date.toString(), pence));
     }
 
+    private static final String OPENING_COUNTS = "(openings.pence <= 0 OR openings.account NOT LIKE '%credit card%')";
+
     public synchronized List<Map<String, Object>> openings() {
-        return db.rows("SELECT account, date, pence FROM openings ORDER BY account");
+        return db.rows("SELECT account, date, pence FROM openings WHERE " + OPENING_COUNTS + " ORDER BY account");
     }
 
     /** The phone's opening balances; the earlier one wins for each account. Odd entries are skipped. */
@@ -1507,7 +1513,7 @@ public final class Store {
         return db.number("SELECT SUM(pence) FROM spend_lines WHERE month < ? AND account NOT IN (?, 'Cash') "
                 + "AND (kind IN ('income', 'spend') OR category IN (?, ?, ?))",
                 before, GIFT_ACCOUNT, SENT_TO_INDIA, SAVINGS, GIFT_CARDS)
-                + db.number("SELECT SUM(pence) FROM openings WHERE substr(date, 1, 7) <= ?", openedBy);
+                + db.number("SELECT SUM(pence) FROM openings WHERE substr(date, 1, 7) <= ? AND " + OPENING_COUNTS, openedBy);
     }
 
     /** Every bank line with its category, for the read-only personal agent tools. */

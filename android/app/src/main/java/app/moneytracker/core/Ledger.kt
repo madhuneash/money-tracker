@@ -103,9 +103,18 @@ object Ledger {
 
     fun inBank(e: Entry) = e.account !in NOT_BANK
 
+    /**
+     * A credit card holds no money of yours: its balance is what you owe. Buying adds to it, repaying from
+     * a bank account (or a refund) takes it down, and the credit limit is the bank's money, never counted.
+     */
+    fun isCreditCard(account: String) = account.contains("credit card", ignoreCase = true)
+
+    /** A card can begin with a debt, never with money: a figure above zero is its limit typed in by mistake. */
+    fun counts(o: Opening) = !isCreditCard(o.account) || o.pence <= 0
+
     /** Money already in the accounts when their statements begin, counted from that statement's month on. */
     private fun opened(openings: List<Opening>, month: java.time.YearMonth) =
-        openings.filter { !java.time.YearMonth.from(it.date).isAfter(month) }.sumOf { it.pence }
+        openings.filter { counts(it) && !java.time.YearMonth.from(it.date).isAfter(month) }.sumOf { it.pence }
 
     /**
      * The money in the bank and card accounts as [month] begins: each account's opening balance plus every
@@ -127,12 +136,15 @@ object Ledger {
     /** Bills paid by card whose bank payment has not arrived yet: spent, but no account of its own. */
     const val AWAITING = "Awaiting statement"
 
-    /**
-     * Bank and card accounts with payments but no known starting balance. [broughtForward] counts them from
-     * zero, so it is out by whatever they held, or owed, before their first imported payment.
-     */
-    fun withoutOpening(entries: List<Entry>, openings: List<Opening>): List<String> =
-        entries.filter { inBank(it) && it.account != AWAITING }.map { it.account }.distinct().filter { a -> openings.none { it.account == a } }.sorted()
+    /** What makes up [balanceAt]: [bank] + [cards] + [waiting]. Owed on cards is negative, as are bills awaiting a statement. */
+    data class Standing(val bank: Long, val cards: Long, val waiting: Long)
+
+    fun standing(entries: List<Entry>, day: LocalDate, openings: List<Opening> = emptyList()): Standing {
+        val (cards, others) = entries.partition { isCreditCard(it.account) }
+        val (waiting, bank) = others.partition { it.account == AWAITING }
+        val (owed, held) = openings.partition { isCreditCard(it.account) }
+        return Standing(balanceAt(bank, day, held), balanceAt(cards, day, owed), balanceAt(waiting, day))
+    }
 
     /**
      * The opening balance that makes [account] hold [held] at the end of [day]. It is dated from the first
@@ -141,7 +153,7 @@ object Ledger {
     fun openingFor(entries: List<Entry>, openings: List<Opening>, account: String, day: LocalDate, held: Long): Opening {
         val mine = entries.filter { it.account == account }
         val first = mine.minOfOrNull { it.date } ?: day
-        val known = openings.firstOrNull { it.account == account }?.date?.minusDays(1)
+        val known = openings.firstOrNull { it.account == account && counts(it) }?.date?.minusDays(1)
         return Opening(account, if (known != null && known.isBefore(first)) known else first, held - mine.filter { !it.date.isAfter(day) }.sumOf { it.pence })
     }
 
