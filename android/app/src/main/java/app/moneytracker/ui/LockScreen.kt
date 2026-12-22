@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Lock
@@ -348,6 +349,7 @@ fun LockScreen(session: Session) {
             onDigit = { if (pin.length < 12 && (length == 0 || pin.length < length)) { haptic(HapticFeedbackType.TextHandleMove); pin += it; message = "" } },
             onDelete = { haptic(HapticFeedbackType.TextHandleMove); counted = false; message = ""; pin = pin.dropLast(1) },
             onFingerprint = ::biometricUnlock,
+            onClear = { haptic(HapticFeedbackType.TextHandleMove); counted = false; message = ""; pin = "" },
         )
         Spacer(Modifier.height(16.dp))
         // Only while choosing a new PIN: the app cannot know when you have finished picking one.
@@ -396,14 +398,13 @@ fun describe(t: Throwable): String {
     return app.moneytracker.core.Words.plain(if (root === t) own else "$own (${root.javaClass.simpleName}: ${root.message ?: ""})").take(300)
 }
 
-/** Round keys that press in, each with a tick. The bottom-right key is the fingerprint, or nothing. */
+/** Round keys that press in, each with a tick. The bottom-right key is the fingerprint, or clears what was typed. */
 @Composable
-private fun PinPad(size: androidx.compose.ui.unit.Dp, enabled: Boolean, fingerprint: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onFingerprint: () -> Unit) {
+private fun PinPad(size: androidx.compose.ui.unit.Dp, enabled: Boolean, fingerprint: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onFingerprint: () -> Unit, onClear: () -> Unit) {
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "corner"))
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         for (row in rows) Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             for (key in row) {
-                if (key == "corner" && !fingerprint) { Spacer(Modifier.size(size)); continue }
                 val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val pressed by source.collectIsPressedAsState()
                 val squeeze by animateFloatAsState(if (pressed) 0.92f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh), label = "key")
@@ -412,12 +413,13 @@ private fun PinPad(size: androidx.compose.ui.unit.Dp, enabled: Boolean, fingerpr
                         .silverCard(if (pressed) Palette.Card else Palette.CardHigh,
                             if (pressed) Palette.EdgeBright else Palette.Edge, CircleShape)
                         .clickable(source, indication = null, enabled = enabled) {
-                            when (key) { "⌫" -> onDelete(); "corner" -> onFingerprint(); else -> onDigit(key) }
+                            when (key) { "⌫" -> onDelete(); "corner" -> if (fingerprint) onFingerprint() else onClear(); else -> onDigit(key) }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
                         key == "⌫" -> Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = Palette.Text)
+                        key == "corner" && !fingerprint -> Icon(Icons.Rounded.Close, "Clear the PIN", tint = Palette.Text)
                         key == "corner" -> Icon(Icons.Rounded.Fingerprint, "Unlock with fingerprint", tint = Palette.Platinum)
                         else -> Text(key, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
                     }

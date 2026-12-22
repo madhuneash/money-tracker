@@ -231,6 +231,21 @@ public final class LayoutTest {
             eq(lines[1], bill(spend.bills.Invoice.read(PdfWords.laidOut(lines[2]), TODAY)), lines[0]);
         }
         eq(true, refused(() -> spend.bills.Invoice.read(List.of(), TODAY)).startsWith("No text found"), "a scanned bill");
+        // A gift card taken off before the grand total: the bill is what both came to.
+        String gift = "Order placed 12 February 2026\nItem(s) Subtotal:      £20.00\nPostage & Packing:     £0.00\nTotal:                 £20.00\n"
+                + "Gift Card:            -£%s\nGrand Total:           £%s\nDelivered 14 February\nExample Kettle\n£20.00\nwww.amazon.co.uk";
+        for (String[] c : new String[][] {{"20.00", "0.00", "2000 gift 0"}, {"5.00", "15.00", "2000  500"}}) {
+            var b = spend.bills.Invoice.read(PdfWords.laidOut(gift.formatted(c[0], c[1])), TODAY);
+            eq(c[2] + " [Example Kettle]", b.get("total") + " " + b.get("tender") + " " + b.get("gift") + " "
+                    + ((List<?>) b.get("items")).stream().map(i -> ((java.util.Map<?, ?>) i).get("name")).toList(), "gift card of £" + c[0]);
+        }
+        // Words read from a picture: £ taken for E, 1 for l, 0 for o, and a price split in two.
+        var boxes = new ArrayList<PdfWords.Box>();
+        String[][] seen = {{"40", "10", "Example"}, {"130", "12", "Lamp"}, {"800", "9", "El"}, {"826", "11", "2.99"}, {"40", "50", "Example"}, {"130", "50", "Mug"}, {"800", "52", "E69.oo"}, {"1000", "50", "end"}};
+        for (String[] b : seen) boxes.add(new PdfWords.Box(Integer.parseInt(b[0]), Integer.parseInt(b[0]) + b[2].length() * 11, Integer.parseInt(b[1]), Integer.parseInt(b[1]) + 20, b[2]));
+        eq(List.of("Example Lamp £12.99", "Example Mug £69.00 end"), PdfWords.placed(boxes).stream().map(PdfWords.Row::text).toList(), "misread prices repaired");
+        // Nothing found but the postage: no made-up item, so the bill waits to be checked.
+        eq("[]", String.valueOf(spend.bills.Invoice.read(PdfWords.laidOut("Order placed 12 February 2026\nPostage & Packing:   £3.00\nGrand Total:   £12.00"), TODAY).get("items")), "postage alone is no item");
         // Real PDF files give the same answers as the laid-out text.
         eq(rows(read(COLUMNS)), rows(AnyStatement.read(PdfWords.read(pdf(COLUMNS, null), ""), null, TODAY)), "as a PDF");
         eq(rows(read(CARD)), rows(AnyStatement.read(PdfWords.read(pdf(CARD, "example-pass"), "example-pass"), null, TODAY)), "as a locked PDF");

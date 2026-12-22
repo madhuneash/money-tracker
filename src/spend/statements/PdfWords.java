@@ -30,6 +30,51 @@ public final class PdfWords {
 
     private record Glyph(int page, double x, double end, double y, double height, String text) {}
 
+    /** A word read from a picture, in the picture's own dots. */
+    public record Box(double x, double end, double top, double bottom, String text) {
+        double middle() {
+            return (top + bottom) / 2;
+        }
+    }
+
+    /** A price as a picture reader gives it: £ read as E, 1 as l, 0 as o. */
+    private static final Pattern READ_PRICE = Pattern.compile("([-+−–]?)([£EF]?)([\\dOolI][\\dOolI,]*)[.,]([\\dOolI]{2})");
+    /** The front of a price read apart from the rest of it: "E" of "E 3.74", or "El" of "El 2.99", which is £12.99. */
+    private static final Pattern PRICE_FRONT = Pattern.compile("[-+−–]?[£EF][1lI]?");
+
+    /** Words read from a picture as rows, on a page 600 points wide like any other. */
+    public static List<Row> placed(List<Box> boxes) {
+        if (boxes.isEmpty()) return List.of();
+        double scale = 600 / Math.max(1, boxes.stream().mapToDouble(Box::end).max().orElse(600));
+        double[] tall = boxes.stream().mapToDouble(b -> b.bottom() - b.top()).sorted().toArray();
+        double near = tall[tall.length / 2] * 0.55;
+        List<List<Box>> lines = new ArrayList<>();
+        for (Box b : boxes.stream().sorted(Comparator.comparingDouble(Box::middle)).toList()) {
+            if (lines.isEmpty() || b.middle() - lines.getLast().stream().mapToDouble(Box::middle).average().orElse(0) > near) lines.add(new ArrayList<>());
+            lines.getLast().add(b);
+        }
+        return lines.stream().map(line -> new Row(1, line.getFirst().middle() * scale, repaired(line.stream().sorted(Comparator.comparingDouble(Box::x))
+                .map(b -> new Word(b.x() * scale, b.end() * scale, b.text())).toList()))).toList();
+    }
+
+    private static List<Word> repaired(List<Word> words) {
+        List<Word> out = new ArrayList<>();
+        for (Word w : words) {
+            Word before = out.isEmpty() ? null : out.getLast();
+            Matcher m = READ_PRICE.matcher(w.text());
+            if (before != null && m.matches() && m.group(1).isEmpty() && m.group(2).isEmpty() && w.x() - before.end() < 9
+                    && PRICE_FRONT.matcher(before.text()).matches()) {
+                out.removeLast();
+                w = new Word(before.x(), w.end(), before.text() + w.text());
+                m = READ_PRICE.matcher(w.text());
+            }
+            if (m.matches() && w.text().chars().anyMatch(Character::isDigit))
+                w = new Word(w.x(), w.end(), m.group(1).replace('–', '-') + "£" + (m.group(3) + "." + m.group(4)).replaceAll("[Oo]", "0").replaceAll("[lI]", "1"));
+            out.add(w);
+        }
+        return out;
+    }
+
     private static final int MAX_PAGES = 200, MAX_GLYPHS = 1_000_000;
 
     private PdfWords() {}

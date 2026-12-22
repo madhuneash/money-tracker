@@ -77,3 +77,72 @@ Milk 2 pints            £1.65
 Bananas                 £2.50
 TOTAL                   £4.15
 VISA                    £4.15
+== Order summary page: totals beside the address, items without a table
+shop Amazon | date 2026-02-03 | total 4147 | 1 x Example Wireless Mouse with a long name for a laptop 1599 | 2 x Example Notebook A5 lined 1998 | 1 x Delivery 550
+Order Summary
+Order placed 3 February 2026      Order number 000-0000000-0000000
+Ship to                     Payment method                  Order Summary
+A PERSON                    Visa ending in 0000             Item(s) Subtotal:            £35.97
+1 MADEUP ROAD                                               Postage & Packing:            £5.50
+EXAMPLETOWN                                                 Total:                       £41.47
+United Kingdom                                              Grand Total:                 £41.47
+Delivered 5 February
+Your package was left near the front door
+        Example Wireless Mouse with a long
+        name for a laptop
+        Sold by: Example Seller Ltd
+        Return window closed on 7 March 2026
+        £15.99
+        Buy it again
+Delivered 6 February
+   2    Example Notebook A5 lined
+        Sold by: Amazon EU S.a.r.L.
+        £9.99
+        Buy it again
+Conditions of Use  Privacy Notice  www.amazon.co.uk
+== Order summary page: the total before money off, then the grand total
+shop Amazon | date 2026-02-10 | total 2248 | 1 x Example Lamp 1799 | 1 x Delivery 449
+Order placed 10 February 2026      Order number 000-0000000-0000000
+Ship to                     Order Summary
+A PERSON                    Item(s) Subtotal:            £19.99
+1 MADEUP ROAD               Postage & Packing:            £4.49
+EXAMPLETOWN                 Total:                       £24.48
+                            Promotion Applied:           -£2.00
+                            Grand Total:                 £22.48
+Arriving tomorrow
+        Example Lamp
+        Sold by: Example Seller Ltd
+        £19.99
+www.amazon.co.uk
+== Order summary page: a count that is not printed, free delivery
+shop Amazon | date 2026-02-12 | total 2997 | 3 x Example Soap 2997
+Order placed 12 February 2026      Order number 000-0000000-0000000
+Ship to                     Order Summary
+A PERSON                    Item(s) Subtotal:            £29.97
+1 MADEUP ROAD               Postage & Packing:            £4.49
+EXAMPLETOWN                 Free Delivery:               -£4.49
+                            Grand Total:                 £29.97
+Delivered 14 February
+        Example Soap
+        Sold by: Example Seller Ltd
+        £9.99
+www.amazon.co.uk
+== Order summary page: subtotal before VAT, item prices with it, postage given back
+shop Amazon | date 2026-02-15 | total 5000 | 1 x Example Kettle with a long name 2000 | 1 x Example Toaster 3000
+Order Summary
+Order placed 15 February 2026      Order No. 000-0000000-0000000
+Dispatch to                 Payment method                  Order Summary
+A PERSON                    Mastercard 0000                 Item(s) Subtotal:            £41.67
+6                                                           Postage & Packing:            £3.00
+MADEUP ROAD                                                 Total before VAT:            £44.67
+EXAMPLETOWN                                                 Estimated VAT:                £8.93
+United Kingdom                                              Total:                       £53.60
+                                                            Promotion Applied:           -£3.60
+                                                            Grand Total:                 £50.00
+        Example Kettle with
+        a long name
+        Sold by: Amazon.co.uk
+        £20.00
+        Example Toaster
+        Sold by: Amazon.co.uk
+        £30.00

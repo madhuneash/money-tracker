@@ -118,6 +118,9 @@ class FitsEveryScreenTest {
         fun at(page: String) = check("${s.name} $page")
         try {
             see("Choose a PIN"); at("pin")
+            // A stray digit, then the clear key: if it were left in, the two PINs below would not match.
+            compose.onAllNodesWithText("3").onLast().performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Clear the PIN").performScrollTo().performClick()
             repeat(2) { round ->
                 for (d in "123456789012") compose.onAllNodesWithText(d.toString()).onLast().performScrollTo().performClick()
                 if (round == 0) { at("long pin"); compose.onNodeWithText("Next").performScrollTo().performClick(); see("Enter it again") }

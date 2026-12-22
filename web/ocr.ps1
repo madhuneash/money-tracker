@@ -28,6 +28,11 @@ try {
         $words = @($_.Words | ForEach-Object { $_ })
         $at = $words[0].BoundingRect
         "{0}`t{1}`t{2}" -f [int]($at.Y + $at.Height / 2), [int]$at.X, $_.Text
+        # Each word with its place, for pages laid out in columns.
+        foreach ($w in $words) {
+            $b = $w.BoundingRect
+            "W`t{0}`t{1}`t{2}`t{3}`t{4}" -f [int]$b.X, [int]($b.X + $b.Width), [int]$b.Y, [int]($b.Y + $b.Height), $w.Text
+        }
     }
 } finally {
     $stream.Dispose()

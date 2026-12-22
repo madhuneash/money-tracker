@@ -37,6 +37,24 @@ public final class Invoice {
     private static final Pattern SELLER = Pattern.compile("(?i)\\b(?:sold by|seller|supplied by|supplier|retailer)\\s*:?\\s+(.{2,60})");
     private static final Pattern COMPANY = Pattern.compile("(?i)^\\W*(.{2,45}?),?\\s+(?:ltd|limited|plc|llp|inc|gmbh|pvt\\.? ltd|private limited|s\\.?a\\.?r\\.?l|b\\.?v)\\b.*");
 
+    private static final Pattern GRAND_TOTAL = Pattern.compile("(?i)\\bgrand total\\b");
+    private static final Pattern SUBTOTAL = Pattern.compile("(?i)\\b(items?(\\(s\\))? )?sub ?-?total\\b");
+    private static final Pattern GIFT = Pattern.compile("(?i)\\bgift ?(card|certificate|voucher|balance)|\\b(store|account) credit\\b");
+    /** Money printed on a bill that is not the price of something bought. */
+    private static final Pattern NOT_A_PRICE = Pattern.compile("(?i)\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?"
+            + "|points|balance|you saved?|rrp|was|import|fees?)\\b");
+    /** A new parcel: what comes before it is not the name of what is in it. */
+    private static final Pattern PARCEL = Pattern.compile("(?i)^\\W*(delivered|arriving|arrived|dispatched|shipped|not yet dispatched|out for delivery|collected|refunded|return (complete|received)|items? ordered|order (details|summary))\\b.*");
+    /** Words an order page prints around an item. */
+    private static final Pattern PAGE_WORDS = Pattern.compile("(?i)^\\W*(your (package|parcel|order)|package was|parcel was|it was|handed|left (in|near|with|at|by)|signed|buy (it )?again|view |track |write a|leave |share |ask |get "
+            + "|return|replace|problem|invoice|print|page \\d|https?:|www\\.|eligible|in stock|gift options|qty\\b|quantity\\b).*");
+
+    /** An amount and the words that label it: those just before it, not an address printed further left. */
+    private record Labelled(int row, String label, Money money) {}
+
+    /** What the bill says about itself, apart from its items. off: money taken off; gift: paid by gift card. */
+    private record Summary(long total, long subtotal, long delivery, long off, long gift, Set<Integer> rows) {}
+
     /** A line of the table being read. */
     private static final class Line {
         String name = "";
@@ -54,10 +72,25 @@ public final class Invoice {
         if (!rows.isEmpty()) return read(rows, LocalDate.now());
         try (var document = org.apache.pdfbox.Loader.loadPDF(pdf, password); var png = new java.io.ByteArrayOutputStream()) {
             if (document.getNumberOfPages() == 0) throw new IllegalArgumentException("This PDF has no pages.");
-            var box = document.getPage(0).getCropBox();
-            // A page is drawn about 1,600 dots wide, whatever size it claims to be.
-            float scale = Math.min(1600 / Math.max(1, box.getWidth()), 4000 / Math.max(1, box.getHeight()));
-            javax.imageio.ImageIO.write(new org.apache.pdfbox.rendering.PDFRenderer(document).renderImage(0, scale), "png", png);
+            // Up to three pages, one below the other, each drawn about 1,600 dots wide whatever size it claims to be.
+            var renderer = new org.apache.pdfbox.rendering.PDFRenderer(document);
+            List<java.awt.image.BufferedImage> pages = new ArrayList<>();
+            for (int i = 0; i < Math.min(3, document.getNumberOfPages()); i++) {
+                var box = document.getPage(i).getCropBox();
+                pages.add(renderer.renderImage(i, Math.min(1600 / Math.max(1, box.getWidth()), 2900 / Math.max(1, box.getHeight()))));
+            }
+            var all = new java.awt.image.BufferedImage(pages.stream().mapToInt(java.awt.image.BufferedImage::getWidth).max().orElse(1),
+                    pages.stream().mapToInt(java.awt.image.BufferedImage::getHeight).sum(), java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = all.createGraphics();
+            g.setColor(java.awt.Color.WHITE);
+            g.fillRect(0, 0, all.getWidth(), all.getHeight());
+            int top = 0;
+            for (var p : pages) {
+                g.drawImage(p, 0, top, null);
+                top += p.getHeight();
+            }
+            g.dispose();
+            javax.imageio.ImageIO.write(all, "png", png);
             return Bill.read(png.toByteArray());
         }
     }
@@ -66,12 +99,18 @@ public final class Invoice {
     public static Map<String, Object> read(List<Row> page, LocalDate today) {
         if (page.isEmpty()) throw new IllegalArgumentException("No text found. This PDF may be a scan: take a photo of the bill instead.");
         List<Row> rows = page.stream().map(r -> new Row(r.page(), r.y(), PdfWords.joined(r.words()))).toList();
-        long total = total(rows);
+        Summary summary = summary(rows);
+        long total = summary.total() > 0 ? summary.total() : total(rows);
         List<Line> lines = new ArrayList<>();
         long[] extras = new long[2]; // delivery, money off
         Set<Integer> inTable = new HashSet<>();
         table(rows, lines, extras, inTable);
         List<Bill.Item> items = priced(lines, extras, total);
+        if (items.stream().mapToLong(Bill.Item::pence).sum() != total) {
+            // No table, or one that does not add up: an order page, where each item is a name with a price below it.
+            List<Bill.Item> loose = loose(rows, summary, total);
+            if (items.isEmpty() || loose.stream().mapToLong(Bill.Item::pence).sum() == total) items = loose;
+        }
 
         // A till receipt saved as a PDF has no table: the reader for photos knows those.
         Map<String, Object> plain = Map.of();
@@ -83,15 +122,159 @@ public final class Invoice {
         if (total == 0 && plain.get("total") instanceof Long t) total = t;
         long sum = items.stream().mapToLong(Bill.Item::pence).sum();
         List<?> theirs = plain.get("items") instanceof List<?> l ? l : List.of();
+        // Postage alone is not what was bought.
+        if (theirs.stream().allMatch(i -> DELIVERY.matcher(String.valueOf(((Map<?, ?>) i).get("name"))).matches())) theirs = List.of();
         long theirSum = theirs.stream().mapToLong(i -> (Long) ((Map<?, ?>) i).get("pence")).sum();
         boolean usePlain = items.isEmpty() || (sum != total && theirSum == total && !theirs.isEmpty());
 
         String date = date(rows, today);
         long gift = plain.get("gift") instanceof Long g && g < total && plain.get("total").equals(total) ? g : 0;
+        String tender = String.valueOf(plain.getOrDefault("tender", ""));
+        if (summary.gift() > 0) {
+            gift = summary.gift() < total ? summary.gift() : 0;
+            tender = gift == 0 ? "gift" : tender.equals("gift") ? "" : tender;
+        }
         return Store.map("shop", shop(rows, inTable), "date", date, "total", total,
-                "tender", plain.getOrDefault("tender", ""), "gift", gift,
+                "tender", tender, "gift", gift, "grand", summary.total() > 0,
                 "items", usePlain ? theirs : items.stream().limit(100).map(i -> Store.map("name", i.name(), "quantity", i.quantity(),
                         "pence", i.pence(), "saved", i.saved())).toList());
+    }
+
+    // ------------------------------------------------------------------ the summary: totals, delivery, money off
+
+    private static List<Labelled> labelled(List<Row> rows) {
+        List<Labelled> out = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            String label = "";
+            for (List<Word> cell : cells(rows.get(i))) {
+                StringBuilder words = new StringBuilder();
+                for (Word w : cell) {
+                    Money m = PdfWords.money(w);
+                    if (m == null) words.append(words.isEmpty() ? "" : " ").append(w.text());
+                    else out.add(new Labelled(i, words.isEmpty() ? label : words.toString(), m));
+                }
+                if (!words.isEmpty()) label = words.toString();
+            }
+        }
+        return out;
+    }
+
+    private static Summary summary(List<Row> rows) {
+        long grand = -1, plain = 0, subtotal = 0, delivery = 0, off = 0, gift = 0;
+        Set<Integer> at = new HashSet<>();
+        for (Labelled l : labelled(rows)) {
+            String label = l.label();
+            long p = l.money().pence();
+            boolean known = true;
+            if (GRAND_TOTAL.matcher(label).find()) grand = Math.max(grand, p);
+            else if (SUBTOTAL.matcher(label).find()) subtotal = Math.max(subtotal, p);
+            else if (GIFT.matcher(label).find()) gift = Math.max(gift, p);
+            else if (PLAIN_TOTAL.matcher(label).matches()) plain = Math.max(plain, p);
+            else if (l.money().sign() < 0 || DISCOUNT.matcher(label).find()) off += p;
+            else if (DELIVERY.matcher(label).matches()) delivery += p;
+            else known = NOT_A_PRICE.matcher(label).find() || BEST_TOTAL.matcher(label).find() || GOOD_TOTAL.matcher(label).find();
+            if (known) at.add(l.row());
+        }
+        if (delivery == off) delivery = off = 0; // free delivery, printed as a charge and its refund
+        // A grand total is what is left after a gift card; the bill itself came to both together. When the
+        // printed sums say the gift card is already inside it, it stands as it is.
+        long total = Math.max(grand, 0);
+        if (grand >= 0 && gift > 0 && !(subtotal > 0 && subtotal + delivery - off == grand)
+                && (grand == 0 || plain == grand + gift || subtotal + delivery - off == grand + gift)) total = grand + gift;
+        else if (grand >= 0 && gift > grand) gift = 0;
+        return new Summary(total, subtotal, delivery, off, grand >= 0 ? gift : 0, at);
+    }
+
+    /** Items without a table around them. Proven, like everything else, by adding up to the total. */
+    private static List<Bill.Item> loose(List<Row> rows, Summary s, long total) {
+        List<String> names = new ArrayList<>();
+        List<Long> prices = new ArrayList<>();
+        List<Integer> counts = new ArrayList<>();
+        List<String> name = new ArrayList<>();
+        int count = 1;
+        boolean ended = false;
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            if (s.rows().contains(i)) {
+                name.clear();
+                count = 1;
+                ended = false;
+                continue;
+            }
+            List<Money> money = row.words().stream().map(PdfWords::money).filter(Objects::nonNull).toList();
+            StringBuilder text = new StringBuilder();
+            for (List<Word> cell : cells(row)) {
+                String words = text(cell.stream().filter(w -> PdfWords.money(w) == null && !w.text().matches("[£₹]")).toList());
+                // How many, printed over the picture beside the name.
+                if (words.matches("[1-9]\\d?")) count = Integer.parseInt(words);
+                else if (!words.isEmpty()) text.append(text.isEmpty() ? "" : " ").append(words);
+            }
+            String words = text.toString().strip();
+            Matcher many = Pattern.compile("(?i)\\b(?:qty|quantity)\\s*:?\\s*(\\d{1,2})\\b|^(\\d{1,2})\\s?(?:x|of:?)\\s+(?=\\S)").matcher(words);
+            if (many.find()) {
+                count = Math.max(1, Integer.parseInt(many.group(1) != null ? many.group(1) : many.group(2)));
+                words = (words.substring(0, many.start()) + words.substring(many.end())).strip();
+            }
+            if (PARCEL.matcher(words).matches()) {
+                name.clear();
+                count = 1;
+                ended = false;
+                if (money.isEmpty()) continue;
+            }
+            boolean letters = words.chars().filter(Character::isLetter).count() >= 3;
+            if (money.isEmpty()) {
+                if (ITEM_DETAILS.matcher(words).matches()) ended = !name.isEmpty();
+                else if (letters && !ended && name.size() < 5 && !PAGE_WORDS.matcher(words).matches()) name.add(words);
+                continue;
+            }
+            String full = letters && !PAGE_WORDS.matcher(words).matches() && !ITEM_DETAILS.matcher(words).matches() ? words : String.join(" ", name);
+            if (!full.isEmpty() && money.getLast().pence() > 0) {
+                names.add(full);
+                prices.add(money.getLast().pence());
+                counts.add(count);
+            }
+            name.clear();
+            count = 1;
+            ended = false;
+        }
+        if (names.isEmpty()) return List.of();
+        // A price may be for one or for all of them, and delivery or money off may be inside the total or not.
+        // Everything as printed is tried first; only then is a count worked out from what is missing.
+        for (int with = 0; with < 8; with++) {
+            long d = with % 2 == 0 ? s.delivery() : 0, o = with % 4 < 2 ? s.off() : 0, goods = total - d + o;
+            long[] line = prices.stream().mapToLong(p -> p).toArray();
+            if (Arrays.stream(line).sum() != goods) for (int i = 0; i < line.length; i++) line[i] *= counts.get(i);
+            if (Arrays.stream(line).sum() != goods) {
+                if (with < 4) continue;
+                // One count was not read: it is the only one that fills the gap exactly.
+                long gap = goods - Arrays.stream(line).sum();
+                int only = -1, fits = 0;
+                for (int i = 0; i < line.length; i++)
+                    if (gap > 0 && counts.get(i) == 1 && gap % line[i] == 0 && gap / line[i] < 50) {
+                        only = i;
+                        fits++;
+                    }
+                if (fits != 1) continue;
+                counts.set(only, (int) (gap / line[only]) + 1);
+                line[only] += gap;
+            }
+            return items(names, counts, line, d, o);
+        }
+        return items(names, counts, prices.stream().mapToLong(p -> p).toArray(), 0, 0);
+    }
+
+    private static List<Bill.Item> items(List<String> names, List<Integer> counts, long[] full, long delivery, long off) {
+        long sum = Arrays.stream(full).sum();
+        long[] paid = off > 0 && off < sum ? share(full, sum - off) : full;
+        List<Bill.Item> out = new ArrayList<>();
+        for (int i = 0; i < full.length; i++) {
+            String n = Store.mask(names.get(i)).replaceAll("^\\W+|[\\s,;|-]+$", "");
+            if (n.length() > 60) n = n.substring(0, 60).strip();
+            if (n.chars().filter(Character::isLetter).count() < 2) n = "Item " + (i + 1);
+            out.add(new Bill.Item(n, counts.get(i), paid[i], full[i] - paid[i]));
+        }
+        if (delivery > 0) out.add(new Bill.Item("Delivery", 1, delivery, 0));
+        return out;
     }
 
     // ------------------------------------------------------------------ the total
@@ -273,19 +456,8 @@ public final class Invoice {
                 delivery = extras[0];
             }
         }
-        long[] paid = off > 0 && off < Arrays.stream(best).sum() ? share(best, Arrays.stream(best).sum() - off) : best;
-        List<Bill.Item> items = new ArrayList<>();
-        for (int i = 0; i < best.length; i++) {
-            Line l = lines.get(i);
-            List<String> name = new ArrayList<>(List.of(l.name));
-            if (l.named) name.addAll(l.more);
-            String n = Store.mask(String.join(" ", name)).replaceAll("^\\W+|[\\s,;|-]+$", "");
-            if (n.length() > 60) n = n.substring(0, 60).strip();
-            if (n.chars().filter(Character::isLetter).count() < 2) n = "Item " + (i + 1);
-            items.add(new Bill.Item(n, l.quantity, paid[i], best[i] - paid[i]));
-        }
-        if (delivery > 0) items.add(new Bill.Item("Delivery", 1, delivery, 0));
-        return items;
+        return items(lines.stream().map(l -> l.named ? String.join(" ", l.name, String.join(" ", l.more)) : l.name).toList(),
+                lines.stream().map(l -> l.quantity).toList(), best, delivery, off);
     }
 
     /** Each line's amount, counting columns from the right. */
@@ -333,8 +505,11 @@ public final class Invoice {
 
     private static List<List<Word>> cells(Row row) {
         List<List<Word>> out = new ArrayList<>();
+        // A column starts after a gap wider than a space, and a space is wider in larger type.
+        double letter = row.words().stream().mapToDouble(w -> w.end() - w.x()).sum() / Math.max(1, row.words().stream().mapToInt(w -> w.text().length()).sum());
+        double gap = Math.max(11, letter * 1.7);
         for (Word w : row.words()) {
-            if (out.isEmpty() || w.x() - out.getLast().getLast().end() > 11) out.add(new ArrayList<>());
+            if (out.isEmpty() || w.x() - out.getLast().getLast().end() > gap) out.add(new ArrayList<>());
             out.getLast().add(w);
         }
         return out;

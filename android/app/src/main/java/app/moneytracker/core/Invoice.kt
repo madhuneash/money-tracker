@@ -34,6 +34,25 @@ object Invoice {
     private val SITE = Regex("(?<![@\\w.-])(?:https?://)?(?:www\\.)?([a-z0-9-]{2,40})\\.(?:com|co\\.uk|co\\.in|bank\\.in|bank|in|uk|net|org)\\b", I)
     private val NOT_A_SHOP = Regex("fscs|fca|visa|mastercard|financial-ombudsman|gov|rbi|google|apple")
 
+    private val GRAND_TOTAL = Regex("\\bgrand total\\b", I)
+    private val SUBTOTAL = Regex("\\b(items?(\\(s\\))? )?sub ?-?total\\b", I)
+    private val GIFT = Regex("\\bgift ?(card|certificate|voucher|balance)|\\b(store|account) credit\\b", I)
+    /** Money printed on a bill that is not the price of something bought. */
+    private val NOT_A_PRICE = Regex("\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?" +
+        "|points|balance|you saved?|rrp|was|import|fees?)\\b", I)
+    /** A new parcel: what comes before it is not the name of what is in it. */
+    private val PARCEL = Regex("^\\W*(delivered|arriving|arrived|dispatched|shipped|not yet dispatched|out for delivery|collected|refunded|return (complete|received)|items? ordered|order (details|summary))\\b.*", I)
+    /** Words an order page prints around an item. */
+    private val PAGE_WORDS = Regex("^\\W*(your (package|parcel|order)|package was|parcel was|it was|handed|left (in|near|with|at|by)|signed|buy (it )?again|view |track |write a|leave |share |ask |get " +
+        "|return|replace|problem|invoice|print|page \\d|https?:|www\\.|eligible|in stock|gift options|qty\\b|quantity\\b).*", I)
+    private val COUNT = Regex("\\b(?:qty|quantity)\\s*:?\\s*(\\d{1,2})\\b|^(\\d{1,2})\\s?(?:x|of:?)\\s+(?=\\S)", I)
+
+    /** An amount and the words that label it: those just before it, not an address printed further left. */
+    private class Labelled(val row: Int, val label: String, val money: Amount)
+
+    /** What the bill says about itself, apart from its items. off: money taken off; gift: paid by gift card. */
+    private class Summary(val total: Long, val subtotal: Long, val delivery: Long, val off: Long, val gift: Long, val rows: Set<Int>)
+
     private class Line(var name: String = "", val named: Boolean = false, val quantity: Int = 1, val money: List<Amount> = emptyList()) {
         val more = mutableListOf<String>()
         var ended = false
@@ -43,22 +62,161 @@ object Invoice {
 
     private fun Regex.within(s: String) = containsMatchIn(s)
 
+    /**
+     * A bill read from a picture. [till] is what the reader of till receipts made of it: it stands if it adds up,
+     * then an order page or invoice read by its columns, and if neither adds up a printed grand total decides.
+     */
+    fun better(till: BillDraft, page: List<Row>, today: LocalDate = LocalDate.now()): BillDraft {
+        fun BillDraft.addsUp() = items.isNotEmpty() && items.sumOf { it.pence } == total
+        if (page.isEmpty() || till.addsUp()) return till
+        val columns = read(page, today)
+        return if (columns.addsUp() || summary(page).total > 0) columns else till
+    }
+
     fun read(page: List<Row>, today: LocalDate = LocalDate.now()): BillDraft {
         require(page.isNotEmpty()) { "No text found. This PDF may be a scan: take a photo of the bill instead." }
         val rows = page.map { it.copy(words = PdfWords.joined(it.words)) }
-        var total = total(rows)
+        val summary = summary(rows)
+        var total = if (summary.total > 0) summary.total else total(rows)
         val lines = mutableListOf<Line>()
         val extras = LongArray(2) // delivery, money off
         val inTable = mutableSetOf<Int>()
         table(rows, lines, extras, inTable)
-        val items = priced(lines, extras, total)
+        var items = priced(lines, extras, total)
+        if (items.sumOf { it.pence } != total) {
+            // No table, or one that does not add up: an order page, where each item is a name with a price below it.
+            val loose = loose(rows, summary, total)
+            if (items.isEmpty() || loose.sumOf { it.pence } == total) items = loose
+        }
         // A till receipt saved as a PDF has no table: the reader for photos knows those.
         val plain = runCatching { Bills.fromText(rows.joinToString("\n") { it.text }) }.getOrNull()
         if (total == 0L) total = plain?.total ?: 0
-        val theirs = plain?.items ?: emptyList()
+        // Postage alone is not what was bought.
+        val theirs = plain?.items?.takeUnless { all -> all.all { DELIVERY.matches(it.name) } } ?: emptyList()
         val usePlain = items.isEmpty() || (items.sumOf { it.pence } != total && theirs.isNotEmpty() && theirs.sumOf { it.pence } == total)
-        val gift = plain?.takeIf { it.total == total && it.gift < total }?.gift ?: 0
-        return BillDraft(shop(rows, inTable), date(rows, today), total, plain?.tender ?: "", if (usePlain) theirs else items.take(100), gift)
+        var gift = plain?.takeIf { it.total == total && it.gift < total }?.gift ?: 0
+        var tender = plain?.tender ?: ""
+        if (summary.gift > 0) {
+            gift = if (summary.gift < total) summary.gift else 0
+            tender = if (gift == 0L) "gift" else if (tender == "gift") "" else tender
+        }
+        return BillDraft(shop(rows, inTable), date(rows, today), total, tender, if (usePlain) theirs else items.take(100), gift)
+    }
+
+    // ------------------------------------------------------------------ the summary: totals, delivery, money off
+
+    private fun labelled(rows: List<Row>): List<Labelled> {
+        val out = mutableListOf<Labelled>()
+        for ((i, row) in rows.withIndex()) {
+            var label = ""
+            for (cell in cells(row)) {
+                val words = mutableListOf<String>()
+                for (w in cell) {
+                    val m = PdfWords.money(w)
+                    if (m == null) words += w.text else out += Labelled(i, if (words.isEmpty()) label else words.joinToString(" "), m)
+                }
+                if (words.isNotEmpty()) label = words.joinToString(" ")
+            }
+        }
+        return out
+    }
+
+    private fun summary(rows: List<Row>): Summary {
+        var grand = -1L
+        var plain = 0L
+        var subtotal = 0L
+        var delivery = 0L
+        var off = 0L
+        var gift = 0L
+        val at = mutableSetOf<Int>()
+        for (l in labelled(rows)) {
+            val p = l.money.pence
+            var known = true
+            when {
+                GRAND_TOTAL.within(l.label) -> grand = maxOf(grand, p)
+                SUBTOTAL.within(l.label) -> subtotal = maxOf(subtotal, p)
+                GIFT.within(l.label) -> gift = maxOf(gift, p)
+                PLAIN_TOTAL.matches(l.label) -> plain = maxOf(plain, p)
+                l.money.sign < 0 || DISCOUNT.within(l.label) -> off += p
+                DELIVERY.matches(l.label) -> delivery += p
+                else -> known = NOT_A_PRICE.within(l.label) || BEST_TOTAL.within(l.label) || GOOD_TOTAL.within(l.label)
+            }
+            if (known) at += l.row
+        }
+        if (delivery == off) { delivery = 0; off = 0 } // free delivery, printed as a charge and its refund
+        // A grand total is what is left after a gift card; the bill itself came to both together. When the
+        // printed sums say the gift card is already inside it, it stands as it is.
+        var total = maxOf(grand, 0)
+        if (grand >= 0 && gift > 0 && !(subtotal > 0 && subtotal + delivery - off == grand) &&
+            (grand == 0L || plain == grand + gift || subtotal + delivery - off == grand + gift)) total = grand + gift
+        else if (grand >= 0 && gift > grand) gift = 0
+        return Summary(total, subtotal, delivery, off, if (grand >= 0) gift else 0, at)
+    }
+
+    /** Items without a table around them. Proven, like everything else, by adding up to the total. */
+    private fun loose(rows: List<Row>, s: Summary, total: Long): List<BillItem> {
+        val names = mutableListOf<String>()
+        val prices = mutableListOf<Long>()
+        val counts = mutableListOf<Int>()
+        val name = mutableListOf<String>()
+        var count = 1
+        var ended = false
+        fun next() { name.clear(); count = 1; ended = false }
+        for ((i, row) in rows.withIndex()) {
+            if (i in s.rows) { next(); continue }
+            val money = row.words.mapNotNull(PdfWords::money)
+            val text = mutableListOf<String>()
+            for (cell in cells(row)) {
+                val words = text(cell.filter { PdfWords.money(it) == null && it.text != "£" && it.text != "₹" })
+                // How many, printed over the picture beside the name.
+                if (words.matches(Regex("[1-9]\\d?"))) count = words.toInt() else if (words.isNotEmpty()) text += words
+            }
+            var words = text.joinToString(" ").trim()
+            COUNT.find(words)?.let { m ->
+                count = maxOf(1, m.groupValues[1].ifEmpty { m.groupValues[2] }.toInt())
+                words = words.removeRange(m.range).trim()
+            }
+            if (PARCEL.matches(words)) { next(); if (money.isEmpty()) continue }
+            val letters = words.count { it.isLetter() } >= 3
+            if (money.isEmpty()) {
+                if (ITEM_DETAILS.matches(words)) ended = name.isNotEmpty()
+                else if (letters && !ended && name.size < 5 && !PAGE_WORDS.matches(words)) name += words
+                continue
+            }
+            val full = if (letters && !PAGE_WORDS.matches(words) && !ITEM_DETAILS.matches(words)) words else name.joinToString(" ")
+            if (full.isNotEmpty() && money.last().pence > 0) { names += full; prices += money.last().pence; counts += count }
+            next()
+        }
+        if (names.isEmpty()) return emptyList()
+        // A price may be for one or for all of them, and delivery or money off may be inside the total or not.
+        // Everything as printed is tried first; only then is a count worked out from what is missing.
+        for (with in 0 until 8) {
+            val d = if (with % 2 == 0) s.delivery else 0
+            val o = if (with % 4 < 2) s.off else 0
+            val goods = total - d + o
+            var line: List<Long> = prices
+            if (line.sum() != goods) line = prices.mapIndexed { i, p -> p * counts[i] }
+            if (line.sum() != goods) {
+                if (with < 4) continue
+                // One count was not read: it is the only one that fills the gap exactly.
+                val gap = goods - line.sum()
+                val only = line.indices.filter { gap > 0 && counts[it] == 1 && gap % line[it] == 0L && gap / line[it] < 50 }.singleOrNull() ?: continue
+                counts[only] = (gap / line[only]).toInt() + 1
+                line = line.mapIndexed { i, p -> if (i == only) p + gap else p }
+            }
+            return items(names, counts, line, d, o)
+        }
+        return items(names, counts, prices, 0, 0)
+    }
+
+    private fun items(names: List<String>, counts: List<Int>, full: List<Long>, delivery: Long, off: Long): List<BillItem> {
+        val paid = if (off > 0 && off < full.sum()) share(full, full.sum() - off) else full
+        val out = names.mapIndexed { i, name ->
+            var n = mask(name).replace(Regex("^\\W+|[\\s,;|-]+$"), "").take(60).trim()
+            if (n.count { it.isLetter() } < 2) n = "Item ${i + 1}"
+            BillItem(n, counts[i], paid[i], full[i] - paid[i])
+        }
+        return if (delivery > 0) out + BillItem("Delivery", 1, delivery) else out
     }
 
     // ------------------------------------------------------------------ the total
@@ -195,14 +353,7 @@ object Invoice {
             val goods = total - extras[0]
             if (sum > 0 && goods > sum && goods <= sum * 130 / 100 && extras[1] == 0L) { full = share(full, goods); delivery = extras[0] }
         }
-        val paid = if (off > 0 && off < full.sum()) share(full, full.sum() - off) else full
-        val items = lines.mapIndexed { i, l ->
-            var n = mask((listOf(l.name) + if (l.named) l.more else emptyList()).joinToString(" ")).replace(Regex("^\\W+|[\\s,;|-]+$"), "")
-            n = n.take(60).trim()
-            if (n.count { it.isLetter() } < 2) n = "Item ${i + 1}"
-            BillItem(n, l.quantity, paid[i], full[i] - paid[i])
-        }
-        return if (delivery > 0) items + BillItem("Delivery", 1, delivery) else items
+        return items(lines.map { l -> (listOf(l.name) + if (l.named) l.more else emptyList()).joinToString(" ") }, lines.map { it.quantity }, full, delivery, off)
     }
 
     /** Scales amounts to a new total, to the penny. */
@@ -244,8 +395,10 @@ object Invoice {
 
     private fun cells(row: Row): List<List<Word>> {
         val out = mutableListOf<MutableList<Word>>()
+        // A column starts after a gap wider than a space, and a space is wider in larger type.
+        val gap = maxOf(11.0, row.words.sumOf { it.end - it.x } / maxOf(1, row.words.sumOf { it.text.length }) * 1.7)
         for (w in row.words) {
-            if (out.isEmpty() || w.x - out.last().last().end > 11) out += mutableListOf<Word>()
+            if (out.isEmpty() || w.x - out.last().last().end > gap) out += mutableListOf<Word>()
             out.last() += w
         }
         return out

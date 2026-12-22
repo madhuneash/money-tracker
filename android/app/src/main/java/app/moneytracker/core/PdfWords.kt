@@ -33,6 +33,47 @@ object PdfWords {
         return out
     }
 
+    /** A word read from a picture, in the picture's own dots. */
+    data class Box(val x: Double, val end: Double, val top: Double, val bottom: Double, val text: String) {
+        val middle: Double get() = (top + bottom) / 2
+    }
+
+    /** A price as a picture reader gives it: £ read as E, 1 as l, 0 as o. */
+    private val READ_PRICE = Regex("([-+−–]?)([£EF]?)([\\dOolI][\\dOolI,]*)[.,]([\\dOolI]{2})")
+    /** The front of a price read apart from the rest of it: "E" of "E 3.74", or "El" of "El 2.99", which is £12.99. */
+    private val PRICE_FRONT = Regex("[-+−–]?[£EF][1lI]?")
+
+    /** Words read from a picture as rows, on a page 600 points wide like any other. */
+    fun placed(boxes: List<Box>): List<Row> {
+        if (boxes.isEmpty()) return emptyList()
+        val scale = 600 / maxOf(1.0, boxes.maxOf { it.end })
+        val near = boxes.map { it.bottom - it.top }.sorted()[boxes.size / 2] * 0.55
+        val lines = mutableListOf<MutableList<Box>>()
+        for (b in boxes.sortedBy { it.middle }) {
+            if (lines.isEmpty() || b.middle - lines.last().map { it.middle }.average() > near) lines += mutableListOf<Box>()
+            lines.last() += b
+        }
+        return lines.map { line -> Row(1, line.first().middle * scale, repaired(line.sortedBy { it.x }.map { Word(it.x * scale, it.end * scale, it.text) })) }
+    }
+
+    private fun repaired(words: List<Word>): List<Word> {
+        val out = mutableListOf<Word>()
+        for (read in words) {
+            var w = read
+            var m = READ_PRICE.matchEntire(w.text)
+            val before = out.lastOrNull()
+            if (before != null && m != null && m.groupValues[1].isEmpty() && m.groupValues[2].isEmpty() && w.x - before.end < 9 && PRICE_FRONT.matches(before.text)) {
+                out.removeAt(out.size - 1)
+                w = Word(before.x, w.end, before.text + w.text)
+                m = READ_PRICE.matchEntire(w.text)
+            }
+            if (m != null && w.text.any { it.isDigit() }) w = Word(w.x, w.end, m.groupValues[1].replace('–', '-') + "£" +
+                (m.groupValues[3] + "." + m.groupValues[4]).replace(Regex("[Oo]"), "0").replace(Regex("[lI]"), "1"))
+            out += w
+        }
+        return out
+    }
+
     private fun words(line: List<Glyph>): List<Word> {
         val out = mutableListOf<Word>()
         val text = StringBuilder()

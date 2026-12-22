@@ -139,13 +139,27 @@ public final class Screenshot {
         return out;
     }
 
+    /** One reading of a picture: its lines, and each word with its place. */
+    public record Reading(List<Line> lines, List<PdfWords.Box> words) {}
+
     /** The lines of any PNG or JPEG, with their positions. */
     public static List<Line> linesOf(byte[] image) throws IOException {
+        return reading(image).lines();
+    }
+
+    public static Reading reading(byte[] image) throws IOException {
         boolean png = image.length > 8 && image[0] == (byte) 0x89 && image[1] == 'P';
         boolean jpeg = image.length > 8 && image[0] == (byte) 0xFF && image[1] == (byte) 0xD8;
         if (!png && !jpeg) throw new IllegalArgumentException("Choose a PNG or JPEG photo.");
         prepared(image); // refuses images that are broken or too large
-        return lines(text(image, png ? ".png" : ".jpg"));
+        String output = text(image, png ? ".png" : ".jpg");
+        List<PdfWords.Box> words = new ArrayList<>();
+        for (String row : output.split("\\R")) {
+            String[] part = row.split("\t", 6);
+            if (part.length == 6 && part[0].equals("W")) words.add(new PdfWords.Box(Integer.parseInt(part[1]), Integer.parseInt(part[2]),
+                    Integer.parseInt(part[3]), Integer.parseInt(part[4]), part[5]));
+        }
+        return new Reading(lines(output), words);
     }
 
     /**
@@ -174,7 +188,7 @@ public final class Screenshot {
         List<Line> lines = new ArrayList<>();
         for (String row : output.split("\\R")) {
             String[] part = row.split("\t", 3);
-            if (part.length == 3) lines.add(new Line(Integer.parseInt(part[0]), Integer.parseInt(part[1]), part[2]));
+            if (part.length == 3 && !part[0].equals("W")) lines.add(new Line(Integer.parseInt(part[0]), Integer.parseInt(part[1]), part[2]));
         }
         return lines;
     }

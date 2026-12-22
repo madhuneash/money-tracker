@@ -7,6 +7,7 @@ import android.net.Uri
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.Bills
 import app.moneytracker.core.Invoice
+import app.moneytracker.core.PdfWords
 import app.moneytracker.core.TextLine
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -29,7 +30,8 @@ class BillReader(private val context: Context) {
                 line.boundingBox?.let { box -> TextLine(box.top, box.left, line.text) }
             }
             if (lines.isEmpty()) throw IllegalArgumentException("No text found. Try a flatter, brighter photo.")
-            return Bills.parse(Bills.level(lines)) // a curled or tilted bill: prices lined up with their names first
+            // A curled or tilted bill: prices lined up with their names first.
+            return Invoice.better(Bills.parse(Bills.level(lines)), PdfWords.placed(boxes(text)))
         } finally {
             recognizer.close()
         }
@@ -51,10 +53,17 @@ class BillReader(private val context: Context) {
         }
     }
 
+    /** Each word with its place, [top] dots further down when pages follow one another. */
+    private fun boxes(text: com.google.mlkit.vision.text.Text, top: Int = 0): List<PdfWords.Box> =
+        text.textBlocks.flatMap { it.lines }.flatMap { it.elements }.mapNotNull { e ->
+            e.boundingBox?.let { PdfWords.Box(it.left.toDouble(), it.right.toDouble(), (top + it.top).toDouble(), (top + it.bottom).toDouble(), e.text) }
+        }
+
     private fun scanned(uri: Uri): BillDraft {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             val lines = mutableListOf<TextLine>()
+            val words = mutableListOf<PdfWords.Box>()
             context.contentResolver.openFileDescriptor(uri, "r").use { file ->
                 requireNotNull(file) { "This file could not be opened." }
                 PdfRenderer(file).use { pdf ->
@@ -64,7 +73,9 @@ class BillReader(private val context: Context) {
                         val picture = Bitmap.createBitmap(wide, (wide.toLong() * page.height / page.width).toInt().coerceIn(1, 6000), Bitmap.Config.ARGB_8888)
                         picture.eraseColor(android.graphics.Color.WHITE)
                         page.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        for (block in Tasks.await(recognizer.process(InputImage.fromBitmap(picture, 0))).textBlocks) for (line in block.lines)
+                        val text = Tasks.await(recognizer.process(InputImage.fromBitmap(picture, 0)))
+                        words += boxes(text, top)
+                        for (block in text.textBlocks) for (line in block.lines)
                             line.boundingBox?.let { lines += TextLine(top + it.top, it.left, line.text) }
                         top += picture.height
                         picture.recycle()
@@ -72,7 +83,7 @@ class BillReader(private val context: Context) {
                 }
             }
             require(lines.isNotEmpty()) { "No text found in this PDF." }
-            return Bills.parse(Bills.level(lines))
+            return Invoice.better(Bills.parse(Bills.level(lines)), PdfWords.placed(words))
         } finally {
             recognizer.close()
         }

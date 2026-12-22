@@ -68,7 +68,8 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   Where a button is tight it uses a shorter word (**Recurring** becomes **Repeat**).
 - **PDF bills:** Accounts, then **Bill PDFs**. Invoices and order confirmations from any shop are read on the phone:
   the shop, the day of purchase, each product and its price. A scanned PDF is read like a photo, and a locked one
-  asks for its password.
+  asks for its password. An order page with a grand total uses that, and its items must add up to it; otherwise the
+  bill waits to be checked.
 - **Order screenshots:** a screenshot of an order in a shop's app or website works like a bill photo. The app takes the
   date beside "Purchased" or "Ordered", not the delivery or return date, so include that line in the screenshot.
 - **Moving to a new phone:** Settings, then **Back up everything**. Choose a backup password, then pick **Drive** (or

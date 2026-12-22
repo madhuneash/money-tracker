@@ -49,9 +49,16 @@ public final class Bill {
             "(?i)(:|\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|return\\w*|orders?|ordered|sold by|details)\\b)");
 
     public static Map<String, Object> read(byte[] image) throws IOException {
-        List<Screenshot.Line> first = Screenshot.linesOf(image);
+        Screenshot.Reading reading = Screenshot.reading(image);
+        List<Screenshot.Line> first = reading.lines();
         Map<String, Object> bill = parse(level(first));
         if (gap(bill) == 0) return bill;
+        // An order page or invoice, rather than a till receipt: read by its columns, and kept if it adds up.
+        Map<String, Object> page = Map.of();
+        if (!reading.words().isEmpty()) {
+            page = Invoice.read(PdfWords.placed(reading.words()), LocalDate.now());
+            if (gap(page) == 0) return page;
+        }
 
         // The reader tends to drop half of a price now and then, and which half differs with the size
         // of the image. Read it again a few ways and take each price from whichever reading has it.
@@ -66,6 +73,8 @@ public final class Bill {
             if (gap(again) < gap(bill)) bill = again;
             if (gap(bill) == 0) break;
         }
+        // Neither adds up, so it waits to be checked; a printed grand total is still the better figure.
+        if (gap(bill) != 0 && Boolean.TRUE.equals(page.get("grand"))) return page;
         return bill;
     }
 
