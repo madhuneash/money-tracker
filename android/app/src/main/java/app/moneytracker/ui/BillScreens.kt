@@ -48,8 +48,7 @@ fun BillOutcomes(list: List<BillOutcome>) {
 @Composable
 fun PendingBills(pending: List<Repository.Pending>, onOpen: (Repository.Pending) -> Unit) {
     if (pending.isEmpty()) return
-    Text("BILLS TO CHECK", color = Palette.Amber, style = MaterialTheme.typography.labelSmall,
-        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp))
+    SectionHead("Bills to check", Palette.Amber)
     for (p in pending) SectionCard(Modifier.clickable { onOpen(p) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CategoryBadge("Groceries", Palette.Amber)
@@ -78,7 +77,7 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
             Spacer(Modifier.height(12.dp))
             Text("Items (check each line)", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             items.forEachIndexed { i, item -> ItemEditor(item, onChange = { items[i] = it }, onRemove = { items.removeAt(i) }) }
-            TextButton(onClick = { items.add(BillItem("", 1, 0)) }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(4.dp)); Text("Add a line") }
+            TextLink("Add a line", onClick = { items.add(BillItem("", 1, 0)) }, icon = Icons.Rounded.Add)
             Text("Items add up to ${Money.format(sum)}" + if (bill.draft.total > 0) " · total read ${Money.format(bill.draft.total)}" else "",
                 color = if (sum == bill.draft.total) Palette.Green else Palette.Amber, style = MaterialTheme.typography.bodySmall)
             if (bill.draft.gift > 0) Text("${Money.format(bill.draft.gift)} by gift card, ${Money.format(bill.draft.due)} by ${if (bill.draft.tender == "cash") "cash" else "bank card"}. " +
@@ -89,11 +88,11 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
             if (candidates.isEmpty()) Text("No payments near that date yet. Import the statement, then come back.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
             for (c in candidates) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { chosen = c.id }
-                .background(if (chosen == c.id) Palette.CardHigh else Palette.Surface).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                .background(if (chosen == c.id) Palette.CardHigh else Palette.Surface).padding(start = 0.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(chosen == c.id, { chosen = c.id })
                 Column(Modifier.weight(1f)) {
                     Text(c.description, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                    Text("${c.date} · ${c.account}", color = Palette.Muted, fontSize = 11.sp)
+                    Text("${c.date} · ${c.account}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(Money.format(c.pence), color = if (-c.pence == bill.draft.due) Palette.Green else Palette.Text,
                     style = MaterialTheme.typography.bodySmall)
@@ -145,7 +144,7 @@ fun ItemsList(items: List<BillItem>, onRemove: () -> Unit, onSave: (List<BillIte
     if (editing) {
         val draft = remember(items) { mutableStateListOf(*items.toTypedArray()) }
         draft.forEachIndexed { i, item -> ItemEditor(item, onChange = { draft[i] = it }, onRemove = { draft.removeAt(i) }) }
-        TextButton(onClick = { draft.add(BillItem("", 1, 0)) }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(4.dp)); Text("Add a line") }
+        TextLink("Add a line", onClick = { draft.add(BillItem("", 1, 0)) }, icon = Icons.Rounded.Add)
         val sum = draft.sumOf { it.pence }
         Text("Items add up to ${Money.format(sum)}" + if (paid > 0) " · payment ${Money.format(paid)}" else "",
             color = if (paid <= 0 || sum == paid) Palette.Green else Palette.Amber, style = MaterialTheme.typography.bodySmall)
@@ -157,12 +156,17 @@ fun ItemsList(items: List<BillItem>, onRemove: () -> Unit, onSave: (List<BillIte
         return
     }
     for (i in items) Row(Modifier.padding(vertical = 3.dp)) {
-        Text("${i.quantity} × ${i.name}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        if (i.saved > 0) Text("saved ${Money.format(i.saved)}  ", color = Palette.Green, style = MaterialTheme.typography.bodySmall)
-        Text(Money.format(i.pence), style = MaterialTheme.typography.bodySmall)
+        // How many, what, and the price at the right edge; a saving goes under the name.
+        Text("${i.quantity} ×", color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(32.dp))
+        Column(Modifier.weight(1f)) {
+            Text(i.name, style = MaterialTheme.typography.bodyMedium)
+            if (i.saved > 0) Text("saved ${Money.format(i.saved)}", color = Palette.Green, style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(Money.format(i.pence), style = MaterialTheme.typography.bodyMedium)
     }
-    Row {
-        TextButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Edit items") }
-        TextButton(onClick = onRemove) { Text("Remove these items", color = Palette.Muted) }
+    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        TextLink("Edit items", onClick = { editing = true }, icon = Icons.Rounded.Edit)
+        TextLink("Remove these items", onRemove, color = Palette.Muted)
     }
 }

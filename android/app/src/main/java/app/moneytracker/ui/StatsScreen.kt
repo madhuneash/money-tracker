@@ -67,36 +67,37 @@ fun StatsScreen(
         val carried = remember(entries, month, openings) { Ledger.balanceAt(entries, ym.atEndOfMonth(), openings) }
         // Money in is income on the bank accounts; money out is everything else that left them this month.
         val moneyIn = Ledger.totals(inMonth.filter(Ledger::inBank)).income
-        MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried)
         // Where the carried forward is: money in the bank, less what is owed on credit cards.
         val now = remember(entries, month, openings) { Ledger.standing(entries, ym.atEndOfMonth(), openings) }
-        if (now.cards != 0L || now.waiting != 0L) Text(
-            listOfNotNull("In the bank ${Money.format(now.bank)}",
-                now.cards.takeIf { it != 0L }?.let { if (it < 0) "Owed on credit cards ${Money.format(-it)}" else "Credit cards overpaid by ${Money.format(it)}" },
-                now.waiting.takeIf { it != 0L }?.let { "Awaiting statement ${Money.format(-it)}" }).joinToString(" · "),
-            color = Palette.Muted, style = MaterialTheme.typography.labelMedium,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().background(Palette.Surface).padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
-        if (totals.india > 0 || totals.saved > 0) Text(
-            listOfNotNull(totals.india.takeIf { it > 0 }?.let { "Sent to India ${Money.format(it)}" },
-                totals.saved.takeIf { it > 0 }?.let { "Moved to savings ${Money.format(it)}" }).joinToString(" · "),
-            color = Palette.Muted, style = MaterialTheme.typography.labelMedium,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().background(Palette.Surface).padding(bottom = 10.dp))
-        // A reminder when a category has gone over its budget this month; tap to see the budgets.
+        val details = buildList {
+            if (now.cards != 0L || now.waiting != 0L) {
+                add("In the bank" to Money.format(now.bank))
+                if (now.cards != 0L) add((if (now.cards < 0) "Owed on credit cards" else "Credit cards overpaid by") to Money.format(kotlin.math.abs(now.cards)))
+                if (now.waiting != 0L) add("Awaiting statement" to Money.format(-now.waiting))
+            }
+            if (totals.india > 0) add("Sent to India this month" to Money.format(totals.india))
+            if (totals.saved > 0) add("Moved to savings this month" to Money.format(totals.saved))
+        }
         val warnings = remember(entries, month, budgets) { BudgetCheck.warnings(Ledger.budgetUse(entries, ym, budgets, parents)) }
-        if (warnings.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable { tab = StatsTab.BUDGET }
-            .background(Palette.Red.copy(alpha = 0.15f)).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Warning, null, tint = Palette.Red, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(warnings.take(2).joinToString("\n") + if (warnings.size > 2) "\nand ${warnings.size - 2} more" else "",
-                color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+        // The month's figures scroll away with the page, leaving room for what is under them.
+        val head: @Composable () -> Unit = {
+            Column {
+                MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried, details)
+                // A reminder when a category has gone over its budget this month; tap to see the budgets.
+                if (warnings.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable { tab = StatsTab.BUDGET }.background(Palette.Red.copy(alpha = 0.15f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Warning, null, tint = Palette.Red, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(warnings.take(2).joinToString("\n") + if (warnings.size > 2) "\nand ${warnings.size - 2} more" else "",
+                        color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
         Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
             when (tab) {
-                StatsTab.STATS -> Breakdown(inMonth, ym, onOpen, available = brought + totals.income, parents = parents)
-                StatsTab.BUDGET -> Budgets(entries, ym, budgets, categories, onSetBudget, parents)
+                StatsTab.STATS -> Breakdown(head, inMonth, ym, onOpen, available = brought + totals.income, parents = parents)
+                StatsTab.BUDGET -> Budgets(head, entries, ym, budgets, categories, onSetBudget, parents)
                 StatsTab.GIFTS -> {}
             }
         }
@@ -104,14 +105,15 @@ fun StatsScreen(
 }
 
 @Composable
-private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0,
+private fun Breakdown(head: @Composable () -> Unit, inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0,
                       parents: Map<String, String> = emptyMap()) {
     val shares = remember(inMonth, parents) { Ledger.byCategory(inMonth, parents) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     // Closed again when the month changes.
     val expanded = remember(month) { mutableStateListOf<String>() }
     val total = shares.sumOf { it.pence }
-    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyColumn(Modifier.testTag("spending list"), contentPadding = PaddingValues(bottom = 96.dp)) {
+        item { head() }
         item {
             if (shares.isEmpty()) Empty(Icons.Rounded.DonutLarge, "No spending this month", "Swipe sideways to see another month.")
             else Ring(shares, total, month, available)
@@ -129,20 +131,23 @@ private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) ->
                 Row(Modifier.fillMaxWidth()
                     .clickable(enabled = many) { if (open) expanded.remove(s.name) else expanded.add(s.name) }
                     .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(Money.percent(s.share), color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(colour).padding(horizontal = 8.dp, vertical = 3.dp).widthIn(min = 30.dp))
+                    // One width for every share, so the names beside them start in a line.
+                    Text(Money.percent(s.share), color = Color.Black, style = Tiny, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.width(44.dp).clip(RoundedCornerShape(50)).background(colour).padding(vertical = 4.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(s.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                         Text(s.accounts.joinToString(", ") + " · ${s.count} " + (if (s.count == 1) "payment" else "payments"), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("-" + Money.format(s.pence), color = Palette.Red, style = MaterialTheme.typography.bodyMedium)
-                    if (many) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    Text("-" + Money.format(s.pence), color = Palette.Red, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    // The arrow keeps its place when there is none, so every amount ends at the same edge.
+                    Box(Modifier.width(24.dp), Alignment.CenterEnd) { if (many) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         if (open) "Hide ${s.name} payments" else "Show ${s.name} payments", tint = Palette.Muted,
-                        modifier = Modifier.padding(start = 4.dp).size(20.dp))
+                        modifier = Modifier.size(20.dp)) }
                 }
                 // Subcategories (Electricity, Gas... under Bills), each with what it adds up to.
-                if (open && s.parts.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = 58.dp, end = 16.dp, bottom = 6.dp)) {
+                if (open && s.parts.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = 72.dp, end = 40.dp, bottom = 6.dp)) {
                     for (p in s.parts) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(categoryIcon(p.name), null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
@@ -153,15 +158,15 @@ private fun Breakdown(inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) ->
                 }
                 if (open) {
                     val payments = Ledger.paymentsIn(inMonth, s.name, parents)
-                    Column(Modifier.fillMaxWidth().padding(start = 58.dp, end = 16.dp, bottom = 8.dp)
+                    Column(Modifier.fillMaxWidth().padding(start = 60.dp, end = 28.dp, bottom = 8.dp)
                         .clip(RoundedCornerShape(12.dp)).background(Palette.Card)) {
                         for (e in payments) Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(e.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(44.dp))
+                            Text(e.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(e.description, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(e.account, color = Palette.Muted, fontSize = 11.sp)
+                                Text(e.account, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                             }
                             // A refund in the category shows as money back.
                             Text(Money.format(e.pence, sign = true), color = if (e.pence > 0) Palette.Green else Palette.Text,
@@ -208,8 +213,8 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, ava
             val mid = Math.toRadians((start + 180f * s.share).toDouble())
             start += 360f * s.share.toFloat()
             if (s.share < 0.06) continue
-            val r = 128
-            Text(Money.percent(s.share), fontSize = 10.sp, color = Palette.Text,
+            val r = 133
+            Text(Money.percent(s.share), style = Tiny, color = Palette.Text,
                 modifier = Modifier.offset((r * cos(mid)).dp, (r * sin(mid)).dp).clip(RoundedCornerShape(50))
                     .background(Palette.CardHigh).padding(horizontal = 6.dp, vertical = 2.dp))
         }
@@ -224,11 +229,12 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, ava
 }
 
 @Composable
-private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit,
+private fun Budgets(head: @Composable () -> Unit, entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit,
                     parents: Map<String, String> = emptyMap()) {
     val use = remember(entries, month, budgets, parents) { Ledger.budgetUse(entries, month, budgets, parents) }
     var editing by remember { mutableStateOf<String?>(null) }
-    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+        item { head() }
         if (use.isEmpty()) item { Empty(Icons.Rounded.Savings, "No budgets yet", "Set a monthly limit for a category below.") }
         items(use, key = { it.category }) { (name, spent, budget, last) ->
             val fraction = spent.toFloat() / budget
@@ -249,7 +255,11 @@ private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget
                         if (last != null) Text("Until ${last.month.getDisplayName(TextStyle.SHORT, Locale.UK)} ${last.year}",
                             color = if (last <= month.plusMonths(1)) Palette.Amber else Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("${Money.format(spent)} / ${Money.format(budget)}", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.width(12.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(Money.format(spent), fontWeight = FontWeight.SemiBold)
+                        Text("of ${Money.format(budget)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Palette.CardHigh)) {
@@ -271,7 +281,7 @@ private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget
             val choices = categories.filter { it !in Categories.NOT_SPENDING }
             Text("Tap a budget to change it, or add one:", color = Palette.Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(16.dp))
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipFlow(Modifier.padding(horizontal = 16.dp)) {
                 for (c in choices.filter { c -> use.none { it.category == c } }) AssistChip(onClick = { editing = c }, label = { Text(c) },
                     leadingIcon = { Icon(Icons.Rounded.Add, null, Modifier.size(16.dp)) })
             }
@@ -305,15 +315,14 @@ fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (L
  * which the next month starts from.
  */
 @Composable
-private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long) {
+private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long, details: List<Pair<String, String>>) {
     val available = brought + moneyIn
-    Column(Modifier.fillMaxWidth().background(Palette.Surface).padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            FlowCell("↪ BROUGHT FORWARD", Money.format(brought), if (brought < 0) Palette.Red else Palette.Text)
-            FlowCell("⬇ IN", "+" + Money.format(moneyIn), Palette.Green)
-            FlowCell("⬆ OUT", Money.format(-out), Palette.Red)
-            FlowCell("↩ CARRIED FORWARD", Money.format(carried), if (carried < 0) Palette.Red else Palette.Green)
-        }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).moneyCard().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        LedgerLine("Brought forward", Money.format(brought), if (brought < 0) Palette.Red else Palette.Text)
+        LedgerLine("In", Money.format(moneyIn, sign = true), Palette.Green)
+        LedgerLine("Out", Money.format(-out), Palette.Red)
+        HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 6.dp))
+        LedgerLine("Carried forward", Money.format(carried), if (carried < 0) Palette.Red else Palette.Green)
         // How much of the money there was this month went out, and how much is carried on.
         if (available > 0) {
             val spent = (out.toDouble() / available).coerceIn(0.0, 1.0).toFloat()
@@ -321,17 +330,13 @@ private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long) {
             Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(Palette.Green.copy(alpha = 0.35f))) {
                 if (spent > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(spent).background(Palette.Red))
             }
-            Spacer(Modifier.height(4.dp))
-            Text("${Money.percent(spent.toDouble())} of ${Money.format(available)} went out · the rest carries into next month",
+            Spacer(Modifier.height(6.dp))
+            Text("${Money.percent(spent.toDouble())} of ${Money.format(available)} went out",
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
-    }
-}
-
-@Composable
-private fun RowScope.FlowCell(label: String, amount: String, color: Color) {
-    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Palette.Muted, fontSize = 9.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
-        Text(amount, color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        if (details.isNotEmpty()) {
+            HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+            for ((label, amount) in details) LedgerLine(label, amount, strong = false)
+        }
     }
 }

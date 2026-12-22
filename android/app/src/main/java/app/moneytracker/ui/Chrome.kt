@@ -55,7 +55,7 @@ fun SyncPill(modifier: Modifier = Modifier) {
         SyncState.Kind.OFFLINE -> "OFFLINE" to Palette.Amber
         SyncState.Kind.NOT_PAIRED -> "ON PHONE" to Palette.Muted
     }
-    StatusPill(text, dot, modifier)
+    StatusPill(text, dot, modifier.height(32.dp)) // as tall as the country chips beside it
 }
 
 private val WHEN = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.UK)
@@ -150,7 +150,7 @@ data class Staged(val name: String, val status: Status, val detail: String = "")
 @Composable
 fun ImportQueue(queue: List<Staged>) {
     if (queue.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MicroHeader("Import queue")
         for (s in queue) Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Description, null, tint = Palette.Muted, modifier = Modifier.size(18.dp))

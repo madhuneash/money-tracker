@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.layout
 import app.moneytracker.core.Categories
 import app.moneytracker.core.Entry
 import app.moneytracker.core.Money
@@ -94,14 +95,14 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
             }
             Field("Category") {
                 // Money in is income or a transfer; money out can go in any category, or a new one made here.
-                if (income) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    for (c in choices) FilterChip(category == c, { category = c }, { Text(c, fontSize = 12.sp) },
+                if (income) ChipFlow(Modifier.padding(top = 2.dp)) {
+                    for (c in choices) FilterChip(category == c, { category = c }, { Text(c, style = MaterialTheme.typography.labelMedium) },
                         leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
                 } else CategoryPicker(choices, parents, category, { category = it; error = "" }, onNewCategory)
             }
             Field("Account") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (a in (listOf("Cash") + accounts).distinct()) FilterChip(account == a, { account = a }, { Text(a, fontSize = 12.sp) })
+                ChipFlow(Modifier.padding(top = 2.dp)) {
+                    for (a in (listOf("Cash") + accounts).distinct()) FilterChip(account == a, { account = a }, { Text(a, style = MaterialTheme.typography.labelMedium) })
                 }
             }
             Field("Payee or shop") {
@@ -158,14 +159,14 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
 fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chosen: String, onPick: (String) -> Unit,
                    onCreate: (String, String?) -> String?) {
     val groups = remember(categories, parents) { Categories.grouped(categories, parents) }
-    @Composable fun chip(c: String) = FilterChip(chosen == c, { onPick(c) }, { Text(c, fontSize = 12.sp) },
+    @Composable fun chip(c: String) = FilterChip(chosen == c, { onPick(c) }, { Text(c, style = MaterialTheme.typography.labelMedium) },
         leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+    ChipFlow(Modifier.padding(top = 2.dp)) {
         for ((c, _) in groups) chip(c)
     }
     for ((parent, children) in groups) if (children.isNotEmpty()) {
         Text("$parent ›", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 10.dp)) {
+        ChipFlow {
             for (c in children) chip(c)
         }
     }
@@ -182,10 +183,7 @@ fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chose
             enabled = newName.trim().length >= 2) { Text("Add") }
     }
     Box {
-        TextButton(onClick = { menu = true }) {
-            Text(if (under == null) "On its own" else "Under $under", style = MaterialTheme.typography.bodySmall)
-            Icon(Icons.Rounded.ArrowDropDown, null)
-        }
+        TextLink(if (under == null) "On its own" else "Under $under", onClick = { menu = true }, trailing = Icons.Rounded.ArrowDropDown)
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem({ Text("On its own") }, { under = null; menu = false })
             for (t in tops) DropdownMenuItem({ Text("Under $t") }, { under = t; menu = false },
@@ -196,10 +194,10 @@ fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chose
 
 @Composable
 private fun Field(label: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         Text(label, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         content()
-        HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(top = 6.dp))
+        HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
@@ -216,14 +214,20 @@ private fun Plain(value: String, onChange: (String) -> Unit, hint: String, modif
         },
         colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-        modifier = modifier.fillMaxWidth())
+        // The box has a margin of its own inside; widened by that much, its text starts under the label.
+        modifier = modifier.fillMaxWidth().layout { box, limits ->
+            val margin = 16.dp.roundToPx()
+            val wide = limits.maxWidth + 2 * margin
+            val placed = box.measure(limits.copy(minWidth = wide, maxWidth = wide))
+            layout(limits.maxWidth, placed.height) { placed.place(-margin, 0) }
+        })
 }
 
 @Composable
 private fun Keypad(onKey: (String) -> Unit, onReset: () -> Unit, onDone: () -> Unit) {
     val rows = listOf(listOf("7", "8", "9", "÷"), listOf("4", "5", "6", "×"), listOf("1", "2", "3", "-"), listOf(".", "0", "⌫", "+"))
     val haptic = rememberHaptic()
-    Column(Modifier.background(Palette.Deep).padding(horizontal = 8.dp, vertical = 6.dp)) {
+    Column(Modifier.background(Palette.Deep).padding(horizontal = 13.dp, vertical = 6.dp)) {
         for (row in rows) Row {
             for (k in row) {
                 val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -239,7 +243,7 @@ private fun Keypad(onKey: (String) -> Unit, onReset: () -> Unit, onDone: () -> U
                 }
             }
         }
-        Row(Modifier.padding(top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(start = 3.dp, end = 3.dp, top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PopButton(onClick = onReset, danger = true, modifier = Modifier.weight(1f)) { Text("Reset") }
             PopButton(onClick = onDone, modifier = Modifier.weight(2f)) { Text("Save") }
         }
@@ -303,7 +307,8 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                         (if (entry.manual) " · set by you" else "") + (if (entry.matched) " · transfer between your accounts" else ""),
                         color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 }
-                Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(12.dp))
+                Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold, maxLines = 1)
             }
             ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence)
             Spacer(Modifier.height(18.dp))
@@ -316,9 +321,7 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 Text("Also move similar payments, now and in later imports", style = MaterialTheme.typography.bodySmall)
             }
             InputField(note, { note = it.take(200) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
-            if (entry.typedIn) TextButton(onClick = onDelete, modifier = Modifier.padding(top = 8.dp)) {
-                Icon(Icons.Rounded.Delete, null, tint = Palette.Red); Spacer(Modifier.width(6.dp)); Text("Delete this payment", color = Palette.Red)
-            }
+            if (entry.typedIn) TextLink("Delete this payment", onDelete, Modifier.padding(top = 8.dp), color = Palette.Red, icon = Icons.Rounded.Delete)
         }
     }
 }

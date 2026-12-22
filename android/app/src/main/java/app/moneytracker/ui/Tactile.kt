@@ -109,6 +109,50 @@ fun MicroHeader(text: String, modifier: Modifier = Modifier, color: Color = Pale
     Text(text.uppercase(java.util.Locale.UK), modifier, color = color, style = MaterialTheme.typography.labelSmall)
 }
 
+/** The label above a group of cards or rows, on the page's one left margin. */
+@Composable
+fun SectionHead(text: String, color: Color = Palette.Muted) =
+    MicroHeader(text, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp), color)
+
+/** A button that is only words. It has no inner margin, so it lines up with the text above and the amounts beside it. */
+@Composable
+fun TextLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Palette.Text,
+             icon: ImageVector? = null, trailing: ImageVector? = null, minHeight: Dp = 40.dp) {
+    Row(modifier.alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .defaultMinSize(minHeight = minHeight), verticalAlignment = Alignment.CenterVertically) {
+        icon?.let { Icon(it, null, Modifier.size(16.dp), tint = color); Spacer(Modifier.width(6.dp)) }
+        Text(text, color = color, style = MaterialTheme.typography.labelLarge)
+        trailing?.let { Icon(it, null, Modifier.size(20.dp), tint = color) }
+    }
+}
+
+/** Chips that wrap, with the same gap across and down. */
+@Composable
+fun ChipFlow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 40.dp) {
+        androidx.compose.foundation.layout.FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+    }
+}
+
+/** A figure with its name: the name on the left, the amount at the right edge, so amounts line up down a list. */
+@Composable
+fun LedgerLine(label: String, amount: String, color: Color = Palette.Text, strong: Boolean = true) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (strong) MicroHeader(label, Modifier.weight(1f))
+        else Text(label, Modifier.weight(1f), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        Text(amount, color = color, maxLines = 1, style = if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** Money in above money out, both ending at the right edge. */
+@Composable
+fun InOut(income: Long, outcome: Long, style: androidx.compose.ui.text.TextStyle) {
+    Column(horizontalAlignment = Alignment.End) {
+        Text(Money.format(income), color = if (income > 0) Palette.Green else Palette.Muted, style = style, maxLines = 1)
+        Text(Money.format(-outcome), color = if (outcome > 0) Palette.Red else Palette.Muted, style = style, maxLines = 1)
+    }
+}
+
 /** A card: the navy card colour with a thin silver edge, its only line. */
 fun Modifier.silverCard(fill: Color, edge: Color, shape: Shape = RoundedCornerShape(20.dp), width: Dp = 1.dp): Modifier =
     clip(shape).background(fill).border(width, edge, shape)
@@ -172,7 +216,7 @@ fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
         .padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(dot))
         Spacer(Modifier.width(6.dp))
-        Text(text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Palette.Text)
+        Text(text, style = MaterialTheme.typography.labelSmall, letterSpacing = 0.8.sp, color = Palette.Text)
     }
 }
 

@@ -40,19 +40,19 @@ import java.util.Locale
 private val DAY = DateTimeFormatter.ofPattern("EEEE", Locale.UK)
 private val DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
 private val SHORT = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
-private val MONTH = DateTimeFormatter.ofPattern("MMMM", Locale.UK)
+private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.UK)
 
 /** Counts up or down to a new figure, so changes are easy to follow. */
 @Composable
 fun AnimatedMoney(pence: Long, color: Color, size: Int = 16, sign: Boolean = false, modifier: Modifier = Modifier) {
     val shown by animateFloatAsState(pence.toFloat(), tween(550, easing = FastOutSlowInEasing), label = "money")
-    Text(Money.format(shown.toLong(), sign), color = color, fontSize = size.sp, fontWeight = FontWeight.Bold,
+    Text(Money.format(shown.toLong(), sign), color = color, fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Bold,
         maxLines = 1, modifier = modifier)
 }
 
 @Composable
 fun TopBar(title: String, left: (@Composable () -> Unit)? = null, right: (@Composable RowScope.() -> Unit)? = null) {
-    Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp)) {
+    Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp)) {
         Box(Modifier.align(Alignment.CenterStart)) { left?.invoke() }
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.Center))
         Row(Modifier.align(Alignment.CenterEnd)) { right?.invoke(this) }
@@ -65,22 +65,17 @@ fun PeriodHeader(period: Period, onStep: (Long) -> Unit, canGoBack: Boolean = tr
     val (small, big) = when (period.mode) {
         Mode.DAY -> period.anchor.format(DAY) to period.anchor.format(DATE)
         Mode.WEEK -> "Week" to "${period.from.format(SHORT)} – ${period.to.format(SHORT)}"
-        Mode.MONTH -> period.anchor.format(MONTH) to period.anchor.year.toString()
+        Mode.MONTH, Mode.CALENDAR -> "Month" to period.anchor.format(MONTH)
         Mode.YEAR -> "Jan – Dec" to period.anchor.year.toString()
-        Mode.CALENDAR -> period.anchor.format(MONTH) to period.anchor.year.toString()
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center) {
+    // The arrows stay at the page's margins, however long the date between them is.
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { onStep(-1) }, enabled = canGoBack) { Icon(Icons.Rounded.ChevronLeft, "Earlier", tint = if (canGoBack) Palette.AccentLight else Palette.Edge) }
         AnimatedContent(small to big, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "period",
-            modifier = Modifier.widthIn(min = 170.dp)) { (s, b) ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CalendarMonth, null, tint = Palette.Muted, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(s, color = Palette.Text, style = MaterialTheme.typography.bodyMedium)
-                }
-                Text(b, style = MaterialTheme.typography.headlineMedium)
+            modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) { (s, b) ->
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(s, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Text(b, style = MaterialTheme.typography.headlineSmall, maxLines = 1)
             }
         }
         IconButton(onClick = { onStep(1) }, enabled = canGoOn) { Icon(Icons.Rounded.ChevronRight, "Later", tint = if (canGoOn) Palette.AccentLight else Palette.Edge) }
@@ -89,13 +84,13 @@ fun PeriodHeader(period: Period, onStep: (Long) -> Unit, canGoBack: Boolean = tr
 
 @Composable
 fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (o in options) {
             val chosen = o == selected
             val bg by animateColorAsState(if (chosen) Palette.CardHigh else Color.Transparent, label = "pill")
             Text(label(o), color = if (chosen) MaterialTheme.colorScheme.onSecondaryContainer else Palette.Muted, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).clickable { onSelect(o) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp))
+                maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(bg).clickable { onSelect(o) }.padding(vertical = 8.dp))
         }
     }
 }
@@ -104,23 +99,19 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
 @Composable
 fun SummaryStrip(t: Totals, balance: Long) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).moneyCard().height(IntrinsicSize.Min)) {
-        Cell("CREDITS", Icons.Rounded.Download, t.income, Palette.Green, Modifier.weight(1f))
-        Cell("DEBITS", Icons.Rounded.Upload, -t.outcome, Palette.Red, Modifier.weight(1f))
-        Cell("BALANCE", Icons.Rounded.AccountBalanceWallet, balance, if (balance < 0) Palette.Red else Palette.Text,
+        Cell("CREDITS", t.income, Palette.Green, Modifier.weight(1f))
+        Cell("DEBITS", -t.outcome, Palette.Red, Modifier.weight(1f))
+        Cell("BALANCE", balance, if (balance < 0) Palette.Red else Palette.Text,
             Modifier.weight(1f).background(Palette.Platinum.copy(alpha = 0.08f)))
     }
 }
 
 @Composable
-private fun Cell(label: String, icon: ImageVector, pence: Long, color: Color, modifier: Modifier) {
+private fun Cell(label: String, pence: Long, color: Color, modifier: Modifier) {
     Column(modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = Palette.Muted, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(label, color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
-        }
-        Spacer(Modifier.height(4.dp))
-        AnimatedMoney(pence, color, 17)
+        Text(label, color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(2.dp))
+        AnimatedMoney(pence, color, 16)
     }
 }
 
@@ -133,7 +124,7 @@ fun CategoryBadge(category: String, tint: Color = Palette.Text, onClick: (() -> 
     }
 }
 
-/** One transaction: category and account on the left, the payee in a pill, the amount on the right. */
+/** One transaction: who was paid, its category and account beneath, and the amount at the right edge. */
 @Composable
 fun EntryRow(e: Entry, hasItems: Boolean = false, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -145,19 +136,16 @@ fun EntryRow(e: Entry, hasItems: Boolean = false, onClick: () -> Unit) {
 fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false, onBadge: (() -> Unit)? = null) {
         CategoryBadge(e.category, onClick = onBadge)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(0.9f)) {
-            Text(e.category, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(e.note.ifBlank { e.description }.ifBlank { e.category }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (hasItems) Icon(Icons.AutoMirrored.Rounded.ReceiptLong, "Has items", tint = Palette.AccentLight, modifier = Modifier.size(13.dp).padding(end = 3.dp))
-                Text(e.account, color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (hasItems) Icon(Icons.AutoMirrored.Rounded.ReceiptLong, "Has items", tint = Palette.AccentLight, modifier = Modifier.padding(end = 4.dp).size(13.dp))
+                Text("${e.category} · ${e.account}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Text(e.note.ifBlank { e.description }, color = Palette.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1.1f).silverCard(Palette.Surface, Palette.Edge, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp))
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Text(Money.format(e.pence, sign = true), color = amountColour(e), fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(min = 76.dp), maxLines = 1,
-            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            style = MaterialTheme.typography.bodyMedium, maxLines = 1)
 }
 
 @Composable

@@ -45,37 +45,39 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
             .getOrElse { it.message ?: "That could not be changed." }
     }
 
-    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)) {
         item {
             SectionCard {
                 Text("Kept by your laptop and copied here at each sync. Names and links you set here are sent at the next sync.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     Text(if (queued > 0) "$queued changes waiting to sync" else "Nothing waiting to sync",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(enabled = !busy, onClick = {
+                    TextLink("Sync now", enabled = !busy, onClick = {
                         scope.launch { busy = true; status = sync() ?: "Synced."; version++; busy = false }
-                    }) { Text("Sync now") }
+                    })
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                 if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         }
         if (waiting.isNotEmpty()) {
-            item { Heading("Paid by gift card: choose the card") }
+            item { SectionHead("Paid by gift card: choose the card") }
             items(waiting, key = { "w" + it.id }) { p ->
                 Row(Modifier.fillMaxWidth().clickable { linking = p }.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                    verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f)) {
                         Text(p.description, fontWeight = FontWeight.Medium)
                         Text(p.date.format(DAY) + " · " + p.category, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(Money.format(-p.pence))
-                    TextButton(onClick = { linking = p }) { Text("Link") }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(Money.format(-p.pence), fontWeight = FontWeight.SemiBold)
+                        TextLink("Link", onClick = { linking = p }, minHeight = 20.dp) // the whole row opens it too
+                    }
                 }
             }
         }
-        item { Heading("Your cards") }
+        item { SectionHead("Your cards") }
         if (cards.isEmpty()) item {
             Empty(Icons.Rounded.CardGiftcard, "No gift cards here yet",
                 "Gift cards come from your laptop. Pair it under Settings → Laptop and sync.")
@@ -130,10 +132,6 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
 }
 
 @Composable
-private fun Heading(text: String) = Text(text, color = Palette.Muted, style = MaterialTheme.typography.labelLarge,
-    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
-
-@Composable
 private fun CardRow(c: GiftCard, onRename: () -> Unit, onUnlink: (String) -> Unit) {
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,17 +141,24 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onUnlink: (String) -> Uni
                     " · value ${Money.format(c.face)}" + if (c.assumed) " (assumed)" else "",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
-            Text(Money.format(c.left) + " left", fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(Money.format(c.left), fontWeight = FontWeight.SemiBold)
+                Text("left", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            }
         }
-        TextButton(onClick = onRename) { Text(if (c.label.isBlank()) "Give it a name" else "Rename") }
-        for (u in c.uses) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextLink(if (c.label.isBlank()) "Give it a name" else "Rename", onRename)
+        for (u in c.uses) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(u.shop, style = MaterialTheme.typography.bodyMedium)
                 Text(u.date.format(DAY) + " · " + (u.cost?.let { "cost you ${Money.format(it)}" } ?: "cost worked out at the next sync"),
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
-            Text(Money.format(u.value))
-            if (u.canUnlink) TextButton(onClick = { onUnlink(u.paymentId) }) { Text("Unlink") }
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(Money.format(u.value), style = MaterialTheme.typography.bodyMedium)
+                if (u.canUnlink) TextLink("Unlink", onClick = { onUnlink(u.paymentId) })
+            }
         }
     }
 }

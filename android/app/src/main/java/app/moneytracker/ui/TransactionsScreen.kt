@@ -143,7 +143,7 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
             // The day stays at the top while its payments scroll under it.
             if (showDayHeads) stickyHeader(key = "h$day") {
                 val t = Ledger.totals(items)
-                Row(Modifier.fillMaxWidth().background(Palette.Background).padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 6.dp),
+                Row(Modifier.fillMaxWidth().background(Palette.Background).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     MicroHeader(Quick.dayLabel(day, today), Modifier.weight(1f))
                     if (t.income > 0) Text(Money.format(t.income, true), color = Palette.Green, style = MaterialTheme.typography.labelMedium)
@@ -196,9 +196,8 @@ private fun YearList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalD
                         Text(m.month.month.getDisplayName(TextStyle.FULL, Locale.UK), fontWeight = FontWeight.SemiBold)
                         Text("${m.month.atDay(1).format(DM)} – ${m.month.atEndOfMonth().format(DM)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(Money.format(m.totals.income), color = Palette.Green, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.width(14.dp))
-                    Text(Money.format(-m.totals.outcome), color = Palette.Red, style = MaterialTheme.typography.bodyMedium)
+                    // Ends where the amounts in the cards below it end.
+                    Box(Modifier.padding(end = 12.dp)) { InOut(m.totals.income, m.totals.outcome, MaterialTheme.typography.labelLarge) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.height(IntrinsicSize.Min)) {
@@ -207,7 +206,7 @@ private fun YearList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalD
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (s in m.stretches) Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.Card)
-                                .clickable { onPick(s.from, s.to) }.padding(10.dp),
+                                .clickable { onPick(s.from, s.to) }.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, Palette.Line, RoundedCornerShape(8.dp)), Alignment.Center) {
@@ -218,9 +217,7 @@ private fun YearList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalD
                                 Text("${s.from.format(DM)} – ${s.to.format(DM)}", style = MaterialTheme.typography.bodySmall)
                                 Text("${s.count} transactions", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                             }
-                            Text(Money.format(s.income), color = Palette.Green, fontSize = 12.sp)
-                            Spacer(Modifier.width(10.dp))
-                            Text(Money.format(-s.outcome), color = Palette.Red, fontSize = 12.sp)
+                            InOut(s.income, s.outcome, MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -238,7 +235,7 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // Every week fits on the screen where it can; on a short screen the month scrolls instead.
     val square = ((maxHeight - 46.dp) / weeks).coerceIn(50.dp, 64.dp)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row {
             for (d in DayOfWeek.entries) Text(d.getDisplayName(TextStyle.SHORT, Locale.UK), color = Palette.Muted,
                 style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
@@ -251,21 +248,21 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
                     if (n in 1..month.lengthOfMonth()) {
                         val date = month.atDay(n)
                         val t = days[n]
-                        Column(
+                        // The day at the top and its money at the foot, both under the weekday's name.
+                        Box(
                             Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
                                 .background(if (date == today) Palette.CardHigh else Palette.Surface)
-                                .clickable { onDay(date) }.padding(4.dp),
+                                .clickable { onDay(date) }.padding(horizontal = 2.dp, vertical = 5.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("$n", style = MaterialTheme.typography.bodySmall, color = if (date == today) Palette.AccentLight else Palette.Text,
-                                    modifier = Modifier.weight(1f))
-                                // How many payments, when more than one, so a busy day stands out.
-                                if (t != null && t.count > 1) Text("${t.count}", fontSize = 9.sp, color = Palette.Text,
-                                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.CardHigh).padding(horizontal = 4.dp))
+                            Text("$n", style = MaterialTheme.typography.labelMedium, color = if (t == null && date != today) Palette.Muted else Palette.Text,
+                                modifier = Modifier.align(Alignment.TopCenter))
+                            // How many payments, when more than one, so a busy day stands out.
+                            if (t != null && t.count > 1) Text("${t.count}", style = Tiny, color = Palette.Muted,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp))
+                            Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (t != null && t.moneyIn > 0) Text(short(t.moneyIn), color = Palette.Green, style = Tiny, maxLines = 1)
+                                if (t != null && t.moneyOut > 0) Text(short(-t.moneyOut), color = Palette.Red, style = Tiny, maxLines = 1)
                             }
-                            Spacer(Modifier.weight(1f))
-                            if (t != null && t.moneyIn > 0) Text(short(t.moneyIn), color = Palette.Green, fontSize = 9.sp, maxLines = 1)
-                            if (t != null && t.moneyOut > 0) Text(short(-t.moneyOut), color = Palette.Red, fontSize = 9.sp, maxLines = 1)
                         }
                     }
                 }

@@ -153,6 +153,13 @@ class ScreensOnDeviceTest {
         compose.onAllNodesWithText("Groceries").onLast().performClick() // the add screen is drawn over the chart
         compose.onNodeWithText("e.g. Corner shop", substring = true).performTextInput("Village shop")
         tap("Save")
+        // The month's figures come first now, so the categories are further down the page.
+        val groceries = androidx.compose.ui.test.hasContentDescription("Show Groceries payments")
+        compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("spending list").performScrollToNode(groceries) }.isSuccess }
+        // On to the end of the page, clear of the Add button, and once the Saved message above it has gone.
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Saved.").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("spending list").performTouchInput { swipeUp() }
+        compose.waitForIdle()
         see("2 payments")
         compose.onNodeWithContentDescription("Show Groceries payments").performClick()
         see("Village shop")

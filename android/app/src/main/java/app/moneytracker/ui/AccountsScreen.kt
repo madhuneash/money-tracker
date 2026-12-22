@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
+import androidx.compose.ui.platform.testTag
 import app.moneytracker.core.Ledger
 import app.moneytracker.core.Money
 import app.moneytracker.core.Opening
@@ -37,6 +38,7 @@ import java.util.Locale
 fun accountsFor(country: Country): List<String> =
     if (country == Country.INDIA) listOf("HDFC savings", "CUB savings") else listOf("HSBC Rewards credit card", "HSBC debit", "Monzo")
 private val D = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
+private val SHORT_DAY = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
 
 @Composable
 fun AccountsScreen(
@@ -51,7 +53,7 @@ fun AccountsScreen(
     var balanceFor by remember { mutableStateOf<String?>(null) }
     var csvFor by remember { mutableStateOf(false) }
     val month = YearMonth.now()
-    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyColumn(Modifier.testTag("accounts list"), contentPadding = PaddingValues(bottom = 96.dp)) {
 
         item {
             SectionCard {
@@ -99,7 +101,7 @@ fun AccountsScreen(
             }
         }
         item { PendingBills(pending, onOpenBill) }
-        item { Text("YOUR ACCOUNTS", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp)) }
+        item { SectionHead("Your accounts") }
         val accounts = (accountsFor(Money.country) + entries.map { it.account }).distinct()
         items(accounts) { a ->
             val mine = entries.filter { it.account == a }
@@ -117,17 +119,18 @@ fun AccountsScreen(
                     IconTile(accountIcon(a), Palette.Platinum)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        MicroHeader(a)
+                        Text(a, style = MaterialTheme.typography.titleSmall)
                         Text(when {
                             mine.isEmpty() -> "Nothing imported yet"
-                            last == null -> "${mine.size} payments typed in"
-                            else -> "Up to ${last.format(D)} · ${mine.size} payments"
+                            last == null -> "${mine.size} ${if (mine.size == 1) "payment" else "payments"} typed in"
+                            else -> "Up to ${last.format(D)} · ${mine.size} ${if (mine.size == 1) "payment" else "payments"}"
                         }, color = if (due) Palette.Amber else Palette.Muted, style = MaterialTheme.typography.bodySmall)
                         if (due) Text("A new statement is probably ready", color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
                     }
+                    Spacer(Modifier.width(12.dp))
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(Money.format(-spent), color = if (spent > 0) Palette.Red else Palette.Muted, style = MaterialTheme.typography.titleLarge)
-                        MicroHeader("this month")
+                        Text(Money.format(-spent), color = if (spent > 0) Palette.Red else Palette.Muted, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        Text("this month", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (openCard) {
@@ -143,25 +146,34 @@ fun AccountsScreen(
                             else -> "Nothing owed"
                         }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         // Bank accounts count from 0, or from the balance their statement prints; only a card can start with a debt.
-                        if (card) TextButton(onClick = { balanceFor = a }) { Text("Set amount owed") }
+                        if (card) TextLink("Set amount owed", onClick = { balanceFor = a })
                     }
                     val latest = mine.sortedByDescending { it.date }.take(5)
                     if (latest.isEmpty()) Text("No payments yet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                     for (e in latest) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(e.date.format(D), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(84.dp))
+                        Text(e.date.format(SHORT_DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(52.dp))
                         Text(e.note.ifBlank { e.description }, maxLines = 1, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Text(Money.format(e.pence, true), color = amountColour(e), style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.width(12.dp))
+                        Text(Money.format(e.pence, true), color = amountColour(e), maxLines = 1, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
         if (imports.isNotEmpty()) {
-            item { Text("RECENT IMPORTS", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp)) }
+            item { SectionHead("Recent imports") }
             items(imports.take(10)) { i ->
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
-                    Text("${i.account} · ${if (i.kind == "statement") "statement" else "CSV"}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Text("${i.added} new of ${i.rows} · ${i.at.take(10)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(i.account, style = MaterialTheme.typography.bodyMedium)
+                        val on = i.at.take(10).let { d -> runCatching { LocalDate.parse(d).format(D) }.getOrDefault(d) }
+                        Text("${if (i.kind == "statement") "Statement" else "CSV"} · $on", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("${i.added} new", style = MaterialTheme.typography.bodyMedium)
+                        Text("of ${i.rows}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
@@ -203,5 +215,6 @@ fun AccountsScreen(
 private fun accountIcon(name: String): ImageVector = when {
     name.contains("credit", true) -> Icons.Rounded.CreditCard
     name == "Cash" -> Icons.Rounded.Payments
+    name.contains("gift", true) -> Icons.Rounded.CardGiftcard
     else -> Icons.Rounded.AccountBalance
 }

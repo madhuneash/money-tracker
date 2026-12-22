@@ -59,7 +59,11 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
                     "Screenshots and the recent-apps preview are blocked.",
                     "The only connection is to your own laptop for questions, encrypted and checked against the certificate you paired with.",
                     "Wrong PINs lock the app for longer and longer.",
-                )) Text("• $line", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                )) Row(Modifier.padding(top = 6.dp)) {
+                    // The dot stands apart, so a second line starts under the first.
+                    Text("•", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(12.dp))
+                    Text(line, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         item { Heading("LOOK") }
@@ -97,7 +101,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
         items(session.rules.entries.filter { "rule:" + it.key !in Ui.hidden }, key = { it.key }) { (keyword, category) ->
             val remove = { Ui.undoable(listOf("rule:$keyword"), "Rule \"$keyword\" removed") { session.repo?.removeRule(keyword); session.reload() } }
             SwipeRow(keyword, startAction = null, endAction = SwipeAction(Icons.Rounded.Delete, "Remove", Palette.Red) { remove() }) {
-                Row(Modifier.fillMaxWidth().background(Palette.Background).padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().background(Palette.Background).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("\"$keyword\"", modifier = Modifier.weight(1f))
                     Text(category, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     IconButton(onClick = { remove() }) { Icon(Icons.Rounded.Close, "Remove rule", tint = Palette.Muted) }
@@ -125,8 +129,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
 }
 
 @Composable
-private fun Heading(text: String) =
-    Text(text, color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 2.dp))
+private fun Heading(text: String) = SectionHead(text)
 
 @Composable
 private fun Item(icon: ImageVector, title: String, hint: String, danger: Boolean = false, onClick: () -> Unit) {
