@@ -1,5 +1,6 @@
 package app.moneytracker
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -33,6 +34,8 @@ class MainActivity : FragmentActivity() {
         app.moneytracker.ui.Look.load(this)
         app.moneytracker.ui.Privacy.load(this)
         val session = (application as MoneyTrackerApp).session
+        // Turning the phone makes the screen again with the same share, which may have been answered.
+        if (savedInstanceState == null) take(intent)
         setContent {
             MoneyTheme { PageWidth {
                 AnimatedContent(session.unlocked, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "lock") { open ->
@@ -43,5 +46,24 @@ class MainActivity : FragmentActivity() {
                 }
             } }
         }
+    }
+
+    /** Something was shared while the app was already open. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    private fun take(intent: Intent?) {
+        app.moneytracker.data.Shared.from(this, intent)?.let { new ->
+            val session = (application as MoneyTrackerApp).session
+            session.shared = session.shared?.plus(new) ?: new
+        }
+    }
+
+    // Android takes back the right to read shared files when this screen is gone.
+    override fun onDestroy() {
+        if (isFinishing) (application as MoneyTrackerApp).session.let { it.shared = null; it.sharedToAsk = emptyList() }
+        super.onDestroy()
     }
 }

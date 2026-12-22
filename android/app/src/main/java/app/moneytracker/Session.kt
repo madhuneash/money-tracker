@@ -43,6 +43,12 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
     var rules by mutableStateOf<Map<String, String>>(emptyMap())
         private set
     var imports by mutableStateOf<List<Repository.Import>>(emptyList())
+        private set
+    /** Files shared from another app, until they are looked at. They wait here while the app is locked. */
+    var shared by mutableStateOf<app.moneytracker.data.Shared?>(null)
+    /** Those among them that need a question: what they are, or whose account a CSV is from. */
+    var sharedToAsk by mutableStateOf<List<app.moneytracker.data.Shared>>(emptyList())
+    /** Kinds of statement learned. */
     var layouts by mutableStateOf<List<Repository.Layout>>(emptyList())
         private set
     /** Each account's balance before its earliest statement that prints one. */

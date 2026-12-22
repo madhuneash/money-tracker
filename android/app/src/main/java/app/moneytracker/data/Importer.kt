@@ -7,6 +7,7 @@ import app.moneytracker.Session
 import app.moneytracker.core.AnyStatement
 import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
+import app.moneytracker.core.FileKind
 import app.moneytracker.core.Opened
 import app.moneytracker.core.Row
 import app.moneytracker.core.Statements
@@ -75,6 +76,8 @@ class Importer(private val context: Context) {
         } catch (e: InvalidPasswordException) {
             Result(name, null, 0, 0, if (password.isNullOrEmpty()) "This statement has a password."
                 else "That password did not open it.", needsPassword = true)
+        } catch (e: SecurityException) {
+            Result(name, null, 0, 0, "This file can no longer be read. Share or choose it again.")
         } catch (e: java.io.IOException) {
             Result(name, null, 0, 0, "This file is empty or could not be read.")
         } catch (e: IllegalArgumentException) {
@@ -96,6 +99,20 @@ class Importer(private val context: Context) {
             f.opening?.let { o -> r.opening(account, f.rows.minOf { it.date }, o) }
             val added = r.add(account, f.rows, "statement")
             Result(name, account, f.rows.size, added, null, country = country, importId = if (added > 0) r.lastImport() else null)
+        }
+    }
+
+    /** Whether a PDF is a bill or a statement, by its own figures. Throws InvalidPasswordException when it is locked. */
+    fun kind(uri: Uri, password: String?): FileKind {
+        val pdf = read(uri)
+        try {
+            if (!isPdf(pdf)) return FileKind.UNSURE
+            val text = text(pdf, markPaidIn = false, password)
+            // Only a picture: statements are not read from pictures, so it is a bill or nothing known.
+            if (text.isBlank()) return FileKind.of(false, FileKind.proved(BillReader(context).readPdf(uri, password)))
+            return FileKind.ofPdf(text, { text(pdf, markPaidIn = true, password) }, { PdfRows.read(context, pdf, password) })
+        } finally {
+            pdf.fill(0)
         }
     }
 

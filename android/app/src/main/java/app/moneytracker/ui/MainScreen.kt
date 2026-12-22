@@ -36,6 +36,7 @@ import app.moneytracker.Session
 import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
 import app.moneytracker.data.Importer
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -80,8 +81,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     var checking by remember { mutableStateOf<app.moneytracker.data.Repository.Pending?>(null) }
 
     /** A locked PDF asks for its password, as often as it is wrong. */
-    suspend fun readPdfBill(uri: Uri, n: Int): app.moneytracker.core.BillDraft {
-        var password: String? = null
+    suspend fun readPdfBill(uri: Uri, n: Int, known: String?): app.moneytracker.core.BillDraft {
+        var password = known
         while (true) try {
             return billReader.readPdf(uri, password)
         } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
@@ -95,21 +96,22 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
 
     // Photos are read one at a time, in memory only; the picker gives no lasting access to them.
     // [afterRead] runs once reading is over, whatever happened: it wipes a photo taken with the camera.
-    fun readBills(uris: List<Uri>, pdf: Boolean = false, afterRead: () -> Unit = {}) {
-        val repo = session.repo ?: return afterRead()
-        if (uris.isEmpty()) return afterRead()
-        scope.launch {
+    fun readBills(uris: List<Uri>, pdf: Boolean = false, isPdf: (Uri) -> Boolean = { pdf }, passwords: Map<Uri, String> = emptyMap(),
+                  afterRead: () -> Unit = {}): kotlinx.coroutines.Job? {
+        val repo = session.repo
+        if (repo == null || uris.isEmpty()) { afterRead(); return null }
+        return scope.launch {
             busy = true
             bills = withContext(Dispatchers.IO) {
                 try { uris.mapIndexed { n, uri ->
                     try {
-                        val draft = if (pdf) readPdfBill(uri, n) else billReader.read(uri)
+                        val draft = if (isPdf(uri)) readPdfBill(uri, n, passwords[uri]) else billReader.read(uri)
                         val r = repo.saveBill(draft)
                         val title = listOf(draft.shop.ifBlank { "Bill ${n + 1}" }, draft.date, if (draft.total > 0) app.moneytracker.core.Money.format(draft.total) else "")
                             .filter { it.isNotBlank() }.joinToString(" · ")
                         BillOutcome(title, r.status, r.note)
                     } catch (e: Exception) {
-                        BillOutcome((if (pdf) "PDF " else "Photo ") + (n + 1), "error", if (e is java.io.IOException) "This PDF could not be read." else e.message ?: "This bill could not be read.")
+                        BillOutcome((if (isPdf(uri)) "PDF " else "Photo ") + (n + 1), "error", if (e is java.io.IOException || e is SecurityException) "This file could not be read." else e.message ?: "This bill could not be read.")
                     }
                 } } finally { afterRead() }
             }
@@ -148,17 +150,18 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         }
     }
 
-    fun importAll(uris: List<Uri>, csvAccount: String?) {
-        if (session.repo == null || uris.isEmpty()) return
-        scope.launch {
+    fun importAll(uris: List<Uri>, csvAccount: String?, passwords: Map<Uri, String> = emptyMap()): kotlinx.coroutines.Job? {
+        if (session.repo == null || uris.isEmpty()) return null
+        return scope.launch {
             busy = true
             val done = mutableListOf<Importer.Result>()
             queue = uris.mapIndexed { n, _ -> Staged("Statement ${n + 1} of ${uris.size}", Staged.Status.WAITING) }
             fun mark(n: Int, s: Staged) { queue = queue.toMutableList().also { it[n] = s } }
             for ((n, uri) in uris.withIndex()) {
                 mark(n, queue[n].copy(status = Staged.Status.READING))
-                var password: String? = null
-                var r = withContext(Dispatchers.IO) { importer.import(session, uri, csvAccount) }
+                var password = passwords[uri]
+                val known = password
+                var r = withContext(Dispatchers.IO) { importer.import(session, uri, csvAccount, known) }
                 // A locked statement: ask for its password and read it again, as often as it is wrong.
                 while (r.needsPassword) {
                     mark(n, Staged(r.name, Staged.Status.PASSWORD))
@@ -254,6 +257,74 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     // Copying and deleting both ask first; a stray swipe or tap changes nothing.
     var askDelete by remember { mutableStateOf<List<String>>(emptyList()) }
     var askCopy by remember { mutableStateOf<Entry?>(null) }
+    // Shared from another app: looked at once nothing else is being read or asked, then read as what its own
+    // figures show it is. Only what they do not show is asked.
+    var sorting by remember { mutableStateOf(false) }
+    fun List<app.moneytracker.data.Shared.File>.passwords() = mapNotNull { f -> f.password?.let { f.uri to it } }.toMap()
+    suspend fun addShared(bills: List<app.moneytracker.data.Shared.File>, statements: List<app.moneytracker.data.Shared.File>, account: String?) {
+        importAll(statements.map { it.uri }, account, statements.passwords())?.join()
+        readBills(bills.map { it.uri }, isPdf = { u -> bills.any { it.uri == u && it.kind == app.moneytracker.data.Shared.Kind.PDF } },
+            passwords = bills.passwords())?.join()
+    }
+    LaunchedEffect(session.shared) {
+        val sent = session.shared ?: return@LaunchedEffect
+        snapshotFlow { busy || sorting }.first { !it }
+        settingsOpen = false; adding = false; open = null; go(Tab.ACCOUNTS)
+        val bills = mutableListOf<app.moneytracker.data.Shared.File>()
+        val statements = mutableListOf<app.moneytracker.data.Shared.File>()
+        val unsure = mutableListOf<app.moneytracker.data.Shared.File>()
+        val csvs = mutableListOf<app.moneytracker.data.Shared.File>()
+        busy = true
+        try {
+            for (f in sent.files) when (f.kind) {
+                app.moneytracker.data.Shared.Kind.PHOTO -> bills += f
+                app.moneytracker.data.Shared.Kind.CSV -> csvs += f
+                app.moneytracker.data.Shared.Kind.OTHER -> unsure += f
+                app.moneytracker.data.Shared.Kind.PDF -> {
+                    var password: String? = null
+                    while (true) {
+                        val tried = password
+                        val kind = try {
+                            withContext(Dispatchers.IO) { importer.kind(f.uri, tried) }
+                        } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+                            val ask = PasswordAsk(f.name, again = tried != null)
+                            asking = ask
+                            password = ask.answer.await()
+                            asking = null
+                            if (password == null) { toast("Skipped: no password given."); break }
+                            continue
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            app.moneytracker.core.FileKind.UNSURE // choosing then says what is wrong with it
+                        }
+                        val file = app.moneytracker.data.Shared.File(f.uri, f.name, f.kind, tried)
+                        when (kind) {
+                            app.moneytracker.core.FileKind.BILL -> bills += file
+                            app.moneytracker.core.FileKind.STATEMENT -> statements += file
+                            app.moneytracker.core.FileKind.UNSURE -> unsure += file
+                        }
+                        break
+                    }
+                }
+            }
+        } finally { busy = false; asking = null }
+        sorting = true
+        if (sent.leftOut > 0) toast("Only the first ${app.moneytracker.data.Shared.MOST} files were taken. Share the other ${sent.leftOut} afterwards.")
+        if (sent.files.isEmpty()) toast("Nothing that can be read was shared.")
+        session.sharedToAsk += listOf(unsure, csvs).filter { it.isNotEmpty() }.map { app.moneytracker.data.Shared(it) }
+        session.shared = null
+        scope.launch { try { addShared(bills, statements, null) } finally { sorting = false } }
+    }
+    session.sharedToAsk.firstOrNull()?.takeIf { !busy && !sorting }?.let { sent ->
+        val accounts = (accountsFor(session.country) + session.entries.map { it.account }
+            .filter { it !in app.moneytracker.core.Ledger.NOT_BANK && it != app.moneytracker.core.Ledger.AWAITING }).distinct()
+        fun done() { session.sharedToAsk -= sent }
+        ShareSheet(sent, accounts,
+            onBill = { files -> done(); scope.launch { addShared(files, emptyList(), null) } },
+            onStatement = { files, account -> done(); scope.launch { addShared(emptyList(), files, account) } },
+            onClose = ::done)
+    }
     val refresh: suspend () -> Unit = { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) }; session.reload() }
 
     val short = isShort()

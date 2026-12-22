@@ -22,9 +22,11 @@ import app.moneytracker.core.Csv
 import app.moneytracker.core.Row
 import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
+import app.moneytracker.data.Shared
 import app.moneytracker.ui.BalancesSheet
 import app.moneytracker.ui.LearnSheet
 import app.moneytracker.ui.MoneyTheme
+import app.moneytracker.ui.ShareSheet
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -188,12 +190,19 @@ class FitsEveryScreenTest {
         var learned: Importer.Answer? = null
         var typed: Pair<Long, Long>? = null
         val asking = androidx.compose.runtime.mutableStateOf(true)
+        val sharing = androidx.compose.runtime.mutableStateOf(true)
+        fun file(name: String, kind: Shared.Kind) = Shared.File(android.net.Uri.EMPTY, name, kind)
+        val shared = Shared(listOf(file("an_invoice_with_quite_a_long_name_2026-11-02.pdf", Shared.Kind.PDF),
+            file("photo.jpg", Shared.Kind.PHOTO)))
         val scenario = ActivityScenario.launch(androidx.activity.ComponentActivity::class.java)
         try {
             scenario.onActivity { a -> a.setContent { MoneyTheme {
-                if (asking.value) LearnSheet("statement_november.pdf", found) { learned = it; asking.value = false }
+                if (sharing.value) ShareSheet(shared, listOf("Example savings"), {}, { _, _ -> sharing.value = false }) {}
+                else if (asking.value) LearnSheet("statement_november.pdf", found) { learned = it; asking.value = false }
                 else BalancesSheet("statement_november.pdf", "Found 3 payments, but not its balances.") { typed = it }
             } } }
+            see("What are these files?"); Thread.sleep(500); check("${s.name} share")
+            compose.onNodeWithText("Bank statement").performScrollTo(); Thread.sleep(300); compose.onNodeWithText("Bank statement").performClick()
             see("New kind of statement"); see("Keep \"credit card\""); Thread.sleep(500); check("${s.name} new statement")
             compose.onNodeWithTag("account name").performScrollTo().performTextReplacement("Madeup credit card")
             Thread.sleep(800) // the keyboard slides up and moves the sheet: a tap before it settles lands beside the button
