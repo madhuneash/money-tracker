@@ -1,0 +1,168 @@
+package app.moneytracker
+
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.core.BillDraft
+import app.moneytracker.core.BillItem
+import app.moneytracker.core.Csv
+import app.moneytracker.data.Repository
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.LocalDate
+
+/**
+ * Walks the app on the shapes of screen people have: small, narrow and large phones, one on its side, a tablet,
+ * and large text. On each, no button, tab or chip may wrap or cut its words, no amount may be cut, and nothing
+ * may run off the side. It changes the display's size, so it runs only on an emulator, and with invented data.
+ */
+@RunWith(AndroidJUnit4::class)
+class FitsEveryScreenTest {
+    @get:org.junit.Rule val compose = createEmptyComposeRule()
+    private val tools = InstrumentationRegistry.getInstrumentation()
+    private val context = tools.targetContext
+    private val app = context.applicationContext as MoneyTrackerApp
+    private val problems = mutableListOf<String>()
+    private val pictures = InstrumentationRegistry.getArguments().getString("pictures") == "true"
+
+    private data class Shape(val name: String, val wide: Int, val high: Int, val text: Float = 1f)
+
+    @Test(timeout = 90_000) fun smallPhone() = fits(Shape("small", 320, 568))
+    @Test(timeout = 90_000) fun narrowPhone() = fits(Shape("narrow", 360, 800))
+    @Test(timeout = 90_000) fun largePhone() = fits(Shape("large", 430, 932))
+    @Test(timeout = 90_000) fun bigText() = fits(Shape("big-text", 360, 800, 1.3f))
+    @Test(timeout = 90_000) fun hugeTextOnASmallPhone() = fits(Shape("huge-text", 320, 640, 2f))
+    @Test(timeout = 90_000) fun sideways() = fits(Shape("sideways", 800, 360))
+    @Test(timeout = 90_000) fun tablet() = fits(Shape("tablet", 800, 1280))
+
+    private fun shell(command: String) =
+        ParcelFileDescriptor.AutoCloseInputStream(tools.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
+
+    private fun see(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun has(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    private fun tap(text: String) { compose.onAllNodesWithText(text).onFirst().performClick(); compose.waitForIdle() }
+    private fun press(name: String) { compose.onAllNodesWithContentDescription(name).onFirst().performClick(); compose.waitForIdle() }
+    /** Swipes a list up until [text] shows, at most thirty times. */
+    private fun SemanticsNodeInteraction.swipeTo(text: String) {
+        repeat(30) { if (has(text)) return; performTouchInput { swipe(Offset(centerX, height * 0.7f), Offset(centerX, height * 0.7f - 400f), 400) }; compose.waitForIdle() }
+        assertTrue("$text never showed", has(text))
+    }
+    private fun back() { tools.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); compose.waitForIdle() }
+
+    private fun SemanticsNode.buttonAbove(): Boolean = generateSequence(this) { it.parent }.any {
+        it.config.getOrNull(SemanticsActions.OnClick) != null &&
+            (it.config.getOrNull(SemanticsProperties.Role) in listOf(Role.Button, Role.Tab, Role.Checkbox, Role.RadioButton)) }
+
+    /** Every line of text now showing, checked against the rules above. */
+    private fun check(place: String) {
+        compose.waitForIdle()
+        for (node in compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()) {
+            val words = node.config[SemanticsProperties.Text].joinToString { it.text }
+            val button = node.buttonAbove()
+            val money = Regex("[+-]?[£₹][\\d,.]+").matches(words)
+            if (!button && !money) continue
+            val laid = mutableListOf<TextLayoutResult>()
+            tools.runOnMainSync { node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid) }
+            val t = laid.firstOrNull() ?: continue
+            if (t.lineCount > 1) problems += "$place: \"$words\" takes ${t.lineCount} lines"
+            else if (t.isLineEllipsized(0) || t.multiParagraph.intrinsics.maxIntrinsicWidth > node.size.width + 2) problems += "$place: \"$words\" is cut off"
+            val root = node.root!!.semanticsOwner.rootSemanticsNode.size.width
+            if (node.positionInRoot.x < -1 || node.positionInRoot.x + node.size.width > root + 1) problems += "$place: \"$words\" runs off the side"
+        }
+        if (pictures) tools.uiAutomation.takeScreenshot()?.let { b ->
+            val dir = File(context.getExternalFilesDir(null), "fit-pictures").apply { mkdirs() }
+            File(dir, place.replace(' ', '_') + ".png").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    private fun reset() {
+        tools.runOnMainSync { app.session.lock() }
+        Repository.delete(context)
+        app.session.vault.destroy()
+    }
+
+    private fun fits(s: Shape) {
+        assumeTrue("emulator only", Build.HARDWARE in listOf("ranchu", "goldfish"))
+        val text = shell("settings get system font_scale")
+        try {
+            walk(s)
+        } finally {
+            shell("wm size reset"); shell("wm density reset") // its own size, even if an earlier run was cut short
+            shell("settings put system font_scale ${text.toFloatOrNull() ?: 1f}")
+            reset()
+        }
+        assertTrue(problems.distinct().joinToString("\n", prefix = "\n"), problems.isEmpty())
+    }
+
+    private fun walk(s: Shape) {
+        reset()
+        shell("wm size ${s.wide * 2}x${s.high * 2}"); shell("wm density 320"); shell("settings put system font_scale ${s.text}")
+        Thread.sleep(1200)
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        fun at(page: String) = check("${s.name} $page")
+        try {
+            see("Choose a PIN"); at("pin")
+            repeat(2) { round ->
+                for (d in "123456789012") compose.onAllNodesWithText(d.toString()).onLast().performScrollTo().performClick()
+                if (round == 0) { at("long pin"); compose.onNodeWithText("Next").performScrollTo().performClick(); see("Enter it again") }
+            }
+            compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+            val repo = app.session.repo!!
+            val m = LocalDate.now().withDayOfMonth(1)
+            repo.add("Monzo", Csv.parse("Date,Description,Amount\n$m,ACME LTD SALARY,12850.00\n$m,RENT LANDLORD SO,-1950.00\n$m,NETFLIX.COM,-10.99\n$m,COUNCIL TAX,-154.00"), "statement")
+            repo.add("HSBC Rewards credit card", Csv.parse("Date,Description,Amount\n$m,TESCO STORES,-1234.56\n$m,A SHOP WITH A VERY LONG NAME INDEED LTD,-19.99"), "statement")
+            repo.setBudget("Groceries", 30000); repo.setBudget("Bills", 500000)
+            repo.saveBill(BillDraft("Morrisons", m.toString(), 1840, "gift", listOf(BillItem("Groceries", 1, 1840))))
+            repo.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", org.json.JSONArray().put(
+                org.json.JSONObject().put("id", "a".repeat(24)).put("date", m.toString()).put("description", "VOUCHERSTORE").put("paid", 4000L)
+                    .put("face", 5000L).put("label", "").put("assumed", false).put("uses", org.json.JSONArray()))))
+            tools.runOnMainSync { app.session.reload() }
+            scenario.recreate(); compose.waitForIdle()
+
+            press("Stats"); at("spending")
+            compose.onNodeWithTag("spending list").swipeTo("CARRIED FORWARD"); at("month figures")
+            tap(if (has("Budget")) "Budget" else "Budgets"); at("budget")
+            compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle(); at("gifts")
+            compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle(); at("gifts lower")
+            compose.onAllNodesWithText("Not a gift card").onFirst().performScrollTo().performClick(); see("Not a gift card?"); at("not a gift")
+            back()
+            press("Transactions"); at("day")
+            for (mode in listOf("Week", "Month", "Year")) { tap(mode); at(mode.lowercase()) }
+            press("Calendar"); at("calendar"); press("Calendar")
+            tap("Month")
+            compose.waitForIdle(); Thread.sleep(300)
+            if (!has("NETFLIX"))
+                compose.onAllNodes(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst().swipeTo("NETFLIX")
+            compose.onAllNodesWithText("NETFLIX", substring = true).onFirst().performTouchInput { longClick() }; compose.waitForIdle(); at("selecting")
+            back()
+            Thread.sleep(400); compose.onAllNodesWithText("NETFLIX", substring = true).onFirst().performScrollTo().performClick(); see("This is a gift card"); at("payment")
+            back()
+            press("Add a payment"); see("Amount debited"); at("add")
+            for (k in "1234567.89") compose.onAllNodesWithText(k.toString()).onLast().performClick()
+            at("add typed"); back()
+            press("Accounts"); at("accounts")
+            compose.onNodeWithTag("accounts list").swipeTo("HSBC Rewards credit card")
+            compose.onAllNodesWithText("HSBC Rewards credit card").onFirst().performClick(); compose.waitForIdle()
+            compose.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - Offset(0f, height / 3f), 600) }; at("card open")
+            press("Settings"); at("settings")
+            repeat(3) { compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() }; compose.waitForIdle(); at("settings ${it + 2}") }
+        } catch (t: Throwable) {
+            at("stopped here")
+            throw AssertionError("On ${s.name}: ${t.message}\nFound so far:\n" + problems.distinct().joinToString("\n"), t)
+        } finally { scenario.close() }
+    }
+}

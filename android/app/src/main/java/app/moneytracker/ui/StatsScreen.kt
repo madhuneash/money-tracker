@@ -54,9 +54,14 @@ fun StatsScreen(
 
     Column(Modifier.fillMaxSize()) {
         // Spending, Budget and Gift cards: Material tabs under the title.
+        BoxWithConstraints {
+        val style = MaterialTheme.typography.titleSmall
+        val words = listOf(listOf("Spending", "Budget", "Gift cards"), listOf("Spend", "Budget", "Gifts"))
+        val fit = rememberEqualFit(words, style, maxWidth, 34.dp)
         SecondaryTabRow(tab.ordinal, containerColor = Palette.Background, contentColor = Palette.Text, divider = { HorizontalDivider(color = Palette.Line) }) {
-            for (t in StatsTab.entries) Tab(t == tab, { tab = t }, text = { Text(t.label, style = MaterialTheme.typography.titleSmall) },
+            for (t in StatsTab.entries) Tab(t == tab, { tab = t }, text = { val shown = words[fit.form][t.ordinal]; Text(shown, Modifier.spoken(shown, t.label), style = style.scaled(fit.scale), maxLines = 1, softWrap = false) },
                 selectedContentColor = MaterialTheme.colorScheme.primary, unselectedContentColor = Palette.Muted)
+        }
         }
         if (tab == StatsTab.GIFTS) { gifts(); return@Column }
         PeriodHeader(Period(Mode.CALENDAR, ym.atDay(1)), step)
@@ -120,7 +125,7 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
         }
         if (shares.isNotEmpty()) item {
             Pills(listOf(true, false), ascending, { if (it) "Ascending" else "Descending" }, { ascending = it },
-                Modifier.padding(vertical = 8.dp))
+                Modifier.padding(vertical = 8.dp), short = { if (it) "Lowest" else "Highest" })
         }
         items(if (ascending) shares.reversed() else shares, key = { it.name }) { s ->
             val colour = Palette.Slices[shares.indexOf(s).coerceAtMost(Palette.Slices.size - 1)]
@@ -134,13 +139,16 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
                     // One width for every share, so the names beside them start in a line.
                     Text(Money.percent(s.share), color = Color.Black, style = Tiny, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.width(44.dp).clip(RoundedCornerShape(50)).background(colour).padding(vertical = 4.dp))
+                        modifier = Modifier.width(textColumn(44.dp)).clip(RoundedCornerShape(50)).background(colour).padding(vertical = 4.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(s.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                        Text(s.accounts.joinToString(", ") + " · ${s.count} " + (if (s.count == 1) "payment" else "payments"), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        // The count first: a long list of accounts is cut short, never the count.
+                        Text("${s.count} " + (if (s.count == 1) "payment" else "payments") + " · " + s.accounts.joinToString(", "), color = Palette.Muted,
+                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
-                    Text("-" + Money.format(s.pence), color = Palette.Red, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(8.dp))
+                    Text("-" + Money.format(s.pence), maxLines = 1, softWrap = false, color = Palette.Red, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                     // The arrow keeps its place when there is none, so every amount ends at the same edge.
                     Box(Modifier.width(24.dp), Alignment.CenterEnd) { if (many) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         if (open) "Hide ${s.name} payments" else "Show ${s.name} payments", tint = Palette.Muted,
@@ -162,7 +170,7 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
                         .clip(RoundedCornerShape(12.dp)).background(Palette.Card)) {
                         for (e in payments) Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(e.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp))
+                            Text(e.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, modifier = Modifier.width(textColumn(48.dp)))
                             Column(Modifier.weight(1f)) {
                                 Text(e.description, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -219,11 +227,15 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, ava
                 modifier = Modifier.offset((r * cos(mid)).dp, (r * sin(mid)).dp).clip(RoundedCornerShape(50))
                     .background(Palette.CardHigh).padding(horizontal = 6.dp, vertical = 2.dp))
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Spend this ${month.month.getDisplayName(TextStyle.FULL, Locale.UK)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-            AnimatedMoney(-total, Palette.Text, 26)
+        // Inside the ring, whatever the size of the text.
+        Column(Modifier.width(176.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            FitText("Spend this ${month.month.getDisplayName(TextStyle.FULL, Locale.UK)}", month.month.getDisplayName(TextStyle.FULL, Locale.UK), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            BoxWithConstraints(contentAlignment = Alignment.Center) {
+                val big = MaterialTheme.typography.headlineMedium
+                AnimatedMoney(-total, Palette.Text, 26f * rememberEqualFit(listOf(listOf(Money.format(-total))), big, maxWidth, 4.dp).scale)
+            }
             // The month flows on from the last: what came in this month plus what was brought forward.
-            if (available > 0) Text("of ${Money.format(available)} available", color = Palette.Muted,
+            if (available > 0) FitText("of ${Money.format(available)} available", "of ${Money.format(available)}", color = Palette.Muted,
                 style = MaterialTheme.typography.bodySmall)
         }
     }

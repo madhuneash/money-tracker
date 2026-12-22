@@ -102,7 +102,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                 status = runCatching { val to = repo?.markGift(c.id, false); session.reload(); version++; "Now a normal payment, under $to." }
                     .getOrElse { it.message ?: "That could not be changed." }
                 notGift = null
-            }) { Text("Make it a normal payment") } },
+            }) { ButtonText("Make it a normal payment", "Make it normal", "Normal") } },
             dismissButton = { TextButton(onClick = { notGift = null }) { Text(if (used) "Close" else "Cancel") } })
     }
 
@@ -142,9 +142,9 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                         }
                     }
                     Text("Not paid by gift card?", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    ChipFlow(Modifier.padding(top = 4.dp)) {
                         for ((name, cash) in listOf("Paid by bank card" to false, "Paid in cash" to true))
-                            FilterChip(false, { change { repo?.notByGiftCard(p.id, cash) }; linking = null }, { Text(name) })
+                            FilterChip(false, { change { repo?.notByGiftCard(p.id, cash) }; linking = null }, { ChipText(name) })
                     }
                 }
             },
@@ -163,7 +163,8 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(c.name, fontWeight = FontWeight.Medium)
-                Text("bought ${c.date.format(DAY)} · " + (if (c.paid == 0L) "points" else "paid ${Money.format(c.paid)}") +
+                Text("bought ${c.date.format(DAY)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Text((if (c.paid == 0L) "points" else "paid ${Money.format(c.paid)}") +
                     " · value ${Money.format(c.face)}" + if (c.assumed) " (assumed)" else "",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
@@ -173,7 +174,7 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
                 Text("left", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        EdgeRow {
             TextLink(if (c.label.isBlank()) "Give it a name" else "Rename", onRename)
             if (c.paid > 0) TextLink("Not a gift card", onNotGift, color = Palette.Muted) // points cards are not payments
         }

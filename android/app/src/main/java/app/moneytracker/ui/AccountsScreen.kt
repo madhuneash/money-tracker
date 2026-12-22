@@ -64,18 +64,18 @@ fun AccountsScreen(
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PopButton(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text("Statements")
+                        Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); ButtonText("Statements", "PDFs")
                     }
                     GhostButton(onClick = { csvFor = true }, enabled = !busy, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.TableChart, null); Spacer(Modifier.width(6.dp)); Text("Bank CSV")
+                        Icon(Icons.Rounded.TableChart, null); Spacer(Modifier.width(6.dp)); ButtonText("Bank CSV", "CSV")
                     }
                 }
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GhostButton(onClick = onTakeBill, enabled = !busy, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("Take photo")
+                        Icon(Icons.Rounded.PhotoCamera, null); Spacer(Modifier.width(6.dp)); ButtonText("Take photo", "Photo")
                     }
                     GhostButton(onClick = onPickBills, enabled = !busy, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.AutoMirrored.Rounded.ReceiptLong, null); Spacer(Modifier.width(6.dp)); Text("Bill photos")
+                        Icon(Icons.AutoMirrored.Rounded.ReceiptLong, null); Spacer(Modifier.width(6.dp)); ButtonText("Bill photos", "Bills")
                     }
                 }
                 Text("Bills: read on this phone and not kept (a camera photo is deleted as soon as it is read). " +
@@ -119,12 +119,13 @@ fun AccountsScreen(
                     IconTile(accountIcon(a), Palette.Platinum)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(a, style = MaterialTheme.typography.titleSmall)
-                        Text(when {
+                        FitText(a, style = MaterialTheme.typography.titleSmall)
+                        val many = "${mine.size} ${if (mine.size == 1) "payment" else "payments"}"
+                        FitText(when {
                             mine.isEmpty() -> "Nothing imported yet"
-                            last == null -> "${mine.size} ${if (mine.size == 1) "payment" else "payments"} typed in"
-                            else -> "Up to ${last.format(D)} · ${mine.size} ${if (mine.size == 1) "payment" else "payments"}"
-                        }, color = if (due) Palette.Amber else Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                            last == null -> "$many typed in"
+                            else -> "Up to ${last.format(D)} · $many"
+                        }, if (last == null) (if (mine.isEmpty()) "Nothing yet" else many) else "To ${last.format(SHORT_DAY)} · $many", color = if (due) Palette.Amber else Palette.Muted, style = MaterialTheme.typography.bodySmall)
                         if (due) Text("A new statement is probably ready", color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
                     }
                     Spacer(Modifier.width(12.dp))
@@ -136,7 +137,7 @@ fun AccountsScreen(
                 if (openCard) {
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = Palette.Edge)
-                    if (mine.isNotEmpty() && a !in Ledger.NOT_BANK && a != Ledger.AWAITING) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (mine.isNotEmpty() && a !in Ledger.NOT_BANK && a != Ledger.AWAITING) EdgeRow(Modifier.padding(top = 8.dp)) {
                         val card = Ledger.isCreditCard(a)
                         val held = Ledger.balanceAt(mine, LocalDate.now(), openings.filter { it.account == a })
                         Text(when {
@@ -144,14 +145,14 @@ fun AccountsScreen(
                             held < 0 -> "You owe ${Money.format(-held)}"
                             held > 0 -> "Overpaid by ${Money.format(held)}"
                             else -> "Nothing owed"
-                        }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        }, style = MaterialTheme.typography.bodyMedium)
                         // Bank accounts count from 0, or from the balance their statement prints; only a card can start with a debt.
                         if (card) TextLink("Set amount owed", onClick = { balanceFor = a })
                     }
                     val latest = mine.sortedByDescending { it.date }.take(5)
                     if (latest.isEmpty()) Text("No payments yet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                     for (e in latest) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(e.date.format(SHORT_DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(52.dp))
+                        Text(e.date.format(SHORT_DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, modifier = Modifier.width(textColumn(52.dp)))
                         Text(e.note.ifBlank { e.description }, maxLines = 1, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Spacer(Modifier.width(12.dp))

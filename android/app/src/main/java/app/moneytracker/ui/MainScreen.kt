@@ -28,7 +28,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.moneytracker.Session
 import app.moneytracker.core.Country
@@ -42,9 +44,9 @@ import kotlinx.coroutines.withContext
 /** A locked statement waiting for its password: [answer] gets the password, or null to skip the file. */
 private class PasswordAsk(val file: String, val again: Boolean, val answer: CompletableDeferred<String?> = CompletableDeferred())
 
-private enum class Tab(val icon: ImageVector, val label: String) {
+private enum class Tab(val icon: ImageVector, val label: String, val short: String = label) {
     // Opens on the chart; the day-by-day list is next.
-    STATS(Icons.Rounded.BarChart, "Stats"), HOME(Icons.Rounded.ReceiptLong, "Transactions"),
+    STATS(Icons.Rounded.BarChart, "Stats"), HOME(Icons.Rounded.ReceiptLong, "Transactions", "Payments"),
     ACCOUNTS(Icons.Rounded.Storage, "Accounts")
 }
 
@@ -214,27 +216,43 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     var askCopy by remember { mutableStateOf<Entry?>(null) }
     val refresh: suspend () -> Unit = { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) }; session.reload() }
 
+    val short = isShort()
+    val cramped = isCramped()
     if (settingsOpen) {
         SettingsPage(session, laptop, toast, onBack = { settingsOpen = false })
     } else Scaffold(
-        modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
+        // Without its title bar on screen, this would swallow every swipe up.
+        modifier = if (short) Modifier else Modifier.nestedScroll(bar.nestedScrollConnection),
         containerColor = Palette.Background,
         topBar = {
             AnimatedContent(Ui.selecting, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) }, label = "bar") { picking ->
                 if (picking) TopAppBar(
-                    title = { Text("${Ui.selected.size} selected") },
+                    title = { FitText("${Ui.selected.size} selected", "${Ui.selected.size}", align = Alignment.CenterStart) },
                     navigationIcon = { IconButton({ Ui.clearSelection() }) { Icon(Icons.Rounded.Close, "Stop selecting") } },
                     actions = {
                         TextButton({ haptic(HapticFeedbackType.SegmentTick); Ui.selectAll() }) { Text("All", color = Palette.Text) }
                         for (act in Ui.bulk) TextButton({ haptic(HapticFeedbackType.Confirm); val ids = Ui.selected.toList(); Ui.clearSelection(); act.run(ids) }) {
-                            Icon(act.icon, null, modifier = Modifier.size(18.dp), tint = Palette.Text); Spacer(Modifier.width(4.dp)); Text(act.label, color = Palette.Text)
+                            // The icon alone where the words would crowd out how many are selected.
+                            val wordy = LocalConfiguration.current.screenWidthDp >= 350 * LocalDensity.current.fontScale
+                            Icon(act.icon, if (wordy) null else act.label, modifier = Modifier.size(if (wordy) 18.dp else 22.dp), tint = Palette.Text)
+                            if (wordy) { Spacer(Modifier.width(4.dp)); Text(act.label, color = Palette.Text, maxLines = 1) }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.CardHigh,
                         titleContentColor = Palette.Text, navigationIconContentColor = Palette.Text, actionIconContentColor = Palette.Text),
                 )
+                // On its side the phone has no height for a title: the side rail names the page, so the country goes here.
+                else if (short) TopAppBar(
+                    title = { CountrySwitch(session.country, Modifier) { c -> runCatching { session.switchCountry(c) }.onFailure { toast(it.message ?: "Could not switch.") } } },
+                    actions = {
+                        SyncPill(Modifier.padding(end = 8.dp))
+                        Ui.actions?.invoke(this)
+                        TopChrome(onBell = { bellOpen = true }, onGear = { settingsOpen = true })
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.Background, scrolledContainerColor = Palette.Surface),
+                )
                 else MediumTopAppBar(
-                    title = { Text(tab.label) },
+                    title = { FitText(tab.label, tab.short, align = Alignment.CenterStart) },
                     actions = {
                         Ui.actions?.invoke(this)
                         TopChrome(onBell = { bellOpen = true }, onGear = { settingsOpen = true })
@@ -251,15 +269,21 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             }
         },
         bottomBar = {
+            if (!short) BoxWithConstraints {
+            val words = listOf(Tab.entries.map { it.label.uppercase() }, Tab.entries.map { it.short.uppercase() })
+            val style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+            val fit = rememberEqualFit(words, style, maxWidth - 16.dp, 16.dp)
             NavigationBar(containerColor = Palette.Deep, tonalElevation = 0.dp) {
                 for (t in Tab.entries) NavigationBarItem(t == tab, { if (t != tab) haptic(HapticFeedbackType.SegmentTick); go(t) },
                     { Icon(t.icon, t.label) },
                     // Material hides the icon from screen readers when a label shows, so the label carries the name.
-                    label = { Text(t.label.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = if (t == tab) FontWeight.Bold else FontWeight.SemiBold,
+                    label = { Text(words[fit.form][t.ordinal], style = style.scaled(fit.scale), fontWeight = if (t == tab) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1, softWrap = false,
                         modifier = Modifier.clearAndSetSemantics { contentDescription = t.label }) },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = Palette.CardHigh,
                         selectedIconColor = Palette.Platinum, unselectedIconColor = Palette.Muted,
                         selectedTextColor = Palette.Text, unselectedTextColor = Palette.Muted))
+            }
             }
         },
         floatingActionButton = {
@@ -267,13 +291,15 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 enter = scaleIn(spring(Spring.DampingRatioMediumBouncy)) + fadeIn(), exit = scaleOut() + fadeOut()) {
                 PopButton(onClick = { haptic(HapticFeedbackType.ContextClick); adding = true }, shape = MaterialTheme.shapes.large) {
                     Icon(Icons.Rounded.Add, "Add a payment")
-                    AnimatedVisibility(bar.state.collapsedFraction < 0.5f) { Row { Spacer(Modifier.width(8.dp)); Text("ADD", letterSpacing = 1.5.sp) } }
+                    AnimatedVisibility(!short && !cramped && bar.state.collapsedFraction < 0.5f) { Row { Spacer(Modifier.width(8.dp)); Text("ADD", letterSpacing = 1.5.sp) } }
                 }
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().background(Palette.Background)) {
-          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(padding).fillMaxSize().background(Palette.Background)) {
+        if (short) SideRail(tab) { if (it != tab) haptic(HapticFeedbackType.SegmentTick); go(it) }
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+          if (!short) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
               CountrySwitch(session.country, Modifier.weight(1f)) { c -> runCatching { session.switchCountry(c) }.onFailure { toast(it.message ?: "Could not switch.") } }
               SyncPill(Modifier.padding(end = 16.dp))
           }
@@ -302,6 +328,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 }
             }
           }
+        }
         }
     }
 
@@ -413,13 +440,25 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
 /** UK or India: each country's money is kept apart, in its own currency. */
 @Composable
 private fun CountrySwitch(country: Country, modifier: Modifier = Modifier, onChoose: (Country) -> Unit) {
-    Row(modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (c in Country.entries) FilterChip(selected = c == country, onClick = { onChoose(c) },
-            label = { Text(if (c == Country.UK) "UK · £" else "India · ₹") },
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Platinum, selectedLabelColor = Palette.OnPlatinum,
-                containerColor = Color.Transparent, labelColor = Palette.Muted),
-            border = FilterChipDefaults.filterChipBorder(true, c == country, borderColor = Palette.Edge, selectedBorderColor = Palette.EdgeBright))
+    ChoiceChips(Country.entries, country, listOf({ if (it == Country.UK) "UK · £" else "India · ₹" }, { if (it == Country.UK) "UK" else "India" },
+        { if (it == Country.UK) "£" else "₹" }), onChoose, modifier.padding(horizontal = if (isShort()) 0.dp else 16.dp, vertical = 6.dp),
+        MaterialTheme.typography.labelLarge)
+}
+
+/** The three pages down the side, for a phone held sideways. */
+@Composable
+private fun SideRail(tab: Tab, onGo: (Tab) -> Unit) {
+    val words = listOf(Tab.entries.map { it.label.uppercase() }, Tab.entries.map { it.short.uppercase() })
+    val style = MaterialTheme.typography.labelSmall
+    // The three names stand one above the other, so each has the rail's whole width.
+    val fit = rememberEqualFit(words, style, 80.dp * Tab.entries.size, 6.dp)
+    NavigationRail(containerColor = Palette.Deep, windowInsets = WindowInsets(0)) {
+        for (t in Tab.entries) NavigationRailItem(t == tab, { onGo(t) }, { Icon(t.icon, t.label) },
+            label = { Text(words[fit.form][t.ordinal], style = style.scaled(fit.scale), maxLines = 1, softWrap = false,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = t.label }) },
+            colors = NavigationRailItemDefaults.colors(indicatorColor = Palette.CardHigh,
+                selectedIconColor = Palette.Platinum, unselectedIconColor = Palette.Muted,
+                selectedTextColor = Palette.Text, unselectedTextColor = Palette.Muted))
     }
 }
 

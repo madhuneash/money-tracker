@@ -67,42 +67,39 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
         payee = name
         usual[name]?.takeIf { it in choices }?.let { category = it; error = "" }
     }
-    Column(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding()) {
-        Box(Modifier.fillMaxWidth(), Alignment.Center) { androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Palette.Muted) }
+    // On a phone held sideways the keypad stands beside the form.
+    val short = isShort()
+    val cramped = isCramped()
+    val form: @Composable ColumnScope.() -> Unit = {
+        if (!short && !cramped) Box(Modifier.fillMaxWidth(), Alignment.Center) { androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Palette.Muted) }
         TopBar("Transaction", left = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } })
         // Money out or money in, as a two-way switch.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).silverCard(Palette.Card, Palette.Edge, RoundedCornerShape(50)).padding(4.dp)) {
-            for ((label, isIncome) in listOf("Debit" to false, "Credit" to true)) {
-                val on = income == isIncome
-                val bg by animateColorAsState(if (on) Palette.Platinum else Color.Transparent, label = "tab")
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(50)).background(bg)
-                    .clickable { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); income = isIncome; category = "" }
-                    .padding(vertical = 10.dp), Alignment.Center) {
-                    Text(label, color = if (on) Palette.OnPlatinum else Palette.Muted, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
+        Segments(listOf(false, true), income, listOf({ if (it) "Credit" else "Debit" }),
+            { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); income = it; category = "" }, Modifier.padding(horizontal = 16.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            Field("Select date") {
+            val dateField: @Composable () -> Unit = { Field("Select date") {
                 Row(Modifier.clickable { picking = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(16.dp), tint = Palette.Muted)
-                    Spacer(Modifier.width(6.dp)); Text(date.format(PICKED))
+                    Spacer(Modifier.width(6.dp)); FitText(date.format(PICKED), date.format(PICKED).substringBefore(" ("), align = Alignment.CenterStart)
                 }
-            }
+            } }
+            // On a small screen the amount goes first, or the keypad would hide what it types.
+            if (!cramped) dateField()
             Field(if (income) "Amount credited (${Money.symbol})" else "Amount debited (${Money.symbol})") {
-                Text(Money.symbol + expression.ifEmpty { "0" }, style = MaterialTheme.typography.displaySmall)
+                FitText(Money.symbol + expression.ifEmpty { "0" }, style = MaterialTheme.typography.displaySmall, align = Alignment.CenterStart)
                 if (value != null && expression.any { it in "+-×÷" }) Text("= " + Money.format(value), color = Palette.Platinum, style = MaterialTheme.typography.titleMedium)
             }
+            if (cramped) dateField()
             Field("Category") {
                 // Money in is income or a transfer; money out can go in any category, or a new one made here.
                 if (income) ChipFlow(Modifier.padding(top = 2.dp)) {
-                    for (c in choices) FilterChip(category == c, { category = c }, { Text(c, style = MaterialTheme.typography.labelMedium) },
+                    for (c in choices) FilterChip(category == c, { category = c }, { ChipText(c) },
                         leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
                 } else CategoryPicker(choices, parents, category, { category = it; error = "" }, onNewCategory)
             }
             Field("Account") {
                 ChipFlow(Modifier.padding(top = 2.dp)) {
-                    for (a in (listOf("Cash") + accounts).distinct()) FilterChip(account == a, { account = a }, { Text(a, style = MaterialTheme.typography.labelMedium) })
+                    for (a in (listOf("Cash") + accounts).distinct()) FilterChip(account == a, { account = a }, { ChipText(a) })
                 }
             }
             Field("Payee or shop") {
@@ -126,7 +123,9 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
             Field("Notes") { Plain(note, { note = it.take(200) }, "Optional", modifier = Modifier.focusRequester(notesFocus)) }
             if (error.isNotEmpty()) Text(error, color = Palette.Red, modifier = Modifier.padding(vertical = 6.dp))
         }
-        Keypad(
+    }
+    val keys: @Composable (Modifier) -> Unit = { place ->
+        Keypad(place,
             onKey = { k -> error = ""; expression = Calculator.press(expression, k) },
             onReset = { expression = "" },
             onDone = {
@@ -137,6 +136,13 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                     else -> onSave(date, account, payee.trim(), if (income) pence else -pence, category, note.trim())
                 }
             })
+    }
+    if (short) Row(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).fillMaxHeight()) { form() }
+        keys(Modifier.weight(0.8f))
+    } else Column(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding()) {
+        form()
+        keys(Modifier)
     }
     if (picking) {
         val state = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
@@ -159,7 +165,7 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
 fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chosen: String, onPick: (String) -> Unit,
                    onCreate: (String, String?) -> String?) {
     val groups = remember(categories, parents) { Categories.grouped(categories, parents) }
-    @Composable fun chip(c: String) = FilterChip(chosen == c, { onPick(c) }, { Text(c, style = MaterialTheme.typography.labelMedium) },
+    @Composable fun chip(c: String) = FilterChip(chosen == c, { onPick(c) }, { ChipText(c) },
         leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
     ChipFlow(Modifier.padding(top = 2.dp)) {
         for ((c, _) in groups) chip(c)
@@ -224,17 +230,20 @@ private fun Plain(value: String, onChange: (String) -> Unit, hint: String, modif
 }
 
 @Composable
-private fun Keypad(onKey: (String) -> Unit, onReset: () -> Unit, onDone: () -> Unit) {
+private fun Keypad(modifier: Modifier, onKey: (String) -> Unit, onReset: () -> Unit, onDone: () -> Unit) {
     val rows = listOf(listOf("7", "8", "9", "÷"), listOf("4", "5", "6", "×"), listOf("1", "2", "3", "-"), listOf(".", "0", "⌫", "+"))
     val haptic = rememberHaptic()
-    Column(Modifier.background(Palette.Deep).padding(horizontal = 13.dp, vertical = 6.dp)) {
+    // Shorter keys on a short screen, so the form above keeps some room.
+    val tall = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val key = if (isShort()) ((tall - 130) / 4).coerceIn(36, 52).dp else if (isCramped()) 42.dp else 52.dp
+    Column(modifier.background(Palette.Deep).padding(horizontal = 13.dp, vertical = 6.dp)) {
         for (row in rows) Row {
             for (k in row) {
                 val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val pressed by source.collectIsPressedAsState()
                 val squeeze by animateFloatAsState(if (pressed) 0.92f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh), label = "key")
                 val op = k in listOf("+", "-", "×", "÷", "⌫")
-                Box(Modifier.weight(1f).height(52.dp).padding(3.dp).scale(squeeze)
+                Box(Modifier.weight(1f).height(key).padding(3.dp).scale(squeeze)
                     .silverCard(if (pressed) Palette.Card else Palette.CardHigh, if (pressed) Palette.EdgeBright else Palette.Edge, RoundedCornerShape(14.dp))
                     .clickable(source, indication = null) { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onKey(k) },
                     Alignment.Center) {
@@ -244,8 +253,8 @@ private fun Keypad(onKey: (String) -> Unit, onReset: () -> Unit, onDone: () -> U
             }
         }
         Row(Modifier.padding(start = 3.dp, end = 3.dp, top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PopButton(onClick = onReset, danger = true, modifier = Modifier.weight(1f)) { Text("Reset") }
-            PopButton(onClick = onDone, modifier = Modifier.weight(2f)) { Text("Save") }
+            PopButton(onClick = onReset, danger = true, modifier = Modifier.weight(1f)) { ButtonText("Reset") }
+            PopButton(onClick = onDone, modifier = Modifier.weight(2f)) { ButtonText("Save") }
         }
     }
 }

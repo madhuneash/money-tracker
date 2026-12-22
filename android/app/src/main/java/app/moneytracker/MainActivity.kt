@@ -13,6 +13,7 @@ import androidx.fragment.app.FragmentActivity
 import app.moneytracker.ui.LockScreen
 import app.moneytracker.ui.MainScreen
 import app.moneytracker.ui.MoneyTheme
+import app.moneytracker.ui.PageWidth
 import app.moneytracker.ui.GiftCardsPanel
 import app.moneytracker.ui.laptop.LaptopCard
 import app.moneytracker.ui.laptop.syncWithLaptop
@@ -33,14 +34,14 @@ class MainActivity : FragmentActivity() {
         app.moneytracker.ui.Privacy.load(this)
         val session = (application as MoneyTrackerApp).session
         setContent {
-            MoneyTheme {
+            MoneyTheme { PageWidth {
                 AnimatedContent(session.unlocked, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "lock") { open ->
                     if (open) MainScreen(session, gifts = { GiftCardsPanel(session) { syncWithLaptop(session, quiet = false) } },
                         laptop = { LaptopCard(session) },
                         autoSync = { syncWithLaptop(session, quiet = true) })
                     else LockScreen(session)
                 }
-            }
+            } }
         }
     }
 }

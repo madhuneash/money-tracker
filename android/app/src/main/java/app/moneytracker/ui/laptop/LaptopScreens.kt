@@ -125,7 +125,7 @@ fun LaptopCard(session: Session) {
             Text("Syncs by itself when you unlock the app and the laptop's phone link is running. " +
                 session.main?.setting("laptop.lastSync")?.let { "Last sync: ${it.replace('T', ' ')}." }.orEmpty(),
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 PopButton(onClick = { run { status = syncWithLaptop(session, quiet = false) ?: "" } }, enabled = !busy) { Text("Sync now") }
                 GhostButton(onClick = { run { withContext(Dispatchers.IO) { session.link()!!.hello() }; status = "The laptop answered." } }, enabled = !busy) { Text("Test") }
                 TextButton(onClick = {

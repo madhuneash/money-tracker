@@ -64,6 +64,8 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 
 ## Using the app
 
+- **Any screen:** the app fits small and large phones, tablets, a phone on its side, and Android's larger text sizes.
+  Where a button is tight it uses a shorter word (**Recurring** becomes **Repeat**).
 - **Getting about:** swipe sideways, or use the bar at the bottom, for Stats, Transactions and Accounts. Settings is
   behind the gear at the top.
 - **PIN:** the app opens on the last digit, with no OK to press. Only choosing a new PIN needs a button.

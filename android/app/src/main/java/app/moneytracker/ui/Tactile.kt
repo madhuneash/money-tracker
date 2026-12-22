@@ -71,7 +71,7 @@ fun PopButton(
                 .clip(shape).background(face)
                 .then(if (!danger) Modifier.border(1.dp, Color.White.copy(alpha = if (SchemeIsDark) 0.5f else 0.15f), shape) else Modifier)
                 .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-                .defaultMinSize(minHeight = 48.dp).padding(horizontal = 22.dp, vertical = 12.dp),
+                .defaultMinSize(minHeight = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {
             CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink,
@@ -95,7 +95,7 @@ fun GhostButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boo
             .background(if (pressed) Palette.CardHigh else Color.Transparent)
             .border(1.dp, Palette.EdgeBright.copy(alpha = 0.6f), PopShape)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 48.dp).padding(horizontal = 18.dp, vertical = 12.dp),
+            .defaultMinSize(minHeight = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Palette.Text,
@@ -121,7 +121,7 @@ fun TextLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, e
     Row(modifier.alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .defaultMinSize(minHeight = minHeight), verticalAlignment = Alignment.CenterVertically) {
         icon?.let { Icon(it, null, Modifier.size(16.dp), tint = color); Spacer(Modifier.width(6.dp)) }
-        Text(text, color = color, style = MaterialTheme.typography.labelLarge)
+        FitText(text, color = color, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
         trailing?.let { Icon(it, null, Modifier.size(20.dp), tint = color) }
     }
 }
@@ -216,7 +216,7 @@ fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
         .padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(dot))
         Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelSmall, letterSpacing = 0.8.sp, color = Palette.Text)
+        Text(text, style = MaterialTheme.typography.labelSmall, letterSpacing = 0.8.sp, color = Palette.Text, maxLines = 1, softWrap = false)
     }
 }
 

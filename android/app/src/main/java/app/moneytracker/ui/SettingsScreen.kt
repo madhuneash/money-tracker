@@ -71,12 +71,8 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
             SectionCard {
                 Text("Light or dark", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(10.dp))
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    val modes = listOf("system" to "Phone", "light" to "Light", "dark" to "Dark")
-                    modes.forEachIndexed { i, (key, name) ->
-                        SegmentedButton(Look.mode == key, { Look.setMode(activity, key) }, SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(name) }
-                    }
-                }
+                val modes = mapOf("system" to "Phone", "light" to "Light", "dark" to "Dark")
+                Segments(modes.keys.toList(), Look.mode, listOf({ modes.getValue(it) }), { Look.setMode(activity, it) })
                 if (Look.wallpaperAvailable) {
                     HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -7,6 +7,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -216,17 +218,19 @@ fun LockScreen(session: Session) {
             message = "Not that PIN. Keep typing if yours is longer, or delete to try again."
         }
     }
-    Column(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Surface, Palette.Background)))
-            .systemBarsPadding().padding(horizontal = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.weight(0.6f))
-        Box(Modifier.size(64.dp).silverCard(Palette.CardHigh, Palette.EdgeBright.copy(alpha = 0.5f), CircleShape), Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Surface, Palette.Background)))
+        .systemBarsPadding().padding(horizontal = 28.dp)) {
+    // On its side the phone has the pad beside the words; on a small one the keys shrink and the padlock goes.
+    val short = isShort()
+    val small = maxHeight < 640.dp
+    val height = maxHeight
+    val keySize = (if (short) (height - 36.dp - 72.dp) / 4 else (height - (if (small) 316.dp else 398.dp)) / 4).coerceIn(44.dp, 72.dp)
+    val words: @Composable ColumnScope.() -> Unit = {
+        if (!small) Box(Modifier.size(64.dp).silverCard(Palette.CardHigh, Palette.EdgeBright.copy(alpha = 0.5f), CircleShape), Alignment.Center) {
             Icon(Icons.Rounded.Lock, null, tint = Palette.Platinum, modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(18.dp))
-        MicroHeader(if (firstRun) "Welcome to Money Tracker" else "Welcome back")
+        FitText(if (firstRun) "WELCOME TO MONEY TRACKER" else "WELCOME BACK", color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.height(6.dp))
         Text(
             when {
@@ -242,20 +246,26 @@ fun LockScreen(session: Session) {
             else "Your data is encrypted and stays on this phone.",
             color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(26.dp))
-        Row(Modifier.graphicsLayer { translationX = shake.value.dp.toPx() }, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            repeat(maxOf(if (length > 0) length else 6, pin.length)) { i ->
+        Spacer(Modifier.height(if (small) 14.dp else 26.dp))
+        BoxWithConstraints {
+        // A long PIN's dots stand closer together, so all of them show.
+        val dots = maxOf(if (length > 0) length else 6, pin.length)
+        val room = (maxWidth / dots).coerceAtMost(36.dp)
+        val halo = room.coerceAtMost(22.dp)
+        Row(Modifier.graphicsLayer { translationX = shake.value.dp.toPx() }) {
+            repeat(dots) { i ->
                 val filled = i < pin.length
                 val scale by animateFloatAsState(if (filled) 1f else 0.72f, spring(Spring.DampingRatioMediumBouncy), label = "dot")
                 val glow by animateFloatAsState(if (filled) 1f else 0f, tween(180), label = "glow")
-                Box(Modifier.size(22.dp), Alignment.Center) {
+                Box(Modifier.width(room).height(22.dp), Alignment.Center) {
                     // A soft silver glow behind each filled dot.
-                    Box(Modifier.size(22.dp).graphicsLayer { alpha = glow * 0.35f; scaleX = 0.6f + glow * 0.4f; scaleY = 0.6f + glow * 0.4f }
+                    Box(Modifier.size(halo).graphicsLayer { alpha = glow * 0.35f; scaleX = 0.6f + glow * 0.4f; scaleY = 0.6f + glow * 0.4f }
                         .clip(CircleShape).background(Palette.Platinum))
-                    Box(Modifier.size(14.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+                    Box(Modifier.size(halo * 0.64f).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
                         .background(if (filled) Palette.Platinum else Palette.CardHigh).border(1.dp, if (filled) Palette.EdgeBright else Palette.Edge, CircleShape))
                 }
             }
+        }
         }
         Spacer(Modifier.height(14.dp))
         Text(
@@ -273,9 +283,10 @@ fun LockScreen(session: Session) {
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
             else TextButton(onClick = { confirmErase = true }) { Text("Erase and start again", color = Palette.Red) }
         }
-        Spacer(Modifier.weight(0.3f))
-        val fingerprint = !firstRun && vault.biometricEnabled && biometricsAvailable(activity)
-        PinPad(
+    }
+    val fingerprint = !firstRun && vault.biometricEnabled && biometricsAvailable(activity)
+    val pad: @Composable ColumnScope.() -> Unit = {
+        PinPad(keySize,
             enabled = !busy && !locked,
             fingerprint = fingerprint,
             onDigit = { if (pin.length < 12 && (length == 0 || pin.length < length)) { haptic(HapticFeedbackType.TextHandleMove); pin += it; message = "" } },
@@ -284,15 +295,27 @@ fun LockScreen(session: Session) {
         )
         Spacer(Modifier.height(16.dp))
         // Only while choosing a new PIN: the app cannot know when you have finished picking one.
-        if (firstRun && firstPin == null) PopButton(onClick = ::submit, enabled = !busy && pin.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Next") }
+        if (firstRun && firstPin == null) PopButton(onClick = ::submit, enabled = !busy && pin.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { ButtonText("Next") }
         if (fingerprint) {
             GhostButton(onClick = ::biometricUnlock, enabled = !busy && !locked, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Fingerprint, null)
                 Spacer(Modifier.width(8.dp))
-                Text("Unlock with fingerprint or face")
+                ButtonText("Unlock with fingerprint or face", "Use fingerprint or face", "Fingerprint")
             }
         }
+    }
+    if (short) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { words() }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { pad() }
+    }
+    // Large text can still need more than the screen: then it scrolls.
+    else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.weight(0.6f))
+        words()
+        Spacer(Modifier.weight(0.3f))
+        pad()
         Spacer(Modifier.height(20.dp))
+    }
     }
     if (confirmErase) FormSheet(onDismissRequest = { confirmErase = false },
         title = { Text("Erase everything on this phone?") },
@@ -318,17 +341,17 @@ fun describe(t: Throwable): String {
 
 /** Round keys that press in, each with a tick. The bottom-right key is the fingerprint, or nothing. */
 @Composable
-private fun PinPad(enabled: Boolean, fingerprint: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onFingerprint: () -> Unit) {
+private fun PinPad(size: androidx.compose.ui.unit.Dp, enabled: Boolean, fingerprint: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onFingerprint: () -> Unit) {
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "corner"))
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         for (row in rows) Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             for (key in row) {
-                if (key == "corner" && !fingerprint) { Spacer(Modifier.size(72.dp)); continue }
+                if (key == "corner" && !fingerprint) { Spacer(Modifier.size(size)); continue }
                 val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val pressed by source.collectIsPressedAsState()
                 val squeeze by animateFloatAsState(if (pressed) 0.92f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh), label = "key")
                 Box(
-                    Modifier.size(72.dp).graphicsLayer { scaleX = squeeze; scaleY = squeeze }
+                    Modifier.size(size).graphicsLayer { scaleX = squeeze; scaleY = squeeze }
                         .silverCard(if (pressed) Palette.Card else Palette.CardHigh,
                             if (pressed) Palette.EdgeBright else Palette.Edge, CircleShape)
                         .clickable(source, indication = null, enabled = enabled) {

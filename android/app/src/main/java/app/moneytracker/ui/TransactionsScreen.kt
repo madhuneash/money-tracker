@@ -75,7 +75,9 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     var refreshing by remember { mutableStateOf(false) }
     val inPeriod = remember(matching, period) { Ledger.within(matching, period.from, period.to) }
 
-    Column(Modifier.fillMaxSize()) {
+    // On a phone held sideways the period and filters stand beside the list, which would have no height under them.
+    val short = isShort()
+    val controls: @Composable () -> Unit = {
         // Search and the calendar sit in the top bar while this tab is open.
         BarActions {
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, "Search") }
@@ -104,11 +106,12 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
             SummaryStrip(Ledger.totals(inPeriod), balance)
         }
         FilterRow(filter) { filter = it }
-
+    }
+    val list: @Composable (Modifier) -> Unit = { place ->
         AnimatedContent(period, transitionSpec = {
             val sign = if (initialState.mode != targetState.mode) 0 else direction
             (slideInHorizontally(tween(260)) { it / 4 * sign } + fadeIn(tween(260))) togetherWith fadeOut(tween(120))
-        }, label = "list", modifier = Modifier.weight(1f)) { p ->
+        }, label = "list", modifier = place) { p ->
             val list = Ledger.within(matching, p.from, p.to).filter { it.id !in Ui.hidden }
             when {
                 entries.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
@@ -129,6 +132,10 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
             }
         }
     }
+    if (short) Row(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(0.9f).fillMaxHeight().verticalScroll(rememberScrollState())) { controls() }
+        list(Modifier.weight(1f).fillMaxHeight())
+    } else HeadAndList({ Column { controls() } }, list)
 }
 
 @Composable
@@ -143,12 +150,11 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
             // The day stays at the top while its payments scroll under it.
             if (showDayHeads) stickyHeader(key = "h$day") {
                 val t = Ledger.totals(items)
-                Row(Modifier.fillMaxWidth().background(Palette.Background).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    MicroHeader(Quick.dayLabel(day, today), Modifier.weight(1f))
-                    if (t.income > 0) Text(Money.format(t.income, true), color = Palette.Green, style = MaterialTheme.typography.labelMedium)
+                EdgeRow(Modifier.background(Palette.Background).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+                    MicroHeader(Quick.dayLabel(day, today))
+                    Row { if (t.income > 0) Text(Money.format(t.income, true), color = Palette.Green, style = MaterialTheme.typography.labelMedium)
                     if (t.income > 0 && t.outcome != 0L) Spacer(Modifier.width(10.dp))
-                    if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Muted, style = MaterialTheme.typography.labelMedium)
+                    if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Muted, style = MaterialTheme.typography.labelMedium) }
                 }
             }
             // Long-press a payment to pick it, then more, for sharing or deleting together. Swipe right
@@ -168,19 +174,16 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
 }
 
 /** Which payments the list shows: all, money out, money in, or the ones that come round every month. */
-private enum class Filter(val label: String) { ALL("ALL"), DEBITS("DEBITS"), CREDITS("CREDITS"), REGULAR("RECURRING") }
+private enum class Filter(val label: String, val short: String, val shortest: String) {
+    ALL("ALL", "ALL", "ALL"), DEBITS("DEBITS", "DEBITS", "OUT"), CREDITS("CREDITS", "CREDITS", "IN"), REGULAR("RECURRING", "REPEAT", "REPEAT")
+}
 
 @Composable
 private fun FilterRow(chosen: Filter, onPick: (Filter) -> Unit) {
     val haptic = rememberHaptic()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (f in Filter.entries) FilterChip(f == chosen, { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onPick(f) },
-            label = { Text(f.label, style = MaterialTheme.typography.labelSmall) },
-            shape = RoundedCornerShape(50),
-            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Platinum, selectedLabelColor = Palette.OnPlatinum,
-                containerColor = androidx.compose.ui.graphics.Color.Transparent, labelColor = Palette.Muted),
-            border = FilterChipDefaults.filterChipBorder(true, f == chosen, borderColor = Palette.Edge, selectedBorderColor = Palette.EdgeBright))
-    }
+    ChoiceChips(Filter.entries, chosen, listOf({ it.label }, { it.short }, { it.shortest }),
+        { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onPick(it) },
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
 }
 
 /** The year, month by month, each split into numbered stretches as in the design. */
@@ -233,12 +236,15 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
     val blank = month.atDay(1).dayOfWeek.value - 1
     val weeks = (blank + month.lengthOfMonth() + 6) / 7
     BoxWithConstraints(Modifier.fillMaxSize()) {
+    val wide = maxWidth
     // Every week fits on the screen where it can; on a short screen the month scrolls instead.
-    val square = ((maxHeight - 46.dp) / weeks).coerceIn(50.dp, 64.dp)
+    val square = ((maxHeight - 46.dp) / weeks).coerceIn(textColumn(50.dp), 88.dp)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        val names = listOf(TextStyle.SHORT, TextStyle.NARROW).map { long -> DayOfWeek.entries.map { it.getDisplayName(long, Locale.UK) } }
+        val fit = rememberEqualFit(names, MaterialTheme.typography.bodySmall, wide - 28.dp, 4.dp)
         Row {
-            for (d in DayOfWeek.entries) Text(d.getDisplayName(TextStyle.SHORT, Locale.UK), color = Palette.Muted,
-                style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            for (d in names[fit.form]) Text(d, color = Palette.Muted, maxLines = 1, softWrap = false,
+                style = MaterialTheme.typography.bodySmall.scaled(fit.scale), textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(6.dp))
         for (week in 0 until weeks) Row(Modifier.fillMaxWidth()) {
@@ -257,11 +263,11 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
                             Text("$n", style = MaterialTheme.typography.labelMedium, color = if (t == null && date != today) Palette.Muted else Palette.Text,
                                 modifier = Modifier.align(Alignment.TopCenter))
                             // How many payments, when more than one, so a busy day stands out.
-                            if (t != null && t.count > 1) Text("${t.count}", style = Tiny, color = Palette.Muted,
+                            if (t != null && t.count > 1 && fit.form == 0) Text("${t.count}", style = Tiny, color = Palette.Muted,
                                 modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp))
                             Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (t != null && t.moneyIn > 0) Text(short(t.moneyIn), color = Palette.Green, style = Tiny, maxLines = 1)
-                                if (t != null && t.moneyOut > 0) Text(short(-t.moneyOut), color = Palette.Red, style = Tiny, maxLines = 1)
+                                if (t != null && t.moneyIn > 0) FitText(short(t.moneyIn), brief(t.moneyIn), color = Palette.Green, style = Tiny)
+                                if (t != null && t.moneyOut > 0) FitText(short(-t.moneyOut), brief(-t.moneyOut), color = Palette.Red, style = Tiny)
                             }
                         }
                     }
@@ -275,6 +281,14 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
 /** Whole pounds or rupees, to fit a calendar square. */
 private fun short(pence: Long): String =
     if (Money.hidden) Money.DOTS.take(3) else app.moneytracker.core.Money.country.short(pence)
+
+/** Thousands as "£12.8k", for a square too narrow for the whole amount. */
+private fun brief(pence: Long): String {
+    val whole = kotlin.math.abs(pence) / 100
+    if (Money.hidden || whole < 1000) return short(pence)
+    val k = if (whole < 100_000) String.format(Locale.UK, "%.1f", whole / 100 / 10.0).removeSuffix(".0") else "${whole / 1000}"
+    return (if (pence < 0) "-" else "") + Money.symbol + k + "k"
+}
 
 val PeriodSaver = androidx.compose.runtime.saveable.Saver<MutableState<Period>, String>(
     save = { "${it.value.mode}|${it.value.anchor}" },

@@ -44,10 +44,10 @@ private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.UK)
 
 /** Counts up or down to a new figure, so changes are easy to follow. */
 @Composable
-fun AnimatedMoney(pence: Long, color: Color, size: Int = 16, sign: Boolean = false, modifier: Modifier = Modifier) {
+fun AnimatedMoney(pence: Long, color: Color, size: Float = 16f, sign: Boolean = false, modifier: Modifier = Modifier) {
     val shown by animateFloatAsState(pence.toFloat(), tween(550, easing = FastOutSlowInEasing), label = "money")
     Text(Money.format(shown.toLong(), sign), color = color, fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Bold,
-        maxLines = 1, modifier = modifier)
+        maxLines = 1, softWrap = false, modifier = modifier)
 }
 
 @Composable
@@ -75,7 +75,7 @@ fun PeriodHeader(period: Period, onStep: (Long) -> Unit, canGoBack: Boolean = tr
             modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) { (s, b) ->
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(s, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                Text(b, style = MaterialTheme.typography.headlineSmall, maxLines = 1)
+                FitText(b, style = MaterialTheme.typography.headlineSmall)
             }
         }
         IconButton(onClick = { onStep(1) }, enabled = canGoOn) { Icon(Icons.Rounded.ChevronRight, "Later", tint = if (canGoOn) Palette.AccentLight else Palette.Edge) }
@@ -83,35 +83,48 @@ fun PeriodHeader(period: Period, onStep: (Long) -> Unit, canGoBack: Boolean = tr
 }
 
 @Composable
-fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier, short: ((T) -> String)? = null) {
+    val style = MaterialTheme.typography.bodyMedium
+    val words = listOfNotNull(options.map(label), short?.let { options.map(it) })
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    val fit = rememberEqualFit(words, style, maxWidth, 12.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (o in options) {
             val chosen = o == selected
             val bg by animateColorAsState(if (chosen) Palette.CardHigh else Color.Transparent, label = "pill")
-            Text(label(o), color = if (chosen) MaterialTheme.colorScheme.onSecondaryContainer else Palette.Muted, style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(bg).clickable { onSelect(o) }.padding(vertical = 8.dp))
+            val shown = words[fit.form][options.indexOf(o)]
+            Text(shown, color = if (chosen) MaterialTheme.colorScheme.onSecondaryContainer else Palette.Muted, style = style.scaled(fit.scale),
+                maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(bg).clickable(role = androidx.compose.ui.semantics.Role.Tab) { onSelect(o) }
+                    .spoken(shown, label(o)).padding(vertical = 8.dp))
         }
+    }
     }
 }
 
 /** Credits (money in) and debits (money out) in the period, and the balance in the accounts at its end. */
 @Composable
 fun SummaryStrip(t: Totals, balance: Long) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).moneyCard().height(IntrinsicSize.Min)) {
-        Cell("CREDITS", t.income, Palette.Green, Modifier.weight(1f))
-        Cell("DEBITS", -t.outcome, Palette.Red, Modifier.weight(1f))
-        Cell("BALANCE", balance, if (balance < 0) Palette.Red else Palette.Text,
-            Modifier.weight(1f).background(Palette.Platinum.copy(alpha = 0.08f)))
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+        // The three amounts, and the three names, are each one size: the size at which the longest fits.
+        val amounts = listOf(t.income, -t.outcome, balance).map { Money.format(it) }
+        val money = rememberEqualFit(listOf(amounts), MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxWidth, 12.dp).scale
+        val names = rememberEqualFit(listOf(listOf("CREDITS", "DEBITS", "BALANCE")), MaterialTheme.typography.labelSmall, maxWidth, 12.dp).scale
+        Row(Modifier.fillMaxWidth().moneyCard().height(IntrinsicSize.Min)) {
+            Cell("CREDITS", t.income, Palette.Green, money, names, Modifier.weight(1f))
+            Cell("DEBITS", -t.outcome, Palette.Red, money, names, Modifier.weight(1f))
+            Cell("BALANCE", balance, if (balance < 0) Palette.Red else Palette.Text, money, names,
+                Modifier.weight(1f).fillMaxHeight().background(Palette.Platinum.copy(alpha = 0.08f)))
+        }
     }
 }
 
 @Composable
-private fun Cell(label: String, pence: Long, color: Color, modifier: Modifier) {
+private fun Cell(label: String, pence: Long, color: Color, money: Float, name: Float, modifier: Modifier) {
     Column(modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
+        Text(label, color = Palette.Muted, style = MaterialTheme.typography.labelSmall.scaled(name), maxLines = 1, softWrap = false)
         Spacer(Modifier.height(2.dp))
-        AnimatedMoney(pence, color, 16)
+        AnimatedMoney(pence, color, 16f * money)
     }
 }
 
@@ -233,7 +246,7 @@ fun TypingSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize().clickable(nobody, null, onClick = onDismiss).imePadding(), contentAlignment = Alignment.BottomCenter) {
             androidx.compose.material3.Surface(color = Palette.Surface,
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).wrapContentHeight(Alignment.Bottom)
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(0.92f).wrapContentHeight(Alignment.Bottom)
                     .offset { androidx.compose.ui.unit.IntOffset(0, pulled.toInt()) }
                     .nestedScroll(pull)
                     .clickable(nobody, null) {}) {

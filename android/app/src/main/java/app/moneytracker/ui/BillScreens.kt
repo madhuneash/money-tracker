@@ -97,9 +97,9 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
                 Text(Money.format(c.pence), color = if (-c.pence == bill.draft.due) Palette.Green else Palette.Text,
                     style = MaterialTheme.typography.bodySmall)
             }
-            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EdgeRow(Modifier.padding(top = 14.dp)) {
                 PopButton(onClick = { chosen?.let { onSave(it, items.filter { i -> i.name.isNotBlank() }) } },
-                    enabled = chosen != null && items.any { it.name.isNotBlank() }) { Text("Save to this payment") }
+                    enabled = chosen != null && items.any { it.name.isNotBlank() }) { ButtonText("Save to this payment", "Save to payment") }
                 TextButton(onClick = onDelete) { Text("Delete bill", color = Palette.Red) }
             }
         }
@@ -165,7 +165,7 @@ fun ItemsList(items: List<BillItem>, onRemove: () -> Unit, onSave: (List<BillIte
         Spacer(Modifier.width(12.dp))
         Text(Money.format(i.pence), style = MaterialTheme.typography.bodyMedium)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+    EdgeRow {
         TextLink("Edit items", onClick = { editing = true }, icon = Icons.Rounded.Edit)
         TextLink("Remove these items", onRemove, color = Palette.Muted)
     }
