@@ -1,5 +1,7 @@
 package app.moneytracker.core
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.LocalDate
@@ -47,7 +49,15 @@ object Money {
         }
     }
 
-    fun format(pence: Long, sign: Boolean = false): String {
+    /**
+     * Privacy: while on, every amount on screen shows as dots. It is snapshot state, so screens that show an
+     * amount redraw by themselves when it changes. Text that leaves the app (sharing) passes reveal = true.
+     */
+    var hidden by androidx.compose.runtime.mutableStateOf(false)
+    const val DOTS = "••••••"
+
+    fun format(pence: Long, sign: Boolean = false, reveal: Boolean = false): String {
+        if (hidden && !reveal) return country.symbol + DOTS
         val text = country.format(pence)
         return when {
             pence < 0 -> "-$text"

@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -35,7 +37,8 @@ private val DM = DateTimeFormatter.ofPattern("dd/MM", Locale.UK)
 @Composable
 fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: () -> Unit, itemized: Set<String> = emptySet(),
                        openings: List<app.moneytracker.core.Opening> = emptyList(),
-                       onDelete: (List<String>) -> Unit = {}, onShare: (List<String>) -> Unit = {}, onAdd: () -> Unit = {}) {
+                       onDelete: (List<String>) -> Unit = {}, onShare: (List<String>) -> Unit = {}, onAdd: () -> Unit = {},
+                       onDuplicate: (Entry) -> Unit = {}, onCategory: (Entry) -> Unit = {}, onRefresh: suspend () -> Unit = {}) {
     var period by rememberSaveable(saver = PeriodSaver) { mutableStateOf(Period(Mode.DAY, Ledger.lastActiveDay(entries, LocalDate.now()))) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -44,10 +47,21 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     var beforeCalendar by rememberSaveable { mutableStateOf(Mode.DAY) }
     val step: (Long) -> Unit = { by -> direction = by.toInt(); period = period.step(by) }
 
-    val matching = remember(entries, query) {
-        if (query.isBlank()) entries
-        else entries.filter { (it.description + " " + it.category + " " + it.account + " " + it.note).contains(query, ignoreCase = true) }
+    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
+    val regular = remember(entries) { Quick.regularPayees(entries) }
+    val matching = remember(entries, query, filter, regular) {
+        entries.filter { e ->
+            (query.isBlank() || (e.description + " " + e.category + " " + e.account + " " + e.note).contains(query, ignoreCase = true)) &&
+                when (filter) {
+                    Filter.ALL -> true
+                    Filter.DEBITS -> e.pence < 0
+                    Filter.CREDITS -> e.pence > 0
+                    Filter.REGULAR -> Quick.payeeKey(e.description) in regular
+                }
+        }
     }
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
     val inPeriod = remember(matching, period) { Ledger.within(matching, period.from, period.to) }
 
     Column(Modifier.fillMaxSize()) {
@@ -68,18 +82,22 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = androidx.compose.foundation.shape.CircleShape,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
-        PeriodHeader(period, step)
-        Pills(Mode.entries - Mode.CALENDAR, period.mode, { it.label },
-            { period = period.copy(mode = it) })
-        // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
-        val balanceDay = minOf(period.to, maxOf(LocalDate.now(), entries.maxOfOrNull { it.date } ?: LocalDate.now()))
-        val balance = remember(entries, openings, balanceDay) { Ledger.balanceAt(entries, balanceDay, openings) }
-        SummaryStrip(Ledger.totals(inPeriod), balance)
+        // The header swipes between periods; the rows below swipe on their own.
+        Column(Modifier.swipeToStep(step)) {
+            PeriodHeader(period, step)
+            Pills(Mode.entries - Mode.CALENDAR, period.mode, { it.label },
+                { period = period.copy(mode = it) })
+            // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
+            val balanceDay = minOf(period.to, maxOf(LocalDate.now(), entries.maxOfOrNull { it.date } ?: LocalDate.now()))
+            val balance = remember(entries, openings, balanceDay) { Ledger.balanceAt(entries, balanceDay, openings) }
+            SummaryStrip(Ledger.totals(inPeriod), balance)
+        }
+        FilterRow(filter) { filter = it }
 
         AnimatedContent(period, transitionSpec = {
             val sign = if (initialState.mode != targetState.mode) 0 else direction
             (slideInHorizontally(tween(260)) { it / 4 * sign } + fadeIn(tween(260))) togetherWith fadeOut(tween(120))
-        }, label = "list", modifier = Modifier.weight(1f).swipeToStep(step)) { p ->
+        }, label = "list", modifier = Modifier.weight(1f)) { p ->
             val list = Ledger.within(matching, p.from, p.to).filter { it.id !in Ui.hidden }
             when {
                 entries.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
@@ -92,34 +110,65 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                 list.isEmpty() -> if (query.isBlank()) Empty(Icons.Rounded.EventBusy, "Nothing here", "No payments in this period. Swipe or use the arrows.", "Add a payment", onAdd)
                     else Empty(Icons.Rounded.SearchOff, "No matches", "No payments match \"$query\".")
                 // Day, Week and Month list their own payments, day by day.
-                else -> DayList(list, showDayHeads = p.mode != Mode.DAY, itemized, onOpen, listOf(
-                    BulkAction(Icons.Rounded.Share, "Share", onShare), BulkAction(Icons.Rounded.Delete, "Delete", onDelete)))
+                else -> PullToRefreshBox(refreshing, { scope.launch { refreshing = true; onRefresh(); refreshing = false } }) {
+                    DayList(list, showDayHeads = p.mode != Mode.DAY, itemized, onOpen, listOf(
+                        BulkAction(Icons.Rounded.Share, "Share", onShare), BulkAction(Icons.Rounded.Delete, "Delete", onDelete)),
+                        onDelete = { onDelete(listOf(it.id)) }, onDuplicate = onDuplicate, onCategory = onCategory)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<String>, onOpen: (Entry) -> Unit, actions: List<BulkAction>) {
+private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<String>, onOpen: (Entry) -> Unit, actions: List<BulkAction>,
+                    onDelete: (Entry) -> Unit, onDuplicate: (Entry) -> Unit, onCategory: (Entry) -> Unit) {
     val all = remember(list) { list.map { it.id } }
+    val today = LocalDate.now()
+    val copy = SwipeAction(Icons.Rounded.ContentCopy, "Copy to today", Palette.Teal) {}
+    val delete = SwipeAction(Icons.Rounded.Delete, "Delete", Palette.Red) {}
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
         for ((day, items) in Ledger.byDay(list)) {
-            if (showDayHeads) item(key = "h$day") {
+            // The day stays at the top while its payments scroll under it.
+            if (showDayHeads) stickyHeader(key = "h$day") {
                 val t = Ledger.totals(items)
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
-                    Text(day.format(DAY_HEAD), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    if (t.income > 0) Text(Money.format(t.income, true), color = Palette.Green, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.width(10.dp))
-                    if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().background(Palette.Background).padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    MicroHeader(Quick.dayLabel(day, today), Modifier.weight(1f))
+                    if (t.income > 0) Text(Money.format(t.income, true), color = Palette.Green, style = MaterialTheme.typography.labelMedium)
+                    if (t.income > 0 && t.outcome != 0L) Spacer(Modifier.width(10.dp))
+                    if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Muted, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            // Long-press a payment to pick it, then more, for sharing or deleting together.
+            // Long-press a payment to pick it, then more, for sharing or deleting together. Swipe right to
+            // copy it to today; swipe left to delete one typed in here (statement payments stay).
             items(items, key = { it.id }) { e ->
                 Box(Modifier.animateItem()) {
-                    SelectableRow("payments", e.id, all, actions, onOpen = { onOpen(e) }) { EntryContent(e, e.id in itemized) }
+                    SwipeRow(e.id, startAction = SwipeAction(copy.icon, copy.label, copy.color) { onDuplicate(e) },
+                        endAction = if (e.typedIn) SwipeAction(delete.icon, delete.label, delete.color) { onDelete(e) } else null) {
+                        SelectableRow("payments", e.id, all, actions, onOpen = { onOpen(e) }) {
+                            EntryContent(e, e.id in itemized, onBadge = { onCategory(e) })
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/** Which payments the list shows: all, money out, money in, or the ones that come round every month. */
+private enum class Filter(val label: String) { ALL("ALL"), DEBITS("DEBITS"), CREDITS("CREDITS"), REGULAR("RECURRING") }
+
+@Composable
+private fun FilterRow(chosen: Filter, onPick: (Filter) -> Unit) {
+    val haptic = rememberHaptic()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (f in Filter.entries) FilterChip(f == chosen, { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onPick(f) },
+            label = { Text(f.label, style = MaterialTheme.typography.labelSmall) },
+            shape = RoundedCornerShape(50),
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Platinum, selectedLabelColor = Palette.OnPlatinum,
+                containerColor = androidx.compose.ui.graphics.Color.Transparent, labelColor = Palette.Muted),
+            border = FilterChipDefaults.filterChipBorder(true, f == chosen, borderColor = Palette.Edge, selectedBorderColor = Palette.EdgeBright))
     }
 }
 
@@ -212,7 +261,8 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
 }
 
 /** Whole pounds or rupees, to fit a calendar square. */
-private fun short(pence: Long): String = app.moneytracker.core.Money.country.short(pence)
+private fun short(pence: Long): String =
+    if (Money.hidden) Money.DOTS.take(3) else app.moneytracker.core.Money.country.short(pence)
 
 val PeriodSaver = androidx.compose.runtime.saveable.Saver<MutableState<Period>, String>(
     save = { "${it.value.mode}|${it.value.anchor}" },

@@ -103,11 +103,11 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
 /** Credits (money in) and debits (money out) in the period, and the balance in the accounts at its end. */
 @Composable
 fun SummaryStrip(t: Totals, balance: Long) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).clip(MaterialTheme.shapes.large).background(Palette.Surface).height(IntrinsicSize.Min)) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).moneyCard().height(IntrinsicSize.Min)) {
         Cell("CREDITS", Icons.Rounded.Download, t.income, Palette.Green, Modifier.weight(1f))
         Cell("DEBITS", Icons.Rounded.Upload, -t.outcome, Palette.Red, Modifier.weight(1f))
         Cell("BALANCE", Icons.Rounded.AccountBalanceWallet, balance, if (balance < 0) Palette.Red else Palette.Text,
-            Modifier.weight(1f).background(Palette.CardHigh))
+            Modifier.weight(1f).background(Palette.Platinum.copy(alpha = 0.08f)))
     }
 }
 
@@ -125,9 +125,11 @@ private fun Cell(label: String, icon: ImageVector, pence: Long, color: Color, mo
 }
 
 @Composable
-fun CategoryBadge(category: String, tint: Color = Palette.Text) {
-    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
-        Icon(categoryIcon(category), null, tint = if (tint == Palette.Text) MaterialTheme.colorScheme.onSecondaryContainer else tint, modifier = Modifier.size(20.dp))
+fun CategoryBadge(category: String, tint: Color = Palette.Text, onClick: (() -> Unit)? = null) {
+    Box(Modifier.size(40.dp).silverCard(Palette.CardHigh, Palette.Edge, RoundedCornerShape(12.dp))
+        .then(if (onClick != null) Modifier.clickable(onClickLabel = "Change category", onClick = onClick) else Modifier), Alignment.Center) {
+        Icon(categoryIcon(category), if (onClick != null) "Change category of this payment" else null,
+            tint = if (tint == Palette.Text) Palette.Platinum else tint, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -140,8 +142,8 @@ fun EntryRow(e: Entry, hasItems: Boolean = false, onClick: () -> Unit) {
 
 /** What a payment row shows, for [EntryRow] and for lists where payments can be picked. */
 @Composable
-fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false) {
-        CategoryBadge(e.category)
+fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false, onBadge: (() -> Unit)? = null) {
+        CategoryBadge(e.category, onClick = onBadge)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(0.9f)) {
             Text(e.category, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -151,10 +153,11 @@ fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false) {
             }
         }
         Text(e.note.ifBlank { e.description }, color = Palette.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1.1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 8.dp, vertical = 5.dp))
+            modifier = Modifier.weight(1.1f).silverCard(Palette.Surface, Palette.Edge, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp))
         Spacer(Modifier.width(10.dp))
         Text(Money.format(e.pence, sign = true), color = amountColour(e), fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(min = 76.dp), maxLines = 1)
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(min = 76.dp), maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End)
 }
 
 @Composable
@@ -187,8 +190,7 @@ fun Modifier.swipeToStep(onStep: (Long) -> Unit): Modifier = composed {
 
 @Composable
 fun SectionCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(MaterialTheme.shapes.large)
-        .background(Palette.Surface).padding(16.dp), content = content)
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).card().padding(16.dp), content = content)
 }
 
 /**

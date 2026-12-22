@@ -48,6 +48,12 @@ public class Screenshots {
             page.eval("$('theme').click(); true");
             Thread.sleep(600);
             shot(page, out.resolve("laptop-overview-light.png"));
+            page.eval("$('theme').click(); $('bell').click(); true");
+            Thread.sleep(600);
+            shot(page, out.resolve("laptop-notifications.png"));
+            page.eval("$('drawerClose').click(); $('findOpen').click(); $('findText').value = 'groceries'; $('findText').oninput(); true");
+            Thread.sleep(400);
+            shot(page, out.resolve("laptop-find.png"));
         } finally {
             browser.destroy();
             browser.waitFor(10, TimeUnit.SECONDS);

@@ -71,7 +71,7 @@ fun StatsScreen(
         if (totals.india > 0 || totals.saved > 0) Text(
             listOfNotNull(totals.india.takeIf { it > 0 }?.let { "Sent to India ${Money.format(it)}" },
                 totals.saved.takeIf { it > 0 }?.let { "Moved to savings ${Money.format(it)}" }).joinToString(" · "),
-            color = Palette.Muted, style = MaterialTheme.typography.labelSmall,
+            color = Palette.Muted, style = MaterialTheme.typography.labelMedium,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.fillMaxWidth().background(Palette.Surface).padding(bottom = 10.dp))
         // A reminder when a category has gone over its budget this month; tap to see the budgets.
@@ -172,9 +172,8 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, ava
     LaunchedEffect(shares) { sweep.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
     val density = LocalDensity.current
     Box(Modifier.fillMaxWidth().height(290.dp), Alignment.Center) {
-        // Soft glow behind the ring.
         // Soft glow behind the ring (a gradient, so it looks the same on every Android version).
-        Box(Modifier.size(260.dp).background(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.45f), Color.Transparent))))
+        Box(Modifier.size(260.dp).background(Brush.radialGradient(listOf(Palette.Steel.copy(alpha = if (SchemeIsDark) 0.28f else 0.14f), Color.Transparent))))
         Canvas(Modifier.size(230.dp)) {
             val stroke = with(density) { 18.dp.toPx() }
             val radius = (size.width - stroke) / 2
@@ -225,7 +224,11 @@ private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget
         items(use, key = { it.category }) { (name, spent, budget, last) ->
             val fraction = spent.toFloat() / budget
             val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(700), label = "budget")
-            val colour = when { fraction > 1 -> Palette.Red; fraction > 0.8 -> Palette.Amber; else -> Palette.Green }
+            // The bar's colour follows the pace: emerald on pace, silver-blue a little ahead, coral over.
+            val pace = remember(spent, budget, month) { Quick.velocity(spent, budget, month, java.time.LocalDate.now()) }
+            val target = when (pace.pace) { Quick.Pace.ON_PACE -> Palette.Green; Quick.Pace.A_LITTLE_OVER -> Palette.Steel; Quick.Pace.OVER -> Palette.Red }
+            val colour by androidx.compose.animation.animateColorAsState(target, tween(500), label = "pace")
+            val expectedShare = (pace.expected.toFloat() / budget).coerceIn(0f, 1f)
             SectionCard(Modifier.clickable { editing = name }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CategoryBadge(name)
@@ -240,9 +243,19 @@ private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget
                     Text("${Money.format(spent)} / ${Money.format(budget)}", style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(10.dp))
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Card)) {
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Palette.CardHigh)) {
                     Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colour))
+                    // A thin mark where spending would be at an even pace today.
+                    if (expectedShare in 0.01f..0.99f) Box(Modifier.fillMaxWidth(expectedShare).fillMaxHeight()) {
+                        Box(Modifier.align(Alignment.CenterEnd).width(2.dp).fillMaxHeight().background(Palette.Platinum))
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                MicroHeader(when (pace.pace) {
+                    Quick.Pace.ON_PACE -> if (pace.difference < 0) "On pace · ${Money.format(-pace.difference)} under" else "On pace"
+                    Quick.Pace.A_LITTLE_OVER -> "Ahead of pace by ${Money.format(pace.difference)}"
+                    Quick.Pace.OVER -> if (spent > budget) "Over budget" else "Over pace by ${Money.format(pace.difference)}"
+                }, color = colour)
             }
         }
         item {
@@ -271,7 +284,7 @@ fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (L
                 Text("0 or empty removes it.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(runCatching { Money.pence(text.ifBlank { "0" }) }.getOrDefault(0)) }) { Text("Save") } },
+        confirmButton = { PopButton(onClick = { onSave(runCatching { Money.pence(text.ifBlank { "0" }) }.getOrDefault(0)) }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
@@ -301,7 +314,7 @@ private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long) {
             }
             Spacer(Modifier.height(4.dp))
             Text("${Money.percent(spent.toDouble())} of ${Money.format(available)} went out · the rest carries into next month",
-                color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
+                color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -310,6 +323,6 @@ private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long) {
 private fun RowScope.FlowCell(label: String, amount: String, color: Color) {
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, color = Palette.Muted, fontSize = 9.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
-        Text(amount, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(amount, color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }

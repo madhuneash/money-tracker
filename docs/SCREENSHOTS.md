@@ -28,7 +28,15 @@ are found by themselves, with a warning when one goes up.
 Every payment, searchable, with its category. Change a category and tick **Also move similar
 payments** to make a rule. Transfers between your own accounts are matched and left out of spending.
 
+Tick several payments (Shift+click for a run of them) to move them together.
+
 ![Transactions page](images/laptop-transactions.png)
+
+### Finding things
+Ctrl+K goes to any page or month, searches payments or asks a question. The bell lists what needs a look.
+
+![The command box](images/laptop-find.png)
+![The notifications drawer](images/laptop-notifications.png)
 
 ### Groceries
 Add bill photos or receipt PDFs. Each grocery payment shows the items from its bill. One without a bill
@@ -64,7 +72,7 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 <tr>
 <td align="center" width="25%"><img src="images/phone-pin.png" alt="Choosing a PIN" width="200"><br><b>PIN lock</b><br>A 6–12 digit PIN, with fingerprint or face as an option. The database is encrypted.</td>
 <td align="center" width="25%"><img src="images/phone-stats.png" alt="Stats with ring chart" width="200"><br><b>Stats</b><br>Spending by category for the month, with a warning when a budget is exceeded. Swipe for other months.</td>
-<td align="center" width="25%"><img src="images/phone-budget.png" alt="Budgets" width="200"><br><b>Budget</b><br>Each budget's progress. Tap one to change it, or add another.</td>
+<td align="center" width="25%"><img src="images/phone-budget.png" alt="Budgets" width="200"><br><b>Budget</b><br>Each budget's progress and pace. Tap one to change it, or add another.</td>
 <td align="center" width="25%"><img src="images/phone-transactions.png" alt="Weekly transactions" width="200"><br><b>Transactions</b><br>Day, week, month, year or calendar views, with search.</td>
 </tr>
 <tr>

@@ -62,7 +62,7 @@ use the network, allow **private networks only**.
 | Encrypted database | SQLCipher (AES-256) with a random key |
 | Key protected by your PIN and the phone's hardware | The database key is wrapped with a key made from your PIN (PBKDF2-SHA256), and that is wrapped again with a hardware-backed Android Keystore key that never leaves the phone. A copy of the app's files can't be attacked on another computer |
 | Fingerprint or face (optional) | A second copy of the key, wrapped by a Keystore key that only works after a strong biometric check. Enrolling a new fingerprint cancels it |
-| PIN guessing | PIN of 6 to 12 digits. After 5 wrong PINs the app pauses for 30 seconds, doubling with each further wrong PIN, up to an hour |
+| PIN guessing | PIN of 6 to 12 digits. After 5 wrong PINs the app pauses for 30 seconds, doubling with each further wrong PIN, up to an hour. How many digits your PIN has is kept in the app's private storage, so it can open on the last one; the digits never are |
 | Locks itself | After a minute in the background (5 minutes while you are in the camera or a file picker) |
 | No screenshots or screen recording | `FLAG_SECURE` on every screen |
 | Nothing in backups | `allowBackup="false"` and no cloud or device-transfer backup |

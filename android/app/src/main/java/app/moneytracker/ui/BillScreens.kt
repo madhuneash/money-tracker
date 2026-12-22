@@ -96,7 +96,7 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
                     style = MaterialTheme.typography.bodySmall)
             }
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { chosen?.let { onSave(it, items.filter { i -> i.name.isNotBlank() }) } },
+                PopButton(onClick = { chosen?.let { onSave(it, items.filter { i -> i.name.isNotBlank() }) } },
                     enabled = chosen != null && items.any { it.name.isNotBlank() }) { Text("Save to this payment") }
                 TextButton(onClick = onDelete) { Text("Delete bill", color = Palette.Red) }
             }
@@ -142,7 +142,7 @@ fun ItemsList(items: List<BillItem>, onRemove: () -> Unit, onSave: (List<BillIte
         Text("Items add up to ${Money.format(sum)}" + if (paid > 0) " · payment ${Money.format(paid)}" else "",
             color = if (paid <= 0 || sum == paid) Palette.Green else Palette.Amber, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-            Button(onClick = { onSave(draft.filter { it.name.isNotBlank() }.toList()); editing = false },
+            PopButton(onClick = { onSave(draft.filter { it.name.isNotBlank() }.toList()); editing = false },
                 enabled = draft.any { it.name.isNotBlank() }) { Text("Save items") }
             TextButton(onClick = { editing = false }) { Text("Cancel") }
         }

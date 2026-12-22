@@ -83,7 +83,7 @@ class DocsPicturesTest {
             }
             see("November")
             shot("phone-stats")
-            tap("Budget"); see("Tap a budget")
+            tap("Budget"); see("OVER BUDGET") // the pace line under an over-spent budget
             shot("phone-budget")
             // Invented gift cards, as a sync would bring them, and a bill paid by gift card waiting for its card.
             repo.saveBill(BillDraft("Morrisons", "2026-11-08", 1840, "gift",

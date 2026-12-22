@@ -18,6 +18,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -97,11 +100,16 @@ fun LockScreen(session: Session) {
     var busy by remember { mutableStateOf(false) }
     var lockedUntil by remember { mutableLongStateOf(vault.lockedOutUntil()) }
     val shake = remember { Animatable(0f) }
+    val haptic = rememberHaptic()
+    // Unlocking opens the moment the last digit is typed, once the PIN's length is known. Choosing a PIN
+    // (6 to 12 digits) still ends with OK, since its length is yours to pick.
+    val length = if (firstRun) 0 else vault.pinLength
 
     suspend fun wrong(text: String) {
         message = text
         pin = ""
-        for (x in listOf(18f, -14f, 10f, -6f, 0f)) shake.animateTo(x, tween(55))
+        haptic(HapticFeedbackType.LongPress)
+        shake.shake()
     }
 
     fun biometricUnlock() {
@@ -168,17 +176,18 @@ fun LockScreen(session: Session) {
     }
 
     val locked = lockedUntil > System.currentTimeMillis()
+    LaunchedEffect(pin) { if (length > 0 && pin.length == length && !busy && !locked) submit() }
     Column(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Surface, Palette.Background)))
             .systemBarsPadding().padding(horizontal = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(0.6f))
-        Box(Modifier.size(64.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = 0.2f)), Alignment.Center) {
-            Icon(Icons.Rounded.Lock, null, tint = Palette.AccentLight, modifier = Modifier.size(30.dp))
+        Box(Modifier.size(64.dp).silverCard(Palette.CardHigh, Palette.EdgeBright.copy(alpha = 0.5f), CircleShape), Alignment.Center) {
+            Icon(Icons.Rounded.Lock, null, tint = Palette.Platinum, modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(18.dp))
-        Text(if (firstRun) "WELCOME TO MONEY TRACKER" else "WELCOME BACK", color = Palette.AccentLight, style = MaterialTheme.typography.labelSmall)
+        MicroHeader(if (firstRun) "Welcome to Money Tracker" else "Welcome back")
         Spacer(Modifier.height(6.dp))
         Text(
             when {
@@ -195,12 +204,18 @@ fun LockScreen(session: Session) {
             color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(26.dp))
-        Row(Modifier.graphicsLayer { translationX = shake.value }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            repeat(maxOf(6, pin.length)) { i ->
+        Row(Modifier.graphicsLayer { translationX = shake.value.dp.toPx() }, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            repeat(maxOf(if (length > 0) length else 6, pin.length)) { i ->
                 val filled = i < pin.length
-                val scale by animateFloatAsState(if (filled) 1f else 0.7f, spring(Spring.DampingRatioMediumBouncy), label = "dot")
-                Box(Modifier.size(14.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
-                    .background(if (filled) Palette.Accent else Palette.Card).border(1.dp, Palette.Line, CircleShape))
+                val scale by animateFloatAsState(if (filled) 1f else 0.72f, spring(Spring.DampingRatioMediumBouncy), label = "dot")
+                val glow by animateFloatAsState(if (filled) 1f else 0f, tween(180), label = "glow")
+                Box(Modifier.size(22.dp), Alignment.Center) {
+                    // A soft silver glow behind each filled dot.
+                    Box(Modifier.size(22.dp).graphicsLayer { alpha = glow * 0.35f; scaleX = 0.6f + glow * 0.4f; scaleY = 0.6f + glow * 0.4f }
+                        .clip(CircleShape).background(Palette.Platinum))
+                    Box(Modifier.size(14.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+                        .background(if (filled) Palette.Platinum else Palette.CardHigh).border(1.dp, if (filled) Palette.EdgeBright else Palette.Edge, CircleShape))
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -220,16 +235,18 @@ fun LockScreen(session: Session) {
             else TextButton(onClick = { confirmErase = true }) { Text("Erase and start again", color = Palette.Red) }
         }
         Spacer(Modifier.weight(0.3f))
+        val fingerprint = !firstRun && vault.biometricEnabled && biometricsAvailable(activity)
         PinPad(
             enabled = !busy && !locked,
-            onDigit = { if (pin.length < 12) { pin += it; message = "" } },
-            onDelete = { pin = pin.dropLast(1) },
-            onDone = ::submit,
+            // With a known length there is no OK: the last digit opens it. The corner key is the fingerprint.
+            corner = when { length == 0 -> PadCorner.OK; fingerprint -> PadCorner.FINGERPRINT; else -> PadCorner.NONE },
+            onDigit = { if (pin.length < 12 && (length == 0 || pin.length < length)) { haptic(HapticFeedbackType.TextHandleMove); pin += it; message = "" } },
+            onDelete = { haptic(HapticFeedbackType.TextHandleMove); pin = pin.dropLast(1) },
+            onCorner = { if (length == 0) submit() else biometricUnlock() },
         )
         Spacer(Modifier.height(16.dp))
-        if (!firstRun && vault.biometricEnabled && biometricsAvailable(activity)) {
-            OutlinedButton(onClick = ::biometricUnlock, enabled = !busy && !locked, shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp)) {
+        if (fingerprint) {
+            GhostButton(onClick = ::biometricUnlock, enabled = !busy && !locked, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Fingerprint, null)
                 Spacer(Modifier.width(8.dp))
                 Text("Unlock with fingerprint or face")
@@ -259,21 +276,35 @@ fun describe(t: Throwable): String {
     return if (root === t) own else "$own [${root.javaClass.simpleName}: ${root.message ?: ""}]".take(300)
 }
 
+private enum class PadCorner { OK, FINGERPRINT, NONE }
+
+/** Round keys that press in, each with a tick. The bottom-right key is OK, the fingerprint, or nothing. */
 @Composable
-private fun PinPad(enabled: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onDone: () -> Unit) {
-    val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "OK"))
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (row in rows) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun PinPad(enabled: Boolean, corner: PadCorner, onDigit: (String) -> Unit, onDelete: () -> Unit, onCorner: () -> Unit) {
+    val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "corner"))
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (row in rows) Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             for (key in row) {
-                val ok = key == "OK"
+                if (key == "corner" && corner == PadCorner.NONE) { Spacer(Modifier.size(72.dp)); continue }
+                val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val pressed by source.collectIsPressedAsState()
+                val squeeze by animateFloatAsState(if (pressed) 0.92f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh), label = "key")
+                val ok = key == "corner" && corner == PadCorner.OK
                 Box(
-                    Modifier.size(width = 84.dp, height = 58.dp).clip(RoundedCornerShape(16.dp))
-                        .background(if (ok) Palette.Accent else Palette.Card)
-                        .clickable(enabled) { when (key) { "⌫" -> onDelete(); "OK" -> onDone(); else -> onDigit(key) } },
+                    Modifier.size(72.dp).graphicsLayer { scaleX = squeeze; scaleY = squeeze }
+                        .silverCard(if (ok) Palette.Platinum else if (pressed) Palette.Card else Palette.CardHigh,
+                            if (pressed) Palette.EdgeBright else Palette.Edge, CircleShape)
+                        .clickable(source, indication = null, enabled = enabled) {
+                            when (key) { "⌫" -> onDelete(); "corner" -> onCorner(); else -> onDigit(key) }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (key == "⌫") Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = Palette.Text)
-                    else Text(key, fontSize = if (ok) 16.sp else 22.sp, color = Palette.Text)
+                    when {
+                        key == "⌫" -> Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = Palette.Text)
+                        ok -> Text("OK", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.OnPlatinum)
+                        key == "corner" -> Icon(Icons.Rounded.Fingerprint, "Unlock with fingerprint", tint = Palette.Platinum)
+                        else -> Text(key, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
+                    }
                 }
             }
         }

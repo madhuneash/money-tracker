@@ -17,6 +17,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -40,7 +45,7 @@ private class PasswordAsk(val file: String, val again: Boolean, val answer: Comp
 private enum class Tab(val icon: ImageVector, val label: String) {
     // Opens on the chart; the day-by-day list is next.
     STATS(Icons.Rounded.BarChart, "Stats"), HOME(Icons.Rounded.ReceiptLong, "Transactions"),
-    ACCOUNTS(Icons.Rounded.Storage, "Accounts"), SETTINGS(Icons.Rounded.Settings, "Settings")
+    ACCOUNTS(Icons.Rounded.Storage, "Accounts")
 }
 
 @Composable
@@ -51,8 +56,10 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     val snackbar = remember { SnackbarHostState() }
     val toast: (String) -> Unit = { m -> scope.launch { snackbar.showSnackbar(m) } }
     // Each unlock: sync with the laptop if it can be reached; nothing is said when it cannot.
-    LaunchedEffect(Unit) { autoSync()?.let(toast) }
-    var tab by rememberSaveable { mutableStateOf(Tab.STATS) }
+    LaunchedEffect(Unit) { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) } }
+    // Notices can name amounts: they go when the app locks.
+    DisposableEffect(Unit) { onDispose { Notices.clear() } }
+    var queue by remember { mutableStateOf<List<Staged>>(emptyList()) }
     var adding by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Entry?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -87,8 +94,10 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             busy = false
             val saved = bills.count { it.status == "saved" }
             val waiting = bills.count { it.status == "review" }
-            toast(listOfNotNull(saved.takeIf { it > 0 }?.let { if (it == 1) "1 bill saved" else "$it bills saved" }, waiting.takeIf { it > 0 }?.let { "$it to check" })
-                .joinToString(", ").ifEmpty { "No bills saved." })
+            val said = listOfNotNull(saved.takeIf { it > 0 }?.let { if (it == 1) "1 bill saved" else "$it bills saved" }, waiting.takeIf { it > 0 }?.let { "$it to check" })
+                .joinToString(", ").ifEmpty { "No bills saved." }
+            toast(said)
+            Notices.post(Icons.Rounded.ReceiptLong, "Bill photos read", said)
         }
     }
     val pickBills = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { readBills(it) }
@@ -119,11 +128,15 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         scope.launch {
             busy = true
             val done = mutableListOf<Importer.Result>()
-            for (uri in uris) {
+            queue = uris.mapIndexed { n, _ -> Staged("Statement ${n + 1} of ${uris.size}", Staged.Status.WAITING) }
+            fun mark(n: Int, s: Staged) { queue = queue.toMutableList().also { it[n] = s } }
+            for ((n, uri) in uris.withIndex()) {
+                mark(n, queue[n].copy(status = Staged.Status.READING))
                 var password: String? = null
                 var r = withContext(Dispatchers.IO) { importer.import(session, uri, csvAccount) }
                 // A locked statement: ask for its password and read it again, as often as it is wrong.
                 while (r.needsPassword) {
+                    mark(n, Staged(r.name, Staged.Status.PASSWORD))
                     val ask = PasswordAsk(r.name, again = password != null)
                     asking = ask
                     password = ask.answer.await()
@@ -134,12 +147,16 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 }
                 password = null
                 done += r
+                mark(n, if (r.error != null) Staged(r.name, Staged.Status.FAILED, r.error ?: "")
+                    else Staged(r.name, Staged.Status.DONE, "${r.added} new"))
             }
             results = done
             session.reload()
             busy = false
             val added = results.sumOf { it.added }
-            toast(if (results.any { it.error != null }) "Some files could not be imported." else "Added $added new transactions.")
+            val said = if (results.any { it.error != null }) "Some files could not be imported." else "Added $added new transactions."
+            toast(said)
+            Notices.post(Icons.Rounded.UploadFile, "Statement import finished", said + " " + results.joinToString(", ") { it.name })
         }
     }
     // Android's own picker: the app gets one-time access to the chosen files only.
@@ -149,12 +166,20 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
 
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val haptic = rememberHaptic()
+    // The three pages swipe sideways; the bottom bar follows the page, and a tap on it goes there.
+    val pager = rememberPagerState { Tab.entries.size }
+    val tab = Tab.entries[pager.currentPage]
+    fun go(t: Tab) { scope.launch { pager.animateScrollToPage(t.ordinal) } }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var bellOpen by remember { mutableStateOf(false) }
+    var swapping by remember { mutableStateOf<Entry?>(null) }
     SideEffect { Ui.snack = snackbar; Ui.scope = scope }
-    // A new tab starts with its large title and nothing picked.
+    // A new page starts with its large title and nothing picked.
     LaunchedEffect(tab) { Ui.clearSelection(); bar.state.heightOffset = 0f; bar.state.contentOffset = 0f }
-    // Back first ends a selection, then returns to Stats, then leaves.
+    // Back first ends a selection, then closes Settings, then returns to Stats, then leaves.
     BackHandler(Ui.selecting) { Ui.clearSelection() }
-    BackHandler(tab != Tab.STATS && !Ui.selecting) { tab = Tab.STATS }
+    BackHandler(settingsOpen && !Ui.selecting) { settingsOpen = false }
+    BackHandler(tab != Tab.STATS && !Ui.selecting && !settingsOpen) { go(Tab.STATS) }
 
     // Payments typed in on this phone can be deleted, with Undo; ones from statements stay.
     val deletePayments: (List<String>) -> Unit = { ids ->
@@ -170,10 +195,25 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         val list = session.entries.filter { it.id in ids }.sortedBy { it.date }
         session.holdLock()
         shareText(context, if (list.size == 1) "1 payment" else "${list.size} payments",
-            list.map { "${it.date} · ${it.note.ifBlank { it.description }} · ${app.moneytracker.core.Money.format(it.pence, true)}" })
+            list.map { "${it.date} · ${it.note.ifBlank { it.description }} · ${app.moneytracker.core.Money.format(it.pence, true, reveal = true)}" })
     }
+    // A copy of a payment, dated today, added as one typed in here; Undo deletes the copy.
+    val duplicate: (Entry) -> Unit = { e ->
+        runCatching { session.repo!!.addManual(java.time.LocalDate.now(), e.account, e.description, e.pence, e.category, e.note) }
+            .onSuccess { id ->
+                session.reload()
+                scope.launch {
+                    if (snackbar.showSnackbar("Copied to today", actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
+                        session.repo?.deleteManual(id); session.reload()
+                    }
+                }
+            }.onFailure { toast(it.message ?: "Could not copy it.") }
+    }
+    val refresh: suspend () -> Unit = { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) }; session.reload() }
 
-    Scaffold(
+    if (settingsOpen) {
+        SettingsPage(session, laptop, toast, onBack = { settingsOpen = false })
+    } else Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         containerColor = Palette.Background,
         topBar = {
@@ -182,63 +222,64 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                     title = { Text("${Ui.selected.size} selected") },
                     navigationIcon = { IconButton({ Ui.clearSelection() }) { Icon(Icons.Rounded.Close, "Stop selecting") } },
                     actions = {
-                        TextButton({ haptic(HapticFeedbackType.SegmentTick); Ui.selectAll() }) { Text("All") }
+                        TextButton({ haptic(HapticFeedbackType.SegmentTick); Ui.selectAll() }) { Text("All", color = Palette.Text) }
                         for (act in Ui.bulk) TextButton({ haptic(HapticFeedbackType.Confirm); val ids = Ui.selected.toList(); Ui.clearSelection(); act.run(ids) }) {
-                            Icon(act.icon, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(act.label)
+                            Icon(act.icon, null, modifier = Modifier.size(18.dp), tint = Palette.Text); Spacer(Modifier.width(4.dp)); Text(act.label, color = Palette.Text)
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        titleContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.CardHigh,
+                        titleContentColor = Palette.Text, navigationIconContentColor = Palette.Text, actionIconContentColor = Palette.Text),
                 )
                 else MediumTopAppBar(
                     title = { Text(tab.label) },
-                    actions = { Ui.actions?.invoke(this) },
+                    actions = {
+                        Ui.actions?.invoke(this)
+                        TopChrome(onBell = { bellOpen = true }, onGear = { settingsOpen = true })
+                    },
                     scrollBehavior = bar,
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.Background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.Background, scrolledContainerColor = Palette.Surface),
                 )
             }
         },
         snackbarHost = {
             SnackbarHost(snackbar) { d ->
-                Snackbar(d, shape = MaterialTheme.shapes.medium, containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface, actionColor = MaterialTheme.colorScheme.inversePrimary)
+                Snackbar(d, shape = MaterialTheme.shapes.medium, containerColor = Palette.Platinum,
+                    contentColor = Palette.OnPlatinum, actionColor = Palette.OnPlatinum)
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                for (t in Tab.entries) NavigationBarItem(t == tab, { if (t != tab) haptic(HapticFeedbackType.SegmentTick); tab = t },
+            NavigationBar(containerColor = Palette.Deep, tonalElevation = 0.dp) {
+                for (t in Tab.entries) NavigationBarItem(t == tab, { if (t != tab) haptic(HapticFeedbackType.SegmentTick); go(t) },
                     { Icon(t.icon, t.label) },
                     // Material hides the icon from screen readers when a label shows, so the label carries the name.
-                    label = { Text(t.label, fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.clearAndSetSemantics { contentDescription = t.label }) },
-                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer, unselectedIconColor = Palette.Muted,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface, unselectedTextColor = Palette.Muted))
+                    label = { Text(t.label.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = if (t == tab) FontWeight.Bold else FontWeight.SemiBold,
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = t.label }) },
+                    colors = NavigationBarItemDefaults.colors(indicatorColor = Palette.CardHigh,
+                        selectedIconColor = Palette.Platinum, unselectedIconColor = Palette.Muted,
+                        selectedTextColor = Palette.Text, unselectedTextColor = Palette.Muted))
             }
         },
         floatingActionButton = {
             AnimatedVisibility((tab == Tab.HOME || tab == Tab.STATS) && !Ui.selecting,
                 enter = scaleIn(spring(Spring.DampingRatioMediumBouncy)) + fadeIn(), exit = scaleOut() + fadeOut()) {
-                ExtendedFloatingActionButton(
-                    text = { Text("Add") }, icon = { Icon(Icons.Rounded.Add, "Add a payment") },
-                    onClick = { haptic(HapticFeedbackType.ContextClick); adding = true },
-                    expanded = bar.state.collapsedFraction < 0.5f,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+                PopButton(onClick = { haptic(HapticFeedbackType.ContextClick); adding = true }, shape = MaterialTheme.shapes.large) {
+                    Icon(Icons.Rounded.Add, "Add a payment")
+                    AnimatedVisibility(bar.state.collapsedFraction < 0.5f) { Row { Spacer(Modifier.width(8.dp)); Text("ADD", letterSpacing = 1.5.sp) } }
+                }
             }
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().background(Palette.Background)) {
-          CountrySwitch(session.country) { c -> runCatching { session.switchCountry(c) }.onFailure { toast(it.message ?: "Could not switch.") } }
-          Box(Modifier.weight(1f).fillMaxWidth()) {
-            AnimatedContent(tab, transitionSpec = {
-                (fadeIn(tween(220)) + slideInVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { it / 24 }) togetherWith fadeOut(tween(90))
-            }, label = "tab") { t ->
-                when (t) {
-                    Tab.HOME -> TransactionsScreen(session.entries, onOpen = { open = it }, onImport = { tab = Tab.ACCOUNTS }, itemized = session.itemized,
-                        openings = session.openings, onDelete = deletePayments, onShare = sharePayments, onAdd = { adding = true })
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+              CountrySwitch(session.country, Modifier.weight(1f)) { c -> runCatching { session.switchCountry(c) }.onFailure { toast(it.message ?: "Could not switch.") } }
+              SyncPill(Modifier.padding(end = 16.dp))
+          }
+          HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { Tab.entries[it].name }) { page ->
+            CompositionLocalProvider(LocalPageActive provides (page == pager.currentPage)) {
+                when (Tab.entries[page]) {
+                    Tab.HOME -> TransactionsScreen(session.entries, onOpen = { open = it }, onImport = { go(Tab.ACCOUNTS) }, itemized = session.itemized,
+                        openings = session.openings, onDelete = deletePayments, onShare = sharePayments, onAdd = { adding = true },
+                        onDuplicate = duplicate, onCategory = { swapping = it }, onRefresh = refresh)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
                         gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents)
@@ -248,11 +289,19 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         bills = bills, pending = session.pendingBills,
                         onTakeBill = { openCamera() },
                         onPickBills = { session.holdLock(); pickBills.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        onOpenBill = { checking = it })
-                    Tab.SETTINGS -> SettingsScreen(session, laptop, toast)
+                        onOpenBill = { checking = it }, queue = queue)
                 }
             }
           }
+        }
+    }
+
+    if (bellOpen) NoticeSheet { bellOpen = false }
+    swapping?.let { e ->
+        CategorySwapSheet(e, session.categories, onDismiss = { swapping = null }) { c ->
+            swapping = null
+            runCatching { session.repo!!.setCategory(e.id, c, false) }
+                .onSuccess { session.reload(); toast("Saved as $c.") }.onFailure { toast(it.message ?: "Could not save.") }
         }
     }
 
@@ -274,7 +323,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { Button(onClick = { ask.answer.complete(typed.ifEmpty { null }); typed = "" }, enabled = typed.isNotEmpty(), shape = CircleShape) { Text("Open") } },
+            confirmButton = { PopButton(onClick = { ask.answer.complete(typed.ifEmpty { null }); typed = "" }, enabled = typed.isNotEmpty(), shape = CircleShape) { Text("Open") } },
             dismissButton = { TextButton(onClick = { ask.answer.complete(null); typed = "" }) { Text("Skip this file") } })
     }
 
@@ -314,7 +363,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         BackHandler { adding = false }
         AddScreen(session.categories, accountsFor(session.country), onClose = { adding = false },
             parents = session.parents, onNewCategory = newCategory,
-            payees = remember(session.entries) { session.entries.filter { it.typedIn || it.pence < 0 }.map { it.description.trim() }.filter { it.length in 2..40 }.distinct() }) { date, account, payee, pence, category, note ->
+            payees = remember(session.entries) { recentPayees(session.entries).map { it.first } },
+            usual = remember(session.entries) { recentPayees(session.entries).toMap() }) { date, account, payee, pence, category, note ->
             runCatching { session.repo!!.addManual(date, account, payee, pence, category, note) }
                 .onSuccess {
                     session.reload(); adding = false
@@ -324,6 +374,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         .firstOrNull { it.category == category && it.over }
                     toast(if (over == null) "Saved." else "Saved. $category is now over budget by "
                         + app.moneytracker.core.Money.format(over.spent - over.budget) + ".")
+                    if (over != null) Notices.post(Icons.Rounded.Warning, "$category is over budget",
+                        "Over by " + app.moneytracker.core.Money.format(over.spent - over.budget) + " this month.")
                 }
                 .onFailure { toast(it.message ?: "Could not save.") }
         }
@@ -332,9 +384,19 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
 
 /** UK or India: each country's money is kept apart, in its own currency. */
 @Composable
-private fun CountrySwitch(country: Country, onChoose: (Country) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun CountrySwitch(country: Country, modifier: Modifier = Modifier, onChoose: (Country) -> Unit) {
+    Row(modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (c in Country.entries) FilterChip(selected = c == country, onClick = { onChoose(c) },
-            label = { Text(if (c == Country.UK) "UK · £" else "India · ₹") })
+            label = { Text(if (c == Country.UK) "UK · £" else "India · ₹") },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Platinum, selectedLabelColor = Palette.OnPlatinum,
+                containerColor = Color.Transparent, labelColor = Palette.Muted),
+            border = FilterChipDefaults.filterChipBorder(true, c == country, borderColor = Palette.Edge, selectedBorderColor = Palette.EdgeBright))
     }
 }
+
+/** Payees newest first, each with the category its latest payment went in. */
+private fun recentPayees(entries: List<Entry>): List<Pair<String, String>> =
+    entries.asSequence().filter { it.typedIn || it.pence < 0 }.sortedByDescending { it.date }
+        .map { it.description.trim() to it.category }.filter { it.first.length in 2..40 }
+        .distinctBy { it.first }.toList()

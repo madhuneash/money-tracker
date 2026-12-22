@@ -80,7 +80,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Colours from your wallpaper")
-                            Text("Off: the app's own violet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("Off: the app's own navy and silver.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                         }
                         Switch(Look.wallpaper, { Look.setWallpaper(activity, it) })
                     }

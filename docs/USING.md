@@ -5,8 +5,17 @@
 Open http://localhost:8420 after [starting the app](INSTALL.md#4-start-it). The pages are listed on
 the left (along the top on a narrow window): **Overview, Spending, Transactions, Groceries, Gift
 cards, Goals & net worth, Insights** and **Import**. The month chosen at the top applies to every
-page. A red number on a page means something there is waiting for you. 🌓 switches between light
-and dark.
+page. A red number on a page means something there is waiting for you.
+
+At the top right:
+- **Search or jump to** (or **Ctrl+K**): go to a page or month, search payments, or ask a question.
+- **Light or dark.**
+- **The eye** hides every amount as dots until you press it again.
+- **The bell** lists what needs a look: budgets gone over, possible transfers, late payments, bills to match.
+- **The gear** has the look, the eye's setting and the keyboard shortcuts.
+
+Files can be dropped anywhere on the page. Statement PDFs are imported at once; a CSV waits for you to check its
+account; photos, and PDFs dropped on the Groceries page, are read as bills.
 
 A good first session:
 1. Import the last few months of statements for each account ([step 1](#1-import-your-bank-statements)).

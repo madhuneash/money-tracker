@@ -1,5 +1,12 @@
 package app.moneytracker.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.ui.draw.scale
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,6 +43,7 @@ private val PICKED = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)", Locale.UK)
 fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> Unit,
               parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { _, _ -> null },
               payees: List<String> = emptyList(),
+              usual: Map<String, String> = emptyMap(),
               onSave: (LocalDate, String, String, Long, String, String) -> Unit) {
     var income by remember { mutableStateOf(false) }
     var date by remember { mutableStateOf(LocalDate.now()) }
@@ -50,13 +58,26 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
     val choices = if (income) listOf(Categories.INCOME) + categories.filter { it == Categories.TRANSFER }
         else categories.filter { it != Categories.INCOME }
 
-    Column(Modifier.fillMaxSize().background(Palette.Background).systemBarsPadding()) {
+    val haptic = rememberHaptic()
+    val notesFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // A recent payee fills the box and, when there is one, the category it usually goes in.
+    fun pickPayee(name: String) {
+        haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+        payee = name
+        usual[name]?.takeIf { it in choices }?.let { category = it; error = "" }
+    }
+    Column(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding()) {
+        Box(Modifier.fillMaxWidth(), Alignment.Center) { androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Palette.Muted) }
         TopBar("Transaction", left = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } })
-        Row(Modifier.fillMaxWidth().background(Palette.Surface)) {
+        // Money out or money in, as a two-way switch.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).silverCard(Palette.Card, Palette.Edge, RoundedCornerShape(50)).padding(4.dp)) {
             for ((label, isIncome) in listOf("Debit" to false, "Credit" to true)) {
-                val bg by animateColorAsState(if (income == isIncome) Palette.CardHigh else Color.Transparent, label = "tab")
-                Box(Modifier.weight(1f).background(bg).clickable { income = isIncome; category = "" }.padding(vertical = 13.dp), Alignment.Center) {
-                    Text(label, color = if (income == isIncome) Palette.Text else Palette.Muted)
+                val on = income == isIncome
+                val bg by animateColorAsState(if (on) Palette.Platinum else Color.Transparent, label = "tab")
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(50)).background(bg)
+                    .clickable { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); income = isIncome; category = "" }
+                    .padding(vertical = 10.dp), Alignment.Center) {
+                    Text(label, color = if (on) Palette.OnPlatinum else Palette.Muted, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -68,8 +89,8 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                 }
             }
             Field(if (income) "Amount credited (${Money.symbol})" else "Amount debited (${Money.symbol})") {
-                Text(expression.ifEmpty { "0" }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                if (value != null && expression.any { it in "+-×" }) Text("= " + Money.format(value), color = Palette.AccentLight, style = MaterialTheme.typography.bodySmall)
+                Text(Money.symbol + expression.ifEmpty { "0" }, style = MaterialTheme.typography.displaySmall)
+                if (value != null && expression.any { it in "+-×÷" }) Text("= " + Money.format(value), color = Palette.Platinum, style = MaterialTheme.typography.titleMedium)
             }
             Field("Category") {
                 // Money in is income or a transfer; money out can go in any category, or a new one made here.
@@ -84,11 +105,24 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                 }
             }
             Field("Payee or shop") {
-                // Shops already in your payments drop down as you type; a tap fills the box.
-                Plain(payee, { payee = it.take(60) }, "e.g. Corner shop")
-                Suggestions(payee, remember(payee, payees) { suggest(payee, payees) }) { payee = it }
+                // Recent payees, one tap each.
+                if (payees.isNotEmpty() && payee.isEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (p in payees.take(6)) Text(p, maxLines = 1, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.silverCard(Palette.CardHigh, Palette.Edge, RoundedCornerShape(50)).clickable { pickPayee(p) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp))
+                }
+                // Shops already in your payments drop down as you type; a tap fills the box. "450 Dinner" or
+                // "Dinner 4.50" also fills the amount, when none is typed yet.
+                Plain(payee, { typed ->
+                    val q = app.moneytracker.core.Quick.parse(typed)
+                    if (q.pence != null && q.payee.isNotEmpty() && expression.isEmpty()) {
+                        expression = java.math.BigDecimal.valueOf(q.pence, 2).stripTrailingZeros().toPlainString(); payee = q.payee.take(60)
+                    } else payee = typed.take(60)
+                }, "e.g. Corner shop, or 450 Dinner", next = { notesFocus.requestFocus() })
+                Suggestions(payee, remember(payee, payees) { suggest(payee, payees) }) { pickPayee(it) }
             }
-            Field("Notes") { Plain(note, { note = it.take(200) }, "Optional") }
+            Field("Notes") { Plain(note, { note = it.take(200) }, "Optional", modifier = Modifier.focusRequester(notesFocus)) }
             if (error.isNotEmpty()) Text(error, color = Palette.Red, modifier = Modifier.padding(vertical = 6.dp))
         }
         Keypad(
@@ -170,53 +204,76 @@ private fun Field(label: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun Plain(value: String, onChange: (String) -> Unit, hint: String) {
+private fun Plain(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, next: (() -> Unit)? = null) {
     TextField(value, onChange, placeholder = { Text(hint, color = Palette.Muted) }, singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = if (next != null) androidx.compose.ui.text.input.ImeAction.Next else androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onNext = { next?.invoke() }),
+        trailingIcon = {
+            androidx.compose.animation.AnimatedVisibility(value.isNotEmpty(), enter = androidx.compose.animation.scaleIn() + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut()) {
+                IconButton({ onChange("") }) { Icon(Icons.Rounded.Close, "Clear", tint = Palette.Muted) }
+            }
+        },
         colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-        modifier = Modifier.fillMaxWidth())
+        modifier = modifier.fillMaxWidth())
 }
 
 @Composable
 private fun Keypad(onKey: (String) -> Unit, onReset: () -> Unit, onDone: () -> Unit) {
-    val rows = listOf(listOf("+", "-", "×"), listOf("7", "8", "9"), listOf("4", "5", "6"), listOf("1", "2", "3"), listOf(".", "0", "⌫"))
-    Column(Modifier.background(Palette.Surface).padding(6.dp)) {
+    val rows = listOf(listOf("7", "8", "9", "÷"), listOf("4", "5", "6", "×"), listOf("1", "2", "3", "-"), listOf(".", "0", "⌫", "+"))
+    val haptic = rememberHaptic()
+    Column(Modifier.background(Palette.Deep).padding(horizontal = 8.dp, vertical = 6.dp)) {
         for (row in rows) Row {
-            for (k in row) Box(Modifier.weight(1f).height(50.dp).padding(2.dp).clip(RoundedCornerShape(10.dp)).clickable { onKey(k) }, Alignment.Center) {
-                Text(k, fontSize = if (k in "+-×") 18.sp else 20.sp, color = if (k in "+-×⌫") Palette.AccentLight else Palette.Text)
+            for (k in row) {
+                val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val pressed by source.collectIsPressedAsState()
+                val squeeze by animateFloatAsState(if (pressed) 0.92f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh), label = "key")
+                val op = k in listOf("+", "-", "×", "÷", "⌫")
+                Box(Modifier.weight(1f).height(52.dp).padding(3.dp).scale(squeeze)
+                    .silverCard(if (pressed) Palette.Card else Palette.CardHigh, if (pressed) Palette.EdgeBright else Palette.Edge, RoundedCornerShape(14.dp))
+                    .clickable(source, indication = null) { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onKey(k) },
+                    Alignment.Center) {
+                    if (k == "⌫") Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = Palette.Platinum)
+                    else Text(k, fontSize = if (op) 20.sp else 22.sp, fontWeight = FontWeight.Medium, color = if (op) Palette.Platinum else Palette.Text)
+                }
             }
         }
-        Row(Modifier.padding(top = 4.dp)) {
-            Button(onClick = onReset, colors = ButtonDefaults.buttonColors(containerColor = Palette.Red.copy(alpha = 0.8f)),
-                shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(50.dp).padding(2.dp)) { Text("Reset") }
-            Button(onClick = onDone, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(2f).height(50.dp).padding(2.dp)) { Text("Save") }
+        Row(Modifier.padding(top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PopButton(onClick = onReset, danger = true, modifier = Modifier.weight(1f)) { Text("Reset") }
+            PopButton(onClick = onDone, modifier = Modifier.weight(2f)) { Text("Save") }
         }
     }
 }
 
-/** The keypad's sums: + - × on amounts in pounds, worked out in pence. */
+/** The keypad's sums: + - × ÷ on amounts in pounds, worked out in pence. */
 object Calculator {
+    private const val OPS = "+-×÷"
     fun press(expr: String, key: String): String = when {
         key == "⌫" -> expr.dropLast(1)
-        key in "+-×" -> if (expr.isEmpty() || expr.last() in "+-×.") expr else expr + key
-        key == "." -> if (expr.takeLastWhile { it !in "+-×" }.contains('.')) expr else expr + key
+        key in OPS -> if (expr.isEmpty() || expr.last() in "$OPS.") expr else expr + key
+        key == "." -> if (expr.takeLastWhile { it !in OPS }.contains('.')) expr else expr + key
         else -> {
-            val part = expr.takeLastWhile { it !in "+-×" }
+            val part = expr.takeLastWhile { it !in OPS }
             if (part.substringAfter('.', "").length >= 2 && part.contains('.')) expr else if (expr.length >= 24) expr else expr + key
         }
     }
 
     fun evaluate(expr: String): Long? {
         if (expr.isEmpty()) return null
-        val tokens = Regex("[+\\-×]|[\\d.]+").findAll(expr).map { it.value }.toList()
+        val tokens = Regex("[+\\-×÷]|[\\d.]+").findAll(expr).map { it.value }.toList()
         return runCatching {
-            // × first, then + and -.
+            // × and ÷ first, then + and -.
             val terms = mutableListOf<Pair<String, java.math.BigDecimal>>()
             var sign = "+"
             var i = 0
             while (i < tokens.size) {
                 var value = java.math.BigDecimal(tokens[i]); i++
-                while (i + 1 < tokens.size && tokens[i] == "×") { value = value.multiply(java.math.BigDecimal(tokens[i + 1])); i += 2 }
+                while (i + 1 < tokens.size && (tokens[i] == "×" || tokens[i] == "÷")) {
+                    val by = java.math.BigDecimal(tokens[i + 1])
+                    value = if (tokens[i] == "×") value.multiply(by) else value.divide(by, 4, java.math.RoundingMode.HALF_UP)
+                    i += 2
+                }
                 terms.add(sign to value)
                 if (i < tokens.size) { sign = tokens[i]; i++ }
             }

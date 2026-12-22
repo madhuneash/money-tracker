@@ -58,6 +58,12 @@ class Vault(context: Context) {
     /** Which kind of hardware key this phone accepted, for Settings and for diagnosing problems. */
     val keyKind: String get() = prefs.getString(KEY_KIND, "") ?: ""
 
+    /**
+     * How many digits the PIN has (never the digits), so the lock screen can open the moment the last one is
+     * typed. 0 until it is known: set with the PIN, or learnt at the first unlock after an update.
+     */
+    val pinLength: Int get() = prefs.getInt(PIN_LENGTH, 0)
+
     fun lockedOutUntil(): Long = prefs.getLong(LOCKED_UNTIL, 0).takeIf { it > System.currentTimeMillis() } ?: 0
 
     fun unlock(pin: CharArray): PinResult {
@@ -71,7 +77,7 @@ class Vault(context: Context) {
         }
         return try {
             val key = gcmDecrypt(pinKey(pin, salt), inner)
-            prefs.edit().putInt(FAILURES, 0).remove(LOCKED_UNTIL).apply()
+            prefs.edit().putInt(FAILURES, 0).remove(LOCKED_UNTIL).putInt(PIN_LENGTH, pin.size).apply()
             PinResult.Unlocked(key)
         } catch (e: AEADBadTagException) {
             val failures = prefs.getInt(FAILURES, 0) + 1
@@ -99,6 +105,7 @@ class Vault(context: Context) {
             .putString(SALT, encode(salt))
             .putString(PIN_WRAPPED, encode(deviceEncrypt(inner)))
             .putInt(FAILURES, 0).remove(LOCKED_UNTIL)
+            .putInt(PIN_LENGTH, pin.size)
             .commit()
     }
 
@@ -282,5 +289,6 @@ class Vault(context: Context) {
         const val FAILURES = "failures"
         const val LOCKED_UNTIL = "locked_until"
         const val KEY_KIND = "key_kind"
+        const val PIN_LENGTH = "pin_length"
     }
 }

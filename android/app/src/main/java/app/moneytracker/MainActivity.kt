@@ -30,6 +30,7 @@ class MainActivity : FragmentActivity() {
         // Drawn behind the status and navigation bars; the theme picks light or dark icons for them.
         enableEdgeToEdge()
         app.moneytracker.ui.Look.load(this)
+        app.moneytracker.ui.Privacy.load(this)
         val session = (application as MoneyTrackerApp).session
         setContent {
             MoneyTheme {

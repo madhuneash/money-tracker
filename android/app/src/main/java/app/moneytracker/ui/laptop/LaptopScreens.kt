@@ -43,8 +43,9 @@ private fun Session.link(): LaptopLink? {
  * reachable (away from home), which is not worth mentioning after an automatic try.
  */
 suspend fun syncWithLaptop(session: Session, quiet: Boolean): String? {
-    val link = session.link() ?: return if (quiet) null else "Pair your laptop first."
+    val link = session.link() ?: run { app.moneytracker.ui.SyncState.kind = app.moneytracker.ui.SyncState.Kind.NOT_PAIRED; return if (quiet) null else "Pair your laptop first." }
     if (session.repo == null) return null
+    app.moneytracker.ui.SyncState.kind = app.moneytracker.ui.SyncState.Kind.SYNCING
     return try {
         // Each country syncs with the same country on the laptop. The UK goes first; its reply says which
         // other countries the laptop keeps apart (a laptop older than 1.7 keeps only one, so only the UK syncs).
@@ -63,6 +64,7 @@ suspend fun syncWithLaptop(session: Session, quiet: Boolean): String? {
                 done.sentAdded + one.sentAdded, done.conflicts + one.conflicts, done.giftNotes + one.giftNotes)
         }
         session.reload()
+        app.moneytracker.ui.SyncState.kind = app.moneytracker.ui.SyncState.Kind.LIVE
         val parts = listOfNotNull(
             done.added.takeIf { it > 0 }?.let { "$it from the laptop" },
             done.sentAdded.takeIf { it > 0 }?.let { "$it sent to the laptop" },
@@ -72,6 +74,7 @@ suspend fun syncWithLaptop(session: Session, quiet: Boolean): String? {
         if (parts.isEmpty()) (if (quiet && notes.isEmpty()) null else "Synced: already the same.$notes")
         else "Synced: " + parts.joinToString(", ") + "." + notes
     } catch (e: LaptopLink.Failure) {
+        app.moneytracker.ui.SyncState.kind = app.moneytracker.ui.SyncState.Kind.OFFLINE
         if (quiet && e.message?.startsWith("Could not reach") == true) null else e.message
     } catch (e: Exception) {
         "Sync failed: the laptop's reply could not be read."
@@ -123,8 +126,8 @@ fun LaptopCard(session: Session) {
                 session.main?.setting("laptop.lastSync")?.let { "Last sync: ${it.replace('T', ' ')}." }.orEmpty(),
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { run { status = syncWithLaptop(session, quiet = false) ?: "" } }, enabled = !busy) { Text("Sync now") }
-                OutlinedButton(onClick = { run { withContext(Dispatchers.IO) { session.link()!!.hello() }; status = "The laptop answered." } }, enabled = !busy) { Text("Test") }
+                PopButton(onClick = { run { status = syncWithLaptop(session, quiet = false) ?: "" } }, enabled = !busy) { Text("Sync now") }
+                GhostButton(onClick = { run { withContext(Dispatchers.IO) { session.link()!!.hello() }; status = "The laptop answered." } }, enabled = !busy) { Text("Test") }
                 TextButton(onClick = {
                     session.main?.let { r -> listOf(HOST, PORT, PIN, TOKEN).forEach { r.setSetting(it, null) } }
                     paired = false; seen = null; code = ""; status = "Forgotten on this phone. On the laptop, run phone-link --forget too."
@@ -149,7 +152,7 @@ fun LaptopCard(session: Session) {
             }
             if (seen == null) TextButton(onClick = { search() }, enabled = !searching) { Text("Search again") }
             if (seen != null) TextButton(onClick = { seen = null; code = "" }) { Text("Change address") }
-            if (seen == null) Button(onClick = { run { seen = withContext(Dispatchers.IO) { LaptopLink(host, 8443, null, null).certificate() } } },
+            if (seen == null) PopButton(onClick = { run { seen = withContext(Dispatchers.IO) { LaptopLink(host, 8443, null, null).certificate() } } },
                 enabled = host.isNotBlank() && !busy, modifier = Modifier.padding(top = 8.dp)) { Text("Connect") }
             AnimatedVisibility(seen != null) {
                 Column(Modifier.padding(top = 10.dp)) {
@@ -160,7 +163,7 @@ fun LaptopCard(session: Session) {
                     Text("4. Type the pairing code from the laptop:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                     InputField(code, { code = it.filter(Char::isDigit).take(8) }, singleLine = true, placeholder = { Text("8 digits") },
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
-                    Button(onClick = {
+                    PopButton(onClick = {
                         val pin = seen!!
                         run {
                             val token = withContext(Dispatchers.IO) { LaptopLink(host, 8443, pin, null).pair(code) }

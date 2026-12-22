@@ -1,5 +1,8 @@
 package app.moneytracker.ui
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -40,6 +43,7 @@ fun AccountsScreen(
     onPickStatements: () -> Unit, onPickCsv: (String) -> Unit,
     bills: List<BillOutcome> = emptyList(), pending: List<Repository.Pending> = emptyList(),
     onPickBills: () -> Unit = {}, onOpenBill: (Repository.Pending) -> Unit = {}, onTakeBill: () -> Unit = {},
+    queue: List<Staged> = emptyList(),
 ) {
     var csvFor by remember { mutableStateOf(false) }
     val month = YearMonth.now()
@@ -53,18 +57,18 @@ fun AccountsScreen(
                     "number printed on it are never saved. Nothing is uploaded.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    PopButton(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text("Statements")
                     }
-                    OutlinedButton(onClick = { csvFor = true }, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    GhostButton(onClick = { csvFor = true }, enabled = !busy, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.TableChart, null); Spacer(Modifier.width(6.dp)); Text("Bank CSV")
                     }
                 }
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onTakeBill, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    GhostButton(onClick = onTakeBill, enabled = !busy, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("Take photo")
                     }
-                    OutlinedButton(onClick = onPickBills, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    GhostButton(onClick = onPickBills, enabled = !busy, modifier = Modifier.weight(1f)) {
                         Icon(Icons.AutoMirrored.Rounded.ReceiptLong, null); Spacer(Modifier.width(6.dp)); Text("Bill photos")
                     }
                 }
@@ -78,6 +82,7 @@ fun AccountsScreen(
                     // Rows to come, while the statement or photo is read.
                     Loading(rows = 3)
                 }
+                ImportQueue(queue)
                 for (r in results) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
                     Icon(if (r.error == null) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null,
                         tint = if (r.error == null) Palette.Green else Palette.Red, modifier = Modifier.size(18.dp))
@@ -98,14 +103,17 @@ fun AccountsScreen(
             val spent = Ledger.totals(Ledger.within(mine, month.atDay(1), month.atEndOfMonth())).outcome
             // A statement is due about a month after the last imported transaction.
             val due = last != null && ChronoUnit.DAYS.between(last, LocalDate.now()) > 35
-            SectionCard {
+            // A brushed money card: tap it to see its latest payments.
+            var openCard by remember(a) { mutableStateOf(false) }
+            val haptic = rememberHaptic()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).moneyCard()
+                .clickable { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick); openCard = !openCard }
+                .animateContentSize(spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow)).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Card), Alignment.Center) {
-                        Icon(accountIcon(a), null, tint = Palette.AccentLight)
-                    }
+                    IconTile(accountIcon(a), Palette.Platinum)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(a, fontWeight = FontWeight.SemiBold)
+                        MicroHeader(a)
                         Text(when {
                             mine.isEmpty() -> "Nothing imported yet"
                             last == null -> "${mine.size} payments typed in"
@@ -114,8 +122,20 @@ fun AccountsScreen(
                         if (due) Text("A new statement is probably ready", color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(Money.format(-spent), color = if (spent > 0) Palette.Red else Palette.Muted, fontWeight = FontWeight.SemiBold)
-                        Text("this month", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        Text(Money.format(-spent), color = if (spent > 0) Palette.Red else Palette.Muted, style = MaterialTheme.typography.titleLarge)
+                        MicroHeader("this month")
+                    }
+                }
+                if (openCard) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = Palette.Edge)
+                    val latest = mine.sortedByDescending { it.date }.take(5)
+                    if (latest.isEmpty()) Text("No payments yet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    for (e in latest) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(e.date.format(D), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(84.dp))
+                        Text(e.note.ifBlank { e.description }, maxLines = 1, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(Money.format(e.pence, true), color = amountColour(e), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

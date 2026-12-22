@@ -1,5 +1,6 @@
 package app.moneytracker
 
+import app.moneytracker.core.Money
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -48,9 +49,10 @@ class ScreensOnDeviceTest {
 
     private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
 
+    // Choosing a PIN ends with OK; unlocking opens by itself on the last digit, so there is no OK then.
     private fun pin(digits: String) {
         for (d in digits) tap(d.toString())
-        tap("OK")
+        if (compose.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()) tap("OK")
     }
 
     @Test fun firstStartToErase() {
@@ -75,18 +77,50 @@ class ScreensOnDeviceTest {
         tap("Save")
         see("Choose a category.")
         tap("Groceries")
-        compose.onNodeWithText("e.g. Corner shop").performTextInput("Market stall")
+        compose.onNodeWithText("e.g. Corner shop", substring = true).performTextInput("Market stall")
         tap("Save")
         // Opens on the chart; the typed payment is on the Transactions tab, on its day.
         compose.onNodeWithContentDescription("Transactions").performClick()
         see("Market stall")
         see("12.50")
 
+        // ---- swiping a payment: right copies it to today, left deletes it, and Undo takes back either
+        fun payments(n: Int) = compose.waitUntil(10_000) { compose.onAllNodesWithText("Market stall").fetchSemanticsNodes().size == n }
+        fun slide(right: Boolean) = compose.onAllNodesWithText("Market stall").onFirst().performTouchInput {
+            val far = 700f
+            if (right) swipe(center, center + androidx.compose.ui.geometry.Offset(far, 0f), 300)
+            else swipe(center, center - androidx.compose.ui.geometry.Offset(far, 0f), 300)
+        }
+        payments(1)
+        slide(right = true)
+        see("Copied to today")
+        payments(2)
+        tap("Undo")
+        payments(1)
+        slide(right = false)
+        payments(0)
+        tap("Undo")
+        payments(1)
+
         // ---- every tab opens
-        for (tab in listOf("Stats", "Accounts", "Settings", "Transactions")) {
+        for (tab in listOf("Stats", "Accounts", "Transactions")) {
             compose.onNodeWithContentDescription(tab).performClick()
             compose.waitForIdle()
         }
+        // Settings is behind the gear, with a way back; the eye hides amounts and shows them again.
+        compose.onNodeWithContentDescription("Settings").performClick()
+        see("Change PIN")
+        compose.onNodeWithContentDescription("Back").performClick()
+        see("CREDITS")
+        compose.onNodeWithContentDescription("Hide amounts").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(Money.DOTS, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Show amounts").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(Money.DOTS, substring = true).fetchSemanticsNodes().isEmpty() }
+        // The bell opens the notification centre.
+        compose.onNodeWithContentDescription("Notifications").performClick()
+        see("Notifications")
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Stats").performClick()
         see("CARRIED FORWARD") // the credits and debits row is on Transactions now
 
@@ -97,7 +131,7 @@ class ScreensOnDeviceTest {
         tap("Save")
         see("Choose a category.")
         compose.onAllNodesWithText("Groceries").onLast().performClick() // the add screen is drawn over the chart
-        compose.onNodeWithText("e.g. Corner shop").performTextInput("Village shop")
+        compose.onNodeWithText("e.g. Corner shop", substring = true).performTextInput("Village shop")
         tap("Save")
         see("2 payments")
         compose.onNodeWithContentDescription("Show Groceries payments").performClick()
@@ -131,6 +165,7 @@ class ScreensOnDeviceTest {
         see("Bill photos")
         compose.onNodeWithContentDescription("Settings").performClick()
         see("Change PIN")
+        compose.onNodeWithContentDescription("Back").performClick()
 
         // ---- a new subcategory of Bills, made while adding a payment
         compose.onNodeWithContentDescription("Transactions").performClick()
@@ -141,7 +176,7 @@ class ScreensOnDeviceTest {
         compose.onNodeWithText("On its own").performScrollTo().performClick()
         tap("Under Bills")
         compose.onNodeWithText("Add").performScrollTo().performClick()
-        compose.onNodeWithText("e.g. Corner shop").performScrollTo().performTextInput("Leisure centre")
+        compose.onNodeWithText("e.g. Corner shop", substring = true).performScrollTo().performTextInput("Leisure centre")
         tap("Save")
         compose.onNodeWithContentDescription("Transactions").performClick()
         see("Leisure centre")

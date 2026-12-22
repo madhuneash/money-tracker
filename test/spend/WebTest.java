@@ -118,9 +118,9 @@ public class WebTest {
 
         // ---- transactions: search, filters, change a category
         page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click()");
-        t.eq(5L, page.eval("$('transactions').querySelectorAll('tbody tr, tr').length - 1"), "five payments listed");
+        t.eq(5L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "five payments listed");
         page.eval("$('txnSearch').value = 'tesco'; $('txnSearch').dispatchEvent(new Event('input'))");
-        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr').length - 1"), "search narrows the list");
+        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "search narrows the list");
         t.yes(page.eval("$('txnSummary').textContent").toString().startsWith("1 of 5 payments"), "search summary");
         page.eval("$('txnSearch').value = 'zzzz'; $('txnSearch').dispatchEvent(new Event('input'))");
         t.eq("No payments match the search.", page.eval("$('transactions').innerText.trim()"), "nothing found says so");
@@ -131,6 +131,78 @@ public class WebTest {
         page.waitFor("$('changed').textContent.startsWith('Saved as Eating out')");
         t.eq("Eating out", page.eval("document.querySelector('[aria-label=\"Category for COFFEE HOUSE LONDON\"]').value"),
                 "category changed from the list");
+        page.waitFor("$('toast').textContent.startsWith('Moved to Eating out')");
+        String coffee = "document.querySelector('[aria-label=\"Category for COFFEE HOUSE LONDON\"]').value";
+        page.eval("document.querySelector('#toast button').click()");
+        page.waitFor(coffee + " !== 'Eating out' && $('toast').textContent === 'Put back.'");
+        t.yes(true, "undo puts a category back");
+
+        // ---- kinds of payment, a header for each day, and picking several
+        t.eq(5L, page.eval("$('transactions').querySelectorAll('tr.day').length"), "a header for each day");
+        page.eval("document.querySelector('[data-kind=credits]').click()");
+        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "credits only");
+        page.eval("document.querySelector('[data-kind=debits]').click()");
+        t.eq(4L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "debits only");
+        page.eval("""
+                (() => { const click = (i, shiftKey) => document.querySelectorAll('#transactions tr[data-id] input[type=checkbox]')[i]
+                    .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey }));
+                  click(0, false); click(2, true); })()""");
+        t.eq(3L, page.eval("$('transactions').querySelectorAll('tr.picked').length"), "shift+click picks the run between");
+        t.eq(3L, page.eval("$('transactions').querySelectorAll('input[type=checkbox]:checked').length"), "picked rows are ticked");
+        t.yes(page.eval("$('bulkText').textContent").toString().startsWith("3 selected"), "selection bar counts them");
+        Object categories = page.eval("latest.transactions.map(t => t.id + t.category).sort().join()");
+        page.eval("$('bulkCategory').value = 'Shopping'; $('bulkApply').click()");
+        page.waitFor("$('toast').textContent.includes('moved to Shopping')");
+        t.eq(3L, page.eval("latest.transactions.filter(t => t.category === 'Shopping').length"), "picked payments moved");
+        t.eq(true, page.eval("$('bulk').hidden"), "selection bar closes");
+        page.eval("document.querySelector('#toast button').click()");
+        page.waitFor("$('toast').textContent === 'Put back.'");
+        t.eq(categories, page.eval("latest.transactions.map(t => t.id + t.category).sort().join()"), "undo puts them all back");
+        page.eval("document.querySelector('[data-kind=all]').click()");
+
+        // ---- a finger's swipe to the right picks a payment
+        page.eval("""
+                (() => { const line = document.querySelector('#transactions tr[data-id]');
+                  const send = (type, x) => line.cells[1].dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', clientX: x, clientY: 300 }));
+                  send('pointerdown', 100); send('pointermove', 160); send('pointermove', 220); send('pointerup', 220); })()""");
+        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr.picked').length"), "a swipe picks a payment");
+        page.eval("dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+        t.eq(true, page.eval("$('bulk').hidden"), "Escape clears the selection");
+
+        // ---- the eye hides every amount on every page, and is remembered
+        page.eval("$('eye').click()");
+        page.waitFor("!document.body.classList.contains('hiding') && $('kpis').innerText.includes('••••••')");
+        t.eq("", page.eval("(document.querySelector('main').textContent.match(/£[\\d,]*\\d\\.\\d\\d/g) || []).join(' ')"), "no amount left on any page");
+        page.go(base);
+        page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
+        t.yes(page.eval("$('kpis').innerText").toString().contains("••••••"), "still hidden after a reload");
+        page.eval("$('eye').click()");
+        page.waitFor("$('kpis').innerText.includes('£2,500.00')");
+        t.yes(true, "amounts shown again");
+
+        // ---- Ctrl+K, the bell and the gear
+        page.eval("dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }))");
+        t.eq(true, page.eval("$('finder').open"), "Ctrl+K opens the command box");
+        page.eval("$('findText').value = 'goals'; $('findText').oninput(); $('findText').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))");
+        t.eq("#/goals", page.eval("location.hash"), "Enter goes to the page found");
+        t.eq(false, page.eval("$('finder').open"), "and closes the box");
+        page.eval("$('bell').click()");
+        t.eq(true, page.eval("$('drawer').classList.contains('open') && $('notices').children.length > 0"), "the bell opens its drawer");
+        page.eval("$('readAll').click()");
+        t.eq(true, page.eval("$('bellCount').hidden"), "mark all read clears the count");
+        page.eval("$('drawerClose').click(); $('gear').click()");
+        t.eq(true, page.eval("$('settings').open"), "the gear opens settings");
+        page.eval("$('settingsClose').click()");
+
+        // ---- files dropped anywhere
+        page.eval("""
+                (() => { const dt = new DataTransfer(); dt.items.add(new File(['not a pdf'], 'dropped.pdf', { type: 'application/pdf' }));
+                  dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, cancelable: true }));
+                  window.zoneShown = !$('dropZone').hidden;
+                  dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true })); })()""");
+        t.eq(true, page.eval("zoneShown && $('dropZone').hidden"), "the drop area shows, then goes");
+        page.waitFor("$('statementResults').innerText.includes('FAILED')");
+        t.yes(page.eval("$('statementResults').innerText").toString().contains("dropped.pdf"), "a dropped statement is read and reported");
 
         // ---- budgets
         page.eval("document.querySelector('.tab[data-tab=\"spending\"]').click()");
@@ -141,6 +213,7 @@ public class WebTest {
         page.waitFor("$('toast').textContent.startsWith('Budget for Groceries')");
         page.waitFor("$('goals').innerText.includes('£200.00')");
         t.yes(page.eval("$('goals').innerText").toString().contains("£45.20 of £200.00"), "budget progress on the overview");
+        t.yes(page.eval("$('goals').textContent").toString().contains("On pace · £154.80 under"), "a past month's pace counts in full");
 
         // ---- import a CSV through the file box
         page.eval("document.querySelector('.tab[data-tab=\"import\"]').click()");
@@ -194,6 +267,9 @@ public class WebTest {
                       const r = e.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 2; })
                       .slice(0, 3).map(e => e.tagName + '#' + e.id + '.' + e.className).join(', ')"""),
                     "nothing runs off a phone screen on " + tab);
+            if (tab.equals("transactions"))
+                t.eq(true, page.eval("$('transactions').parentElement.scrollWidth <= $('transactions').parentElement.clientWidth + 1"),
+                        "payments fit a phone screen without scrolling sideways");
         }
         page.call("Emulation.clearDeviceMetricsOverride", Map.of());
 

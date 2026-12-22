@@ -106,8 +106,9 @@ object Ui {
 fun BarActions(content: @Composable RowScope.() -> Unit) {
     val latest by rememberUpdatedState(content)
     val mine = remember { val f: @Composable RowScope.() -> Unit = { latest(this) }; f }
-    DisposableEffect(Unit) {
-        Ui.actions = mine
+    val active = LocalPageActive.current
+    DisposableEffect(active) {
+        if (active) Ui.actions = mine
         onDispose { if (Ui.actions === mine) Ui.actions = null }
     }
 }
@@ -331,7 +332,7 @@ fun Modifier.selectableRow(selecting: Boolean, onOpen: () -> Unit, onToggle: () 
 @Composable
 fun SelectCheck(selected: Boolean, selecting: Boolean) {
     AnimatedVisibility(selecting, enter = scaleIn(spring(Spring.DampingRatioMediumBouncy)) + fadeIn(), exit = scaleOut() + fadeOut()) {
-        val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "check")
+        val bg by animateColorAsState(if (selected) Palette.Platinum else Color.Transparent, label = "check")
         Box(Modifier.padding(end = 12.dp).size(26.dp).clip(CircleShape).background(bg)
             .then(if (selected) Modifier else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)), Alignment.Center) {
             if (selected) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
@@ -346,9 +347,11 @@ fun SelectableRow(scope: String, id: String, all: List<String>, actions: List<Bu
     val haptic = rememberHaptic()
     val selecting = Ui.selecting && Ui.selectScope == scope
     val picked = Ui.isSelected(scope, id)
-    val bg by animateColorAsState(if (picked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, label = "row")
+    val bg by animateColorAsState(if (picked) Palette.CardHigh else Palette.Background, label = "row")
+    val edge by animateColorAsState(if (picked) Palette.EdgeBright else Color.Transparent, label = "edge")
     val shrink by animateFloatAsState(if (picked) 0.97f else 1f, spring(Spring.DampingRatioMediumBouncy), label = "pick")
-    Row(Modifier.fillMaxWidth().scale(shrink).padding(horizontal = 8.dp).clip(MaterialTheme.shapes.large).background(bg)
+    // A picked row gets a bright silver edge.
+    Row(Modifier.fillMaxWidth().scale(shrink).padding(horizontal = 8.dp).silverCard(bg, edge, MaterialTheme.shapes.large, 2.dp)
         .selectableRow(selecting, onOpen, { Ui.toggle(scope, id, actions, all) }, haptic).padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         SelectCheck(picked, selecting)
