@@ -36,6 +36,7 @@ $remote = '/sdcard/Android/data/app.moneytracker/files/docs-pictures'
 & $adb -s $serial shell am instrument -w -e pictures true -e class app.moneytracker.DocsPicturesTest app.moneytracker.test/androidx.test.runner.AndroidJUnitRunner
 foreach ($name in (& $adb -s $serial shell ls $remote)) {
     $name = $name.Trim()
-    if ($name -like 'phone-*.png') { & $adb -s $serial pull "$remote/$name" "$out\$name" 2>&1 | Out-Null; "  $name" }
+    # Only the ones the docs show; the test also takes a few for checking by eye.
+    if ($name -like 'phone-*.png' -and (Select-String -Quiet -SimpleMatch $name README.md, docs\SCREENSHOTS.md)) { & $adb -s $serial pull "$remote/$name" "$out\$name" 2>&1 | Out-Null; "  $name" }
 }
 & $adb -s $serial shell rm -rf $remote
