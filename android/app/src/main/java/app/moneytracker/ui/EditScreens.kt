@@ -171,7 +171,7 @@ fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chose
         for ((c, _) in groups) chip(c)
     }
     for ((parent, children) in groups) if (children.isNotEmpty()) {
-        Text("$parent ›", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+        Text("Kinds of $parent", color = Palette.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
         ChipFlow {
             for (c in children) chip(c)
         }

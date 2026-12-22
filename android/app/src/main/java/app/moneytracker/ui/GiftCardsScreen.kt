@@ -81,7 +81,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
         item { SectionHead("Your cards") }
         if (cards.isEmpty()) item {
             Empty(Icons.Rounded.CardGiftcard, "No gift cards here yet",
-                "Gift cards come from your laptop. Pair it under Settings → Laptop and sync.")
+                "Gift cards come from your laptop. Pair it in Settings, under Laptop, then sync.")
         }
         items(cards, key = { "c" + it.id }) { c -> CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } }) }
     }

@@ -2,6 +2,7 @@ package app.moneytracker
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.core.Backup
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
 import app.moneytracker.core.Country
@@ -10,6 +11,8 @@ import app.moneytracker.core.GiftCards
 import app.moneytracker.data.Repository
 import app.moneytracker.security.KeyStoreProblem
 import app.moneytracker.security.Vault
+import app.moneytracker.ui.read as readBackup
+import app.moneytracker.ui.write as writeBackup
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -67,6 +70,35 @@ class DataOnDeviceTest {
         assertEquals("Groceries", entries.first { it.description.startsWith("TESCO") }.category)
         assertEquals("Income", entries.first { it.description.startsWith("ACME") }.category)
         assertEquals("both tries are in the history", listOf(0, 6), r.imports().map { it.added })
+    }
+
+    /** A backup made on one phone opens on another behind a new PIN, with everything in it, for both countries. */
+    @Test fun backupMovesToANewPhone() {
+        val s = app.session
+        val file = File(context.cacheDir, "test.mtbackup")
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            s.open(vault.create("123456".toCharArray()))
+            s.main!!.add("Monzo", Csv.parse(statement), "statement")
+            s.main!!.setSetting("laptop.host", "laptop.example")
+            s.withRepo(Country.INDIA) { it.add("HDFC", Csv.parse("Date,Description,Amount\n02/11/2026,CHAI SHOP,-40.00"), "statement") }
+            val uri = android.net.Uri.fromFile(file)
+            writeBackup(context, uri, Backup.seal(s.backup(context), "correct horse 7"))
+            assertEquals("still open after the backup", 6, s.main!!.entries().size)
+            assertFalse("locked", String(file.readBytes(), Charsets.ISO_8859_1).contains("TESCO"))
+            // The new phone: nothing set up, and different hardware keys.
+            s.eraseAll()
+            assertFalse(vault.isSetUp)
+            try { Backup.open(readBackup(context, uri), "wrong horse 77"); fail("opened with the wrong password") } catch (e: Backup.WrongPassword) { }
+            s.restore(Backup.open(readBackup(context, uri), "correct horse 7"), "987654".toCharArray())
+            assertEquals(6, s.main!!.entries().size)
+            assertEquals("laptop.example", s.main!!.setting("laptop.host"))
+            assertEquals(1, s.withRepo(Country.INDIA) { it.entries().size })
+            s.lock()
+            assertTrue("the old PIN is not in the backup", vault.unlock("123456".toCharArray()) is Vault.PinResult.Wrong)
+            s.open((vault.unlock("987654".toCharArray()) as Vault.PinResult.Unlocked).key)
+            assertEquals(6, s.main!!.entries().size)
+        }
+        file.delete()
     }
 
     /** An update must keep everything a phone already holds: payments, items and bills left to check. */

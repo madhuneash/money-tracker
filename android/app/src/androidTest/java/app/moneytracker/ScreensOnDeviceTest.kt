@@ -215,7 +215,7 @@ class ScreensOnDeviceTest {
         compose.onNodeWithContentDescription("Transactions").performClick()
         see("Leisure centre")
         tap("Leisure centre")
-        see("Bills ›") // its subcategories are listed under it: Electricity, Gas... and the new one
+        see("Kinds of Bills") // its subcategories are listed under it: Electricity, Gas... and the new one
         see("Gym membership")
         // ---- the sheet closes when its handle is dragged down
         compose.onNodeWithTag("sheet handle", useUnmergedTree = true).performTouchInput { swipeDown(startY = centerY, endY = centerY + 700f) }
@@ -249,15 +249,15 @@ class ScreensOnDeviceTest {
         pin("123456")
         compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
-        // ---- erasing everything starts again from the beginning
+        // ---- Settings offers a backup, and no longer a way to erase everything
         compose.onNodeWithContentDescription("Settings").performClick()
-        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Erase everything"))
-        tap("Erase everything")
-        see("Erase everything?")
-        tap("Erase")
-        see("Choose a PIN")
-        check(!Repository.exists(context)) { "database file left behind" }
-        check(!app.session.vault.isSetUp) { "keys left behind" }
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Back up everything"))
+        check(compose.onAllNodesWithText("Erase everything").fetchSemanticsNodes().isEmpty()) { "Erase everything is back" }
+        tap("Back up everything")
+        see("Choose where")
+        tap("Cancel")
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.eraseAll() }
+        see("Restore a backup")
 
         // ---- a longer PIN of unknown length: its digits count as one try, however many are checked
         val vault = app.session.vault

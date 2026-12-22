@@ -4,7 +4,6 @@ import spend.money.*;
 import spend.statements.*;
 
 import java.io.IOException;
-import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -43,9 +42,11 @@ public final class Bill {
     /** Money off a group of items ("Mix & Match 3 For £10.00"), not the name of one. */
     private static final Pattern OFFER = Pattern.compile("(?i)\\b(mix|match|for|off|coupon|discount|reward|promo|deal)\\b");
     private static final Pattern DUE = Pattern.compile("(?i)\\b(balance d\\w{0,2}|to pay|amount due)\\b");
-    /** The reader sometimes adds spaces inside a date, as in "10/1 1 / 2026". */
-    private static final Pattern DATE = Pattern.compile(
-            "(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)");
+    /** An order page puts how many beside the price, under the name: "Qty: 1  £9.99". */
+    private static final Pattern QTY_ROW = Pattern.compile("(?i)^[qo0][ti1l][yv]\\s?[:.]?\\s?(\\d{1,2}|[Il|])$");
+    /** Rows of an order page that are not part of a product's name. */
+    private static final Pattern ORDER_WORDS = Pattern.compile(
+            "(?i)(:|\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|return\\w*|orders?|ordered|sold by|details)\\b)");
 
     public static Map<String, Object> read(byte[] image) throws IOException {
         List<Screenshot.Line> first = Screenshot.linesOf(image);
@@ -276,7 +277,8 @@ public final class Bill {
         // The heading is often faint, or its words sit at different heights, so it cannot be relied on. A row
         // that ends in a price and then 0.00 or money off shows the second column is there all the same.
         if (rows.stream().anyMatch(Bill::hasSavingColumn)) savingColumn = true;
-        for (String text : rows) {
+        for (int index = 0; index < rows.size(); index++) {
+            String text = rows.get(index);
             // A leading 1 is often read apart from the rest of its number: "1 0.50" is 10.50.
             // It may also come out as a small L or capital i: "l.89" is 1.89.
             String row = text.replaceAll("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))", "$11")
@@ -350,6 +352,19 @@ public final class Bill {
             // "2 x £2.89" on the same row as the item gives the quantity. The line's price divided by the
             // unit price is more reliable than the count read, which can merge with a product code.
             int quantity = 1;
+            Matcher ordered = QTY_ROW.matcher(name);
+            List<String> above = ordered.find() ? nameAbove(rows, index) : List.of();
+            if (!above.isEmpty()) {
+                quantity = ordered.group(1).matches("\\d+") ? Math.max(1, Integer.parseInt(ordered.group(1))) : 1;
+                name = String.join(" ", above);
+                // Those rows were kept as names still looking for a price: this is it.
+                for (int k = unpriced.size() - 1; k >= 0; k--)
+                    if (above.contains(unpriced.get(k))) {
+                        unpriced.remove(k);
+                        unpricedAt.remove(k);
+                        unpricedSaved.remove(k);
+                    }
+            }
             Matcher counted = qtyColumn ? LEADING_QTY.matcher(name) : null;
             if (counted != null && counted.find()) {
                 // A faint 1 reads as I or l.
@@ -417,29 +432,34 @@ public final class Bill {
             if (gifted) tender = "gift";
             else if (tender.isEmpty() && low.matches(".*(visa|mastercard|debit|contactless).*")) tender = "card";
         }
+        // An order page names the card above the total: "Visa Card ending 1234".
+        if (tender.isEmpty() && rows.stream().anyMatch(r -> r.matches("(?i).*\\b(visa|mastercard|amex|card)\\b.*\\bending\\b.*")
+                && !r.matches("(?i).*(gift|voucher).*"))) tender = "card";
         // Part gift card, part bank card or cash: only when the two amounts printed make up the total.
         long gift = 0;
         for (long part : new long[] {byGift.stream().mapToLong(Long::longValue).sum(), byGift.isEmpty() ? 0 : byGift.get(0)})
             if (gift == 0 && part > 0 && part < total && others.contains(total - part)) gift = part;
         if (gift > 0) tender = cash ? "cash" : "card";
-        String all = String.join("\n", rows);
-        String date = "";
-        Matcher d = DATE.matcher(all);
-        while (date.isEmpty() && d.find()) {
-            int year = Integer.parseInt(d.group(3).replace(" ", ""));
-            try {
-                LocalDate day = LocalDate.of(year < 100 ? 2000 + year : year,
-                        Integer.parseInt(d.group(2).replace(" ", "")), Integer.parseInt(d.group(1).replace(" ", "")));
-                // Reference numbers can look like dates, so only believable ones count.
-                if (day.getYear() >= 2015 && !day.isAfter(LocalDate.now().plusDays(1))) date = day.toString();
-            } catch (DateTimeException ignored) {
-                // not a date after all
-            }
-        }
-        return Store.map("shop", Screenshot.details(all).get("shop"), "date", date, "total", total, "tender", tender, "gift", gift,
+        String all = String.join("\n", rows), shop = (String) Screenshot.details(all).get("shop");
+        // Argos's app never names itself on an order, but only it has both a Trolley and a Wishlist along the bottom.
+        if (shop.isEmpty() && all.matches("(?is).*\\btrolley\\b.*") && all.matches("(?is).*\\bwishlist\\b.*")) shop = "Argos";
+        return Store.map("shop", shop, "date", BillDate.find(rows, LocalDate.now()), "total", total, "tender", tender, "gift", gift,
                 "items", items.stream().limit(100)
                         .map(i -> Store.map("name", i.name(), "quantity", i.quantity(), "pence", i.pence(),
                                 "saved", i.saved())).toList());
+    }
+
+    /** The product's name on an order page: up to three rows above its "Qty" row, past any product code. */
+    private static List<String> nameAbove(List<String> rows, int at) {
+        List<String> name = new ArrayList<>();
+        for (int j = at - 1; j >= 0; j--) {
+            String row = rows.get(j).strip();
+            if (row.matches("[\\d ]*")) continue;
+            if (name.size() == 3 || row.chars().filter(Character::isLetter).count() < 2 || PRICE.matcher(row).find()
+                    || NOT_AN_ITEM.matcher(row).find() || ORDER_WORDS.matcher(row).find() || PHONE_BAR.matcher(row).find()) break;
+            name.addFirst(row);
+        }
+        return name;
     }
 
     /** A price, then a second one that is 0.00 or money off: "LARGE EGGS £2.50 £0.00". */

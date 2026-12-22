@@ -66,6 +66,11 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 
 - **Any screen:** the app fits small and large phones, tablets, a phone on its side, and Android's larger text sizes.
   Where a button is tight it uses a shorter word (**Recurring** becomes **Repeat**).
+- **Order screenshots:** a screenshot of an order in a shop's app or website works like a bill photo. The app takes the
+  date beside "Purchased" or "Ordered", not the delivery or return date, so include that line in the screenshot.
+- **Moving to a new phone:** Settings, then **Back up everything**. Choose a backup password, then pick **Drive** (or
+  any other place) in Android's save screen. On the new phone, install the app, tap **Restore a backup** on the first
+  screen, pick the file from Drive, type its password and choose a new PIN. Nobody can reset the backup password.
 - **Getting about:** swipe sideways, or use the bar at the bottom, for Stats, Transactions and Accounts. Settings is
   behind the gear at the top.
 - **PIN:** the app opens on the last digit, with no OK to press. Only choosing a new PIN needs a button.

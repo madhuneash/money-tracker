@@ -1,6 +1,5 @@
 package app.moneytracker.core
 
-import java.time.DateTimeException
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
@@ -34,7 +33,10 @@ object Bills {
         RegexOption.IGNORE_CASE)
     private val UNIT = Regex("(?:\\s+[xX])?\\s+[£EQ]\\s?([\\dOolI]{1,3}\\s?[.,]\\s?[\\dOo]{2})$")
     private val EACH = Regex("(\\d{1,2})\\s?[xX]\\s+[£EQ]?\\s?[\\dOoQlI]{0,3}\\s?[.,]\\s?[\\dOo]{2}$")
-    private val DATE = Regex("(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)")
+    /** An order page puts how many beside the price, under the name: "Qty: 1  £9.99". */
+    private val QTY_ROW = Regex("^[qo0][ti1l][yv]\\s?[:.]?\\s?(\\d{1,2}|[Il|])$", RegexOption.IGNORE_CASE)
+    /** Rows of an order page that are not part of a product's name. */
+    private val ORDER_WORDS = Regex("(:|\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|return\\w*|orders?|ordered|sold by|details)\\b)", RegexOption.IGNORE_CASE)
     private val SKIP_UNPRICED = Regex(".*(kg|/kg|@|coupon|reward|off|cut|plus).*", RegexOption.IGNORE_CASE)
     private val BARE_COUNT = Regex("(\\d)\\s?[xX]$")
     /** A column heading for the money off beside each price ("AMOUNT SAVING"), as on Iceland's bills. */
@@ -81,7 +83,7 @@ object Bills {
         // The heading is often faint, or its words sit at different heights, so it cannot be relied on. A row
         // that ends in a price and then 0.00 or money off shows the second column is there all the same.
         if (rows.any(::hasSavingColumn)) savingColumn = true
-        for (text in rows) {
+        for ((index, text) in rows.withIndex()) {
             // A leading 1 read apart ("1 0.50" is 10.50), or read as a small L or capital i ("l.89").
             val row = text.replace(Regex("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))"), "$11")
                 .replace(Regex("(?<![\\d.,])([-£E]?1) (?=\\d{1,2}[.,]\\d\\d)"), "$1")
@@ -147,6 +149,15 @@ object Bills {
                 continue
             }
             var quantity = 1
+            QTY_ROW.find(name)?.let {
+                val above = nameAbove(rows, index)
+                if (above.isNotEmpty()) {
+                    quantity = (it.groupValues[1].toIntOrNull() ?: 1).coerceAtLeast(1)
+                    name = above.joinToString(" ")
+                    // Those rows were kept as names still looking for a price: this is it.
+                    for (k in unpriced.indices.reversed()) if (unpriced[k] in above) { unpriced.removeAt(k); unpricedAt.removeAt(k); unpricedSaved.removeAt(k) }
+                }
+            }
             if (qtyColumn) LEADING_QTY.find(name)?.let {
                 quantity = (it.groupValues[1].toIntOrNull() ?: 1).coerceAtLeast(1) // a faint 1 reads as I or l
                 name = name.substring(it.range.last + 1)
@@ -198,21 +209,14 @@ object Bills {
             if (gifted) tender = "gift"
             else if (tender.isEmpty() && low.matches(Regex(".*(visa|mastercard|debit|contactless).*"))) tender = "card"
         }
+        // An order page names the card above the total: "Visa Card ending 1234".
+        if (tender.isEmpty() && rows.any { it.contains(Regex("\\b(visa|mastercard|amex|card)\\b.*\\bending\\b", RegexOption.IGNORE_CASE)) &&
+                !it.contains(Regex("gift|voucher", RegexOption.IGNORE_CASE)) }) tender = "card"
         // Part gift card, part bank card or cash: only when the two amounts printed make up the total.
         val gift = listOf(byGift.sum(), byGift.firstOrNull() ?: 0L).firstOrNull { it in 1 until total && (total - it) in others } ?: 0L
         if (gift > 0) tender = if (cash) "cash" else "card"
         val all = rows.joinToString("\n")
-        var date = ""
-        for (d in DATE.findAll(all)) {
-            val year = d.groupValues[3].replace(" ", "").toInt()
-            try {
-                val day = LocalDate.of(if (year < 100) 2000 + year else year, d.groupValues[2].replace(" ", "").toInt(),
-                    d.groupValues[1].replace(" ", "").toInt())
-                // Reference numbers can look like dates, so only believable ones count.
-                if (day.year >= 2015 && !day.isAfter(today.plusDays(1))) { date = day.toString(); break }
-            } catch (_: DateTimeException) { }
-        }
-        return BillDraft(shop(all), date, total, tender, items.take(100), gift)
+        return BillDraft(shop(all).ifEmpty { shopByPage(all) }, BillDate.find(rows, today), total, tender, items.take(100), gift)
     }
 
     /** A price, then a second one that is 0.00 or money off: "LARGE EGGS £2.50 £0.00". */
@@ -226,6 +230,23 @@ object Bills {
 
     /** I, l and 1 look alike in print, so "lceland" is Iceland. */
     private fun alike(s: String) = s.replace('i', 'l').replace('1', 'l')
+
+    /** The product's name on an order page: up to three rows above its "Qty" row, past any product code. */
+    private fun nameAbove(rows: List<String>, at: Int): List<String> {
+        val name = mutableListOf<String>()
+        for (j in at - 1 downTo 0) {
+            val row = rows[j].trim()
+            if (row.all { it.isDigit() || it == ' ' }) continue
+            if (name.size == 3 || row.count { it.isLetter() } < 2 || PRICE.containsMatchIn(row) || NOT_AN_ITEM.containsMatchIn(row)
+                || ORDER_WORDS.containsMatchIn(row) || PHONE_BAR.containsMatchIn(row)) break
+            name.add(0, row)
+        }
+        return name
+    }
+
+    /** Argos's app never names itself on an order, but only it has both a Trolley and a Wishlist along the bottom. */
+    private fun shopByPage(text: String): String =
+        if (listOf("trolley", "wishlist").all { Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) }) "Argos" else ""
 
     /** The shop named nearest the top. */
     fun shop(text: String): String {

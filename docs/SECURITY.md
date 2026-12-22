@@ -65,7 +65,8 @@ use the network, allow **private networks only**.
 | PIN guessing | PIN of 6 to 12 digits. After 5 wrong PINs the app pauses for 30 seconds, doubling with each further wrong PIN, up to an hour. How many digits your PIN has is kept in the app's private storage, so it can open on the last one; the digits never are |
 | Locks itself | After a minute in the background (5 minutes while you are in the camera or a file picker) |
 | No screenshots or screen recording | `FLAG_SECURE` on every screen |
-| Nothing in backups | `allowBackup="false"` and no cloud or device-transfer backup |
+| No automatic backups | `allowBackup="false"` and no cloud or device-transfer backup |
+| Backups you make are locked | One file, AES-256-GCM, with a key made from a password you choose (PBKDF2-SHA256, 600,000 rounds). It holds the data, the database key and the laptop pairing, but not your PIN. You pick where it goes in Android's own screen; the app never signs in to Google Drive |
 | No statement or photo stored | Read in memory. A camera photo, which Android can only hand over as a file, is written to the app's private cache, read, then overwritten and deleted. Anything left by a crash is wiped at the next start |
 | No tracking | ML Kit's usage reporting is removed from the app. The app has no analytics |
 

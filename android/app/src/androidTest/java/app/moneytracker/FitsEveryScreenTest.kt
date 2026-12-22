@@ -160,6 +160,7 @@ class FitsEveryScreenTest {
             compose.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - Offset(0f, height / 3f), 600) }; at("card open")
             press("Settings"); at("settings")
             repeat(3) { compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() }; compose.waitForIdle(); at("settings ${it + 2}") }
+            compose.onNodeWithText("Back up everything").performScrollTo().performClick(); see("Backup password"); Thread.sleep(500); at("backup")
         } catch (t: Throwable) {
             at("stopped here")
             throw AssertionError("On ${s.name}: ${t.message}\nFound so far:\n" + problems.distinct().joinToString("\n"), t)

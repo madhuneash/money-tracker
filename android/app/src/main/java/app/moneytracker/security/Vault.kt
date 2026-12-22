@@ -44,10 +44,10 @@ class Vault(context: Context) {
         class LockedOut(val untilMillis: Long) : PinResult
     }
 
-    /** First run: makes the database key and protects it with the PIN. Returns the key. */
-    fun create(pin: CharArray): ByteArray {
+    /** First run: makes the database key (or takes a backup's) and protects it with the PIN. Returns the key. */
+    fun create(pin: CharArray, from: ByteArray? = null): ByteArray {
         require(pin.size in 6..12 && pin.all { it.isDigit() }) { "Use 6 to 12 digits." }
-        val dbKey = ByteArray(32).also(random::nextBytes)
+        val dbKey = from?.copyOf() ?: ByteArray(32).also(random::nextBytes)
         // A first try that failed part-way may have left keys behind; start clean.
         runCatching { keyStore.deleteEntry(DEVICE_KEY) }
         runCatching { keyStore.deleteEntry(BIO_KEY) }

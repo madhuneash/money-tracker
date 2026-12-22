@@ -58,8 +58,8 @@ TLS ([SECURITY.md](SECURITY.md#phone-link-laptop--phone)).
 ## Deleting your data
 
 - **Laptop:** stop the app and delete the `data` folder (for the installed app, the whole `%LOCALAPPDATA%\Money tracker` folder). That removes everything.
-- **Phone:** Settings → **Erase everything** in the app, or uninstall it. The encryption key is
-  destroyed with it, so nothing can be recovered.
+- **Phone:** uninstall the app. The encryption key is destroyed with it, so nothing on the phone can be recovered.
+  Backups you saved elsewhere stay there until you delete them.
 - **One import:** see [Undoing a wrong import](USING.md#things-to-know).
 
 ## Statements you import

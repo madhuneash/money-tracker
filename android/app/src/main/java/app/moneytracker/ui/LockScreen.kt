@@ -59,7 +59,7 @@ fun askBiometric(activity: FragmentActivity, title: String, cipher: Cipher?, don
             }
             override fun onAuthenticationError(code: Int, message: CharSequence) {
                 if (code != BiometricPrompt.ERROR_NEGATIVE_BUTTON && code != BiometricPrompt.ERROR_USER_CANCELED &&
-                    code != BiometricPrompt.ERROR_CANCELED) failed(PromptError(message.toString()))
+                    code != BiometricPrompt.ERROR_CANCELED) failed(PromptError(app.moneytracker.core.Words.plain(message.toString())))
             }
         })
         val info = BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle("Money tracker")
@@ -77,8 +77,8 @@ fun fingerprintTrouble(t: Throwable) = when {
     // Seen on an Infinix (Android 13): the phone's key store was never set up with the screen lock,
     // so it refuses every fingerprint-locked key. Setting the screen lock again sets it up.
     generateSequence(t) { it.cause }.any { it.message?.contains("Keystore not initialized") == true } ->
-        "This phone's secure key store isn't ready for fingerprint keys. In Android Settings → Security → " +
-            "Screen lock, set your screen lock again (the same PIN is fine), then turn this on again. Your app PIN still works."
+        "This phone's secure key store isn't ready for fingerprint keys. Open Android Settings, then Security, then " +
+            "Screen lock. Set your screen lock again (the same PIN is fine), then turn this on again. Your app PIN still works."
     else -> "Fingerprint did not work (${describe(t)}). Use your PIN."
 }
 
@@ -99,6 +99,9 @@ fun LockScreen(session: Session) {
     var pin by remember { mutableStateOf("") }
     var firstPin by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("") }
+    // A backup opened with its password, waiting for this phone's new PIN.
+    var restored by remember { mutableStateOf<app.moneytracker.core.Backup.Contents?>(null) }
+    val restore = rememberRestore { restored = it; pin = ""; firstPin = null; message = ""; problem = "" }
     var busy by remember { mutableStateOf(false) }
     var lockedUntil by remember { mutableLongStateOf(vault.lockedOutUntil()) }
     val shake = remember { Animatable(0f) }
@@ -177,8 +180,9 @@ fun LockScreen(session: Session) {
                 else -> scope.launch {
                     busy = true
                     try {
-                        val key = withContext(Dispatchers.IO) { vault.create(entered.toCharArray()) }
-                        withContext(Dispatchers.IO) { session.open(key) }
+                        withContext(Dispatchers.IO) {
+                            restored?.let { session.restore(it, entered.toCharArray()) } ?: session.open(vault.create(entered.toCharArray()))
+                        }
                     } catch (t: Throwable) {
                         // Nothing is stored yet, so undo the half-made setup and let you try again.
                         withContext(Dispatchers.IO) { runCatching { session.eraseAll() } }
@@ -224,7 +228,13 @@ fun LockScreen(session: Session) {
     val short = isShort()
     val small = maxHeight < 640.dp
     val height = maxHeight
-    val keySize = (if (short) (height - 36.dp - 72.dp) / 4 else (height - (if (small) 316.dp else 398.dp)) / 4).coerceIn(44.dp, 72.dp)
+    val offerRestore = firstRun && firstPin == null && restored == null
+    val keySize = (if (short) (height - 36.dp - 72.dp) / 4 else (height - (if (small) 316.dp else 398.dp) - (if (offerRestore) 48.dp else 0.dp)) / 4).coerceIn(44.dp, 72.dp)
+    val restoreLink: @Composable () -> Unit = {
+        if (offerRestore) TextButton(onClick = restore, enabled = !busy) {
+            FitText("Moving from another phone? Restore a backup", "Restore a backup", "Restore")
+        }
+    }
     val words: @Composable ColumnScope.() -> Unit = {
         if (!small) Box(Modifier.size(64.dp).silverCard(Palette.CardHigh, Palette.EdgeBright.copy(alpha = 0.5f), CircleShape), Alignment.Center) {
             Icon(Icons.Rounded.Lock, null, tint = Palette.Platinum, modifier = Modifier.size(30.dp))
@@ -242,7 +252,8 @@ fun LockScreen(session: Session) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            if (firstRun) "6 to 12 digits. It protects your data on this phone, which is encrypted and never leaves it."
+            if (restored != null) "Your backup from ${java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.UK).format(restored!!.made)} is open. Choose a PIN of 6 to 12 digits for this phone."
+            else if (firstRun) "6 to 12 digits. It protects your data, which is encrypted and stays on this phone."
             else "Your data is encrypted and stays on this phone.",
             color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
         )
@@ -283,6 +294,7 @@ fun LockScreen(session: Session) {
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
             else TextButton(onClick = { confirmErase = true }) { Text("Erase and start again", color = Palette.Red) }
         }
+        if (short) restoreLink()
     }
     val fingerprint = !firstRun && vault.biometricEnabled && biometricsAvailable(activity)
     val pad: @Composable ColumnScope.() -> Unit = {
@@ -296,6 +308,7 @@ fun LockScreen(session: Session) {
         Spacer(Modifier.height(16.dp))
         // Only while choosing a new PIN: the app cannot know when you have finished picking one.
         if (firstRun && firstPin == null) PopButton(onClick = ::submit, enabled = !busy && pin.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { ButtonText("Next") }
+        if (!short) restoreLink()
         if (fingerprint) {
             GhostButton(onClick = ::biometricUnlock, enabled = !busy && !locked, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Fingerprint, null)
@@ -336,7 +349,7 @@ fun LockScreen(session: Session) {
 fun describe(t: Throwable): String {
     val root = generateSequence(t) { it.cause }.last()
     val own = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-    return if (root === t) own else "$own [${root.javaClass.simpleName}: ${root.message ?: ""}]".take(300)
+    return app.moneytracker.core.Words.plain(if (root === t) own else "$own (${root.javaClass.simpleName}: ${root.message ?: ""})").take(300)
 }
 
 /** Round keys that press in, each with a tick. The bottom-right key is the fingerprint, or nothing. */

@@ -23,7 +23,8 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
     val activity = LocalContext.current as FragmentActivity
     var bio by remember { mutableStateOf(session.vault.biometricEnabled) }
     var changing by remember { mutableStateOf(false) }
-    var erasing by remember { mutableStateOf(false) }
+    var backingUp by remember { mutableStateOf(false) }
+    var lastBackup by remember { mutableStateOf(session.main?.setting(LAST_BACKUP)) }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
 
@@ -55,7 +56,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
                 for (line in listOf(
                     "Encrypted database (SQLCipher, AES-256), with its key locked by your PIN and this phone's secure hardware.",
                     "Statements, photos and screenshots are read in memory and never saved. Card and account numbers are masked.",
-                    "No cloud and no backups: Android backup and device transfer are switched off for this app.",
+                    "Nothing is backed up by itself. A backup is made only when you ask, locked with a password only you know.",
                     "Screenshots and the recent-apps preview are blocked.",
                     "The only connection is to your own laptop for questions, encrypted and checked against the certificate you paired with.",
                     "Wrong PINs lock the app for longer and longer.",
@@ -107,7 +108,9 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
         item { Heading("DATA") }
         item {
             SectionCard {
-                Item(Icons.Rounded.DeleteForever, "Erase everything", "Deletes all transactions, settings and keys on this phone", danger = true) { erasing = true }
+                val last = lastBackup?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+                Item(Icons.Rounded.CloudUpload, "Back up everything", if (last == null) "One locked file for Google Drive, to move to a new phone"
+                    else "Last backup ${last.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK))}") { backingUp = true }
             }
         }
     }
@@ -116,24 +119,19 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
         runCatching { session.withKey { session.vault.changePin(it, pin.toCharArray()) } }
             .onSuccess { toast("PIN changed."); changing = false }.onFailure { toast(it.message ?: "Could not change the PIN.") }
     }
-    if (erasing) FormSheet(onDismissRequest = { erasing = false },
-        icon = { Icon(Icons.Rounded.Warning, null, tint = Palette.Red) },
-        title = { Text("Erase everything?") },
-        text = { Text("All transactions, budgets, rules and the laptop pairing are deleted from this phone, and the keys are destroyed. This cannot be undone.") },
-        confirmButton = { TextButton(onClick = { erasing = false; session.eraseAll() }) { Text("Erase", color = Palette.Red) } },
-        dismissButton = { TextButton(onClick = { erasing = false }) { Text("Cancel") } })
+    BackupSheet(session, backingUp, onClose = { backingUp = false }, onSaved = { lastBackup = it }, toast)
 }
 
 @Composable
 private fun Heading(text: String) = SectionHead(text)
 
 @Composable
-private fun Item(icon: ImageVector, title: String, hint: String, danger: Boolean = false, onClick: () -> Unit) {
+private fun Item(icon: ImageVector, title: String, hint: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = if (danger) Palette.Red else Palette.AccentLight)
+        Icon(icon, null, tint = Palette.AccentLight)
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, color = if (danger) Palette.Red else Palette.Text)
+            Text(title, color = Palette.Text)
             Text(hint, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
     }

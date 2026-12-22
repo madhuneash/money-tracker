@@ -906,6 +906,53 @@ public final class SpendTest {
                         + ((Map<?, ?>) i).get("quantity") + " " + ((Map<?, ?>) i).get("pence")).toList(),
                 "till rows");
 
+        // A made-up order page from a shop's app: names above "Qty", the date in words, and other dates to ignore.
+        Map<String, Object> order = Bill.parse(Bill.level(List.of(
+                new Screenshot.Line(279, 51, "Order number: 1000000001"),
+                new Screenshot.Line(359, 51, "Purchased: 14 Mar 2026"),
+                new Screenshot.Line(553, 50, "Delivered on Mon 16 Mar"),
+                new Screenshot.Line(690, 296, "Garden Chair Deluxe"),
+                new Screenshot.Line(763, 300, "Folding Green"),
+                new Screenshot.Line(817, 298, "1234567"),
+                new Screenshot.Line(888, 873, "£40.00"),
+                new Screenshot.Line(892, 298, "Oty:1"),
+                new Screenshot.Line(1000, 296, "Seat Cushion"),
+                new Screenshot.Line(1060, 298, "7654321"),
+                new Screenshot.Line(1130, 873, "£12.50"),
+                new Screenshot.Line(1134, 298, "Qty: 2"),
+                new Screenshot.Line(1245, 52, "Return window closed on Tue 14 Apr"),
+                new Screenshot.Line(1343, 51, "Read return policy"),
+                new Screenshot.Line(1701, 50, "Order summary"),
+                new Screenshot.Line(1845, 434, "VISA Visa Card ending 0000"),
+                new Screenshot.Line(1847, 51, "Card:"),
+                new Screenshot.Line(1928, 51, "Subtotal:"),
+                new Screenshot.Line(1928, 876, "£52.50"),
+                new Screenshot.Line(1993, 49, "Delivery"),
+                new Screenshot.Line(1999, 939, "Free"),
+                new Screenshot.Line(2068, 50, "Total:"),
+                new Screenshot.Line(2068, 873, "£52.50"),
+                new Screenshot.Line(2224, 490, "Trolley"),
+                new Screenshot.Line(2228, 686, "Wishlist"))));
+        eq("2026-03-14 Argos 5250 card", order.get("date") + " " + order.get("shop") + " " + order.get("total") + " " + order.get("tender"), "order page");
+        eq(List.of("Garden Chair Deluxe Folding Green 1 4000", "Seat Cushion 2 1250"),
+                ((List<?>) order.get("items")).stream().map(i -> ((Map<?, ?>) i).get("name") + " "
+                        + ((Map<?, ?>) i).get("quantity") + " " + ((Map<?, ?>) i).get("pence")).toList(), "order page items");
+        for (String[] d : new String[][] {
+                {"Order placed 4 February 2026", "2026-02-04"},
+                {"Ordered on Feb 4, 2026", "2026-02-04"},
+                {"Order placed|3rd March 2026", "2026-03-03"},
+                {"Purchased: O4 Feb 2026", "2026-02-04"},
+                {"Date 2026-02-04", "2026-02-04"},
+                {"Delivered 6 Feb 2026|Order date: 04/02/2026", "2026-02-04"},
+                {"Ordered 24 Dec", "2025-12-24"},
+                {"Delivered on Fri 6 Feb", ""},
+                {"Return by 7 Mar 2026", ""},
+                {"12 Market Street|5 Mayfair Road", ""},
+                {"Delivered 6 Feb 2026", "2026-02-06"},
+                {"Refunds within 28 days of purchase only|07/06/25 10:12", "2025-06-07"},
+                {"Purchased: 31 Feb 2026", ""}})
+            eq(d[1], BillDate.find(List.of(d[0].split("\\|")), LocalDate.parse("2026-12-05")), "bought: " + d[0]);
+
         eq("card", Bill.parse(List.of(new Screenshot.Line(10, 5, "TOTAL"), new Screenshot.Line(10, 300, "5.00"),
                 new Screenshot.Line(50, 5, "Visa Debit"))).get("tender"), "paid by card");
         eq("gift", Bill.parse(List.of(new Screenshot.Line(10, 5, "TOTAL"), new Screenshot.Line(10, 300, "5.00"),

@@ -11,6 +11,60 @@ class BillsTest {
     private val today = LocalDate.parse("2026-12-05")
     private fun names(items: List<app.moneytracker.core.BillItem>) = items.map { "${it.name} ${it.quantity} ${it.pence}" }
 
+    /** A made-up order page from a shop's app: names above "Qty", the date in words, and other dates to ignore. */
+    @Test fun orderScreenshot() {
+        val b = Bills.parse(Bills.level(listOf(
+            TextLine(279, 51, "Order number: 1000000001"),
+            TextLine(359, 51, "Purchased: 14 Mar 2026"),
+            TextLine(553, 50, "Delivered on Mon 16 Mar"),
+            TextLine(690, 296, "Garden Chair Deluxe"),
+            TextLine(763, 300, "Folding Green"),
+            TextLine(817, 298, "1234567"),
+            TextLine(888, 873, "£40.00"),
+            TextLine(892, 298, "Oty:1"),
+            TextLine(1000, 296, "Seat Cushion"),
+            TextLine(1060, 298, "7654321"),
+            TextLine(1130, 873, "£12.50"),
+            TextLine(1134, 298, "Qty: 2"),
+            TextLine(1245, 52, "Return window closed on Tue 14 Apr"),
+            TextLine(1343, 51, "Read return policy"),
+            TextLine(1701, 50, "Order summary"),
+            TextLine(1845, 434, "VISA Visa Card ending 0000"),
+            TextLine(1847, 51, "Card:"),
+            TextLine(1928, 51, "Subtotal:"),
+            TextLine(1928, 876, "£52.50"),
+            TextLine(1993, 49, "Delivery"),
+            TextLine(1999, 939, "Free"),
+            TextLine(2068, 50, "Total:"),
+            TextLine(2068, 873, "£52.50"),
+            TextLine(2224, 490, "Trolley"),
+            TextLine(2228, 686, "Wishlist"),
+        )), today)
+        assertEquals("2026-03-14", b.date)
+        assertEquals("Argos", b.shop)
+        assertEquals(5250L, b.total)
+        assertEquals("card", b.tender)
+        assertEquals(listOf("Garden Chair Deluxe Folding Green 1 4000", "Seat Cushion 2 1250"), names(b.items))
+    }
+
+    @Test fun dayItWasBought() {
+        for ((rows, day) in listOf(
+            "Order placed 4 February 2026" to "2026-02-04",
+            "Ordered on Feb 4, 2026" to "2026-02-04",
+            "Order placed|3rd March 2026" to "2026-03-03",
+            "Purchased: O4 Feb 2026" to "2026-02-04",
+            "Date 2026-02-04" to "2026-02-04",
+            "Delivered 6 Feb 2026|Order date: 04/02/2026" to "2026-02-04",
+            "Ordered 24 Dec" to "2025-12-24",
+            "Delivered on Fri 6 Feb" to "",
+            "Return by 7 Mar 2026" to "",
+            "12 Market Street|5 Mayfair Road" to "",
+            "Delivered 6 Feb 2026" to "2026-02-06",
+            "Refunds within 28 days of purchase only|07/06/25 10:12" to "2025-06-07",
+            "Purchased: 31 Feb 2026" to "",
+        )) assertEquals(rows, day, app.moneytracker.core.BillDate.find(rows.split("|"), today))
+    }
+
     @Test fun quantityLine() {
         val b = Bills.parse(listOf(TextLine(10, 5, "Yoghurt"), TextLine(12, 300, "£3.OO"),
             TextLine(50, 5, "2 x 1.50"), TextLine(50, 300, "3.00"), TextLine(90, 5, "Subtotal"), TextLine(90, 300, "3.00")), today)

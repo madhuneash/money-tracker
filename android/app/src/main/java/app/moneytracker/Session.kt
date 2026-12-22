@@ -7,11 +7,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import app.moneytracker.core.Backup
 import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
 import app.moneytracker.core.Money
 import app.moneytracker.data.Repository
 import app.moneytracker.security.Vault
+import app.moneytracker.ui.Look
 
 /**
  * What is unlocked right now. The database is open only between unlocking and locking; locking closes
@@ -128,7 +130,22 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         entries = emptyList(); categories = emptyList(); parents = emptyMap(); budgets = emptyList(); rules = emptyMap(); imports = emptyList(); pendingBills = emptyList(); itemized = emptySet()
     }
 
-    /** Erases everything: the database file and every key. */
+    /** Everything here, for a backup: each country's data, the key that opens it, and how the app looks. */
+    fun backup(context: android.content.Context) = Backup.Contents(System.currentTimeMillis(), Repository.version, withKey { it.copyOf() },
+        countriesInUse().associate { c -> c.code to withRepo(c) { it.copy(context) } }, Look.saved(context))
+
+    /** On a phone with nothing set up yet: puts a backup in place behind a new [pin], and opens it. */
+    fun restore(from: Backup.Contents, pin: CharArray) {
+        check(!vault.isSetUp) { "This phone already has data." }
+        if (from.databaseVersion > Repository.version) throw IllegalStateException("This backup is from a newer version of the app. Update the app, then try again.")
+        requireNotNull(from.databases[Country.UK.code]) { "This backup has no data in it." }
+        Repository.delete(app)
+        for ((code, bytes) in from.databases) Repository.restore(app, Country.of(code), bytes)
+        open(vault.create(pin, from.key))
+        Look.restore(app, from.look)
+    }
+
+    /** Clears a setup that failed, or data that can no longer be opened: the database files and every key. */
     fun eraseAll() {
         lock()
         Repository.delete(app)

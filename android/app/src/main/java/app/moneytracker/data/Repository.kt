@@ -40,6 +40,15 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         /** Whether the database was ever created; a PIN without one is a setup that stopped part-way. */
         fun exists(context: Context, country: Country = Country.UK) = File(context.noBackupFilesDir, country.file).exists()
 
+        /** The database layout this app writes; a backup from a newer app is refused. */
+        val version: Int get() = VERSION
+
+        /** Puts a country's database from a backup in place, as it was. */
+        fun restore(context: Context, country: Country, bytes: ByteArray) {
+            for (end in listOf("", "-journal", "-wal", "-shm")) File(context.noBackupFilesDir, country.file + end).delete()
+            File(context.noBackupFilesDir, country.file).writeBytes(bytes)
+        }
+
         /** Erases every country's data. */
         fun delete(context: Context) {
             for (c in Country.entries) for (end in listOf("", "-journal", "-wal", "-shm"))
@@ -48,6 +57,13 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     }
 
     fun close() = db.close()
+
+    /** The database file as it stands, still encrypted. Nothing can be written while it is read. */
+    fun copy(context: Context): ByteArray {
+        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", emptyArray<String>()).use { it.moveToFirst() }
+        db.beginTransaction()
+        try { return File(context.noBackupFilesDir, country.file).readBytes() } finally { db.endTransaction() }
+    }
 
     private fun migrate() {
         if (db.version >= VERSION) return

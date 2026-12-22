@@ -48,6 +48,15 @@ object Look {
 
     private fun prefs(c: Context) = c.getSharedPreferences("look", Context.MODE_PRIVATE)
     fun load(c: Context) { prefs(c).let { mode = it.getString("mode", "system") ?: "system"; wallpaper = it.getBoolean("wallpaper", false) } }
+    /** The look's settings, to go in a backup and come back from one. */
+    fun saved(c: Context): Map<String, String> = prefs(c).all.mapValues { it.value.toString() }
+    fun restore(c: Context, from: Map<String, String>) {
+        prefs(c).edit().apply {
+            from["mode"]?.takeIf { it in setOf("system", "light", "dark") }?.let { putString("mode", it) }
+            for (k in listOf("wallpaper", "hidden")) from[k]?.let { putBoolean(k, it == "true") }
+        }.commit()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { load(c); app.moneytracker.core.Money.hidden = prefs(c).getBoolean("hidden", false) }
+    }
     fun setMode(c: Context, m: String) { mode = m; prefs(c).edit().putString("mode", m).apply() }
     fun setWallpaper(c: Context, on: Boolean) { wallpaper = on; prefs(c).edit().putBoolean("wallpaper", on).apply() }
 }
