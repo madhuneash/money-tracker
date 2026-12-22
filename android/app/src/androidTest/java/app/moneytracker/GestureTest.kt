@@ -99,6 +99,9 @@ class GestureTest {
     @Test fun swipeLeftRemovesWithUndo() {
         showList()
         rule.onNodeWithText("Bus fare").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        assertEquals("a swipe alone removes nothing", 0, count("Removed Bus fare"))
+        rule.onNodeWithText("Remove").performClick()
         rule.onNodeWithText("Removed Bus fare").assertExists()
         rule.onNodeWithText("Undo").performClick()
         rule.waitUntil(3000) { count("Bus fare") == 1 }

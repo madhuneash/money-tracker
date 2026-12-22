@@ -2,7 +2,9 @@ package app.moneytracker
 
 import app.moneytracker.core.Categories
 import app.moneytracker.core.Entry
+import app.moneytracker.core.Ledger
 import app.moneytracker.core.Money
+import app.moneytracker.core.Opening
 import app.moneytracker.core.Quick
 import app.moneytracker.ui.Calculator
 import org.junit.Assert.assertEquals
@@ -47,8 +49,9 @@ class QuickTest {
         assertEquals("MON 14 DEC", Quick.dayLabel(LocalDate.of(2026, 12, 14), today))
     }
 
+    private fun e(id: String, d: String, what: String, p: Long, c: String = "Bills") = Entry(id, LocalDate.parse(d), "Monzo", what, p, c)
+
     @Test fun regularPayeesComeRoundInThreeMonths() {
-        fun e(id: String, d: String, what: String, p: Long, c: String = "Bills") = Entry(id, LocalDate.parse(d), "Monzo", what, p, c)
         val list = listOf(
             e("1", "2026-09-01", "NETFLIX 1234", -1099), e("2", "2026-10-01", "NETFLIX 5678", -1099), e("3", "2026-11-01", "NETFLIX", -1299),
             e("4", "2026-10-03", "CORNER SHOP", -500), e("5", "2026-11-03", "CORNER SHOP", -700),
@@ -66,6 +69,49 @@ class QuickTest {
             assertEquals("£12.50", Money.format(1250, reveal = true))
         } finally { Money.hidden = false }
         assertEquals("£12.50", Money.format(1250))
+    }
+
+    /** A point typed into an amount takes the place of the one already there. */
+    @Test fun oneDecimalPointInAnAmount() {
+        assertEquals("1.25", Money.typed("12.50", "1.2.50"))
+        assertEquals("2.50", Money.typed("2.50", "2..50"))
+        assertEquals("250.", Money.typed("2.50", "2.50."))
+        assertEquals("3.5", Money.typed("3.", "3.5"))
+        assertEquals("3.45", Money.typed("3.45", "3.456"))
+        assertEquals("0.", Money.typed("", "."))
+        assertEquals("4.99", Money.typed("4", "4,99"))
+        assertEquals("", Money.typed("4", ""))
+        assertEquals("1234.50", Money.plain(123450))
+    }
+
+    /** Day by day skips the days with no payments, and stops at the first and last. */
+    @Test fun dayViewSkipsEmptyDays() {
+        val list = listOf(e("a", "2026-12-01", "X", -100, "Bills"), e("b", "2026-12-09", "Y", -100, "Bills"))
+        val first = LocalDate.of(2026, 12, 1)
+        assertEquals(LocalDate.of(2026, 12, 9), Ledger.nextActiveDay(list, first, 1))
+        assertEquals(first, Ledger.nextActiveDay(list, LocalDate.of(2026, 12, 9), -1))
+        assertEquals(first, Ledger.nextActiveDay(list, LocalDate.of(2026, 12, 5), -1))
+        assertNull(Ledger.nextActiveDay(list, first, -1))
+        assertNull(Ledger.nextActiveDay(list, LocalDate.of(2026, 12, 9), 1))
+    }
+
+    /** An account with no starting balance counts from zero; giving its balance on a day puts that right. */
+    @Test fun settingABalanceCorrectsBroughtForward() {
+        val list = listOf(e("a", "2026-10-05", "SALARY", 200000, "Income"), e("b", "2026-10-20", "RENT", -150000, "Bills"),
+            e("c", "2026-11-10", "SHOP", -10000, "Groceries"))
+        val account = list[0].account
+        val nov = java.time.YearMonth.of(2026, 11)
+        assertEquals(listOf(account), Ledger.withoutOpening(list, emptyList()))
+        assertEquals(50000L, Ledger.broughtForward(list, nov))
+        val held = LocalDate.of(2026, 11, 10)
+        val o = Ledger.openingFor(list, emptyList(), account, held, 120000) // the bank said 1,200.00 that day
+        assertEquals(Opening(account, LocalDate.of(2026, 10, 5), 80000), o)
+        assertEquals(120000L, Ledger.balanceAt(list, held, listOf(o)))
+        assertEquals(130000L, Ledger.broughtForward(list, nov, listOf(o)))
+        assertTrue(Ledger.withoutOpening(list, listOf(o)).isEmpty())
+        // Set again: dated earlier, so it wins over the first on both devices.
+        val again = Ledger.openingFor(list, listOf(o), account, held, 100000)
+        assertEquals(Opening(account, LocalDate.of(2026, 10, 4), 60000), again)
     }
 
     @Test fun calculatorDivides() {

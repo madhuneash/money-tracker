@@ -21,8 +21,8 @@ public final class Bill {
     /** A price at the end of a row. A minus before or after marks money off. */
     private static final Pattern PRICE = Pattern.compile(
             "(?:^|\\s)(-\\s?)?[£E]?\\s?([\\dOo]{1,4}\\s?[.,]\\s?[\\dOo]{2})\\s?(-)?(?:\\s?[A-D*])?$");
-    private static final Pattern TOTAL = Pattern.compile("(?i)\\b(total|balance due|to pay|amount due)\\b");
-    private static final Pattern NOT_AN_ITEM = Pattern.compile("(?i)\\b(sub\\s?total|total|balance|to pay|change|cash|visa|"
+    private static final Pattern TOTAL = Pattern.compile("(?i)\\b(total|balance d\\w{0,2}|to pay|amount due)\\b");
+    private static final Pattern NOT_AN_ITEM = Pattern.compile("(?i)\\b(sold it\\w*|sub\\s?total|total|balance|to pay|change|cash|visa|"
             + "mastercard|card|contactless|vat|savings?|you saved|points|auth|merchant|tender|amount)\\b");
     /** "2 x 1.50" under or before an item: how many were bought. */
     private static final Pattern MANY = Pattern.compile("^(\\d{1,2})\\s?[xX@]\\s?[£E]?\\s?[\\d.,]+.*$");
@@ -37,10 +37,12 @@ public final class Bill {
             "(\\d{1,2})\\s?[xX]\\s+[£EQ]?\\s?[\\dOoQlI]{0,3}\\s?[.,]\\s?[\\dOo]{2}$");
     /** A column heading for the money off beside each price ("AMOUNT SAVING"), as on Iceland's bills. */
     private static final Pattern SAVING_COLUMN = Pattern.compile("(?i)\\bamount\\b.*\\bsavings?\\b");
-    /** A column heading for how many of each, before the names ("QTY DESCRIPTION"). */
-    private static final Pattern QTY_COLUMN = Pattern.compile("(?i)^\\s*qty\\b");
-    private static final Pattern LEADING_QTY = Pattern.compile("^(\\d{1,2})\\s+(?=\\p{L})");
-    private static final Pattern DUE = Pattern.compile("(?i)\\b(balance due|to pay|amount due)\\b");
+    /** A column heading for how many of each, before the names ("QTY DESCRIPTION"); faint print reads as "QIY". */
+    private static final Pattern QTY_COLUMN = Pattern.compile("(?i)^\\s*[qo0][ti1l][yv]\\b");
+    private static final Pattern LEADING_QTY = Pattern.compile("^(\\d{1,2}|[Il|])\\s+(?=\\p{L})");
+    /** Money off a group of items ("Mix & Match 3 For £10.00"), not the name of one. */
+    private static final Pattern OFFER = Pattern.compile("(?i)\\b(mix|match|for|off|coupon|discount|reward|promo|deal)\\b");
+    private static final Pattern DUE = Pattern.compile("(?i)\\b(balance d\\w{0,2}|to pay|amount due)\\b");
     /** The reader sometimes adds spaces inside a date, as in "10/1 1 / 2026". */
     private static final Pattern DATE = Pattern.compile(
             "(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)");
@@ -271,6 +273,9 @@ public final class Bill {
         List<Long> unpricedSaved = new ArrayList<>(); // money off read under each of them
         boolean savingColumn = false, qtyColumn = false;
         long due = 0; // what was left to pay after money off taken at the end
+        // The heading is often faint, or its words sit at different heights, so it cannot be relied on. A row
+        // that ends in a price and then 0.00 or money off shows the second column is there all the same.
+        if (rows.stream().anyMatch(Bill::hasSavingColumn)) savingColumn = true;
         for (String text : rows) {
             // A leading 1 is often read apart from the rest of its number: "1 0.50" is 10.50.
             // It may also come out as a small L or capital i: "l.89" is 1.89.
@@ -302,12 +307,21 @@ public final class Bill {
             // Under an "AMOUNT SAVING" heading each item has two prices: its price, then the money off it.
             long columnSaved = 0;
             Matcher first = savingColumn && !pastItems ? PRICE.matcher(name) : null;
-            if (first != null && first.find() && first.group(1) == null && first.group(3) == null) {
+            boolean both = first != null && first.find();
+            if (both && first.group(1) == null && first.group(3) == null) {
                 long full = Csv.pence(first.group(2).replace(" ", "").replace(',', '.').replace('O', '0').replace('o', '0'));
                 columnSaved = Math.min(pence, full);
                 pence = full - columnSaved;
                 name = name.substring(0, first.start()).strip();
                 off = false;
+            }
+            // Only the saving was read beside a name: it must never pass for the price.
+            if (savingColumn && !pastItems && !both && (off || pence == 0) && name.chars().filter(Character::isLetter).count() >= 4
+                    && !NOT_AN_ITEM.matcher(name).find() && !OFFER.matcher(name).find()) {
+                unpriced.add(qtyColumn ? LEADING_QTY.matcher(name).replaceFirst("") : name);
+                unpricedAt.add(items.size());
+                unpricedSaved.add(pence);
+                continue;
             }
             if (off && !pastItems && !TOTAL.matcher(name).find()) {
                 // Money off, such as a loyalty saving, belongs to the item above it.
@@ -338,7 +352,8 @@ public final class Bill {
             int quantity = 1;
             Matcher counted = qtyColumn ? LEADING_QTY.matcher(name) : null;
             if (counted != null && counted.find()) {
-                quantity = Math.max(1, Integer.parseInt(counted.group(1)));
+                // A faint 1 reads as I or l.
+                quantity = counted.group(1).matches("\\d+") ? Math.max(1, Integer.parseInt(counted.group(1))) : 1;
                 name = name.substring(counted.end());
             }
             Matcher each = EACH.matcher(name), unit = UNIT.matcher(name);
@@ -410,6 +425,18 @@ public final class Bill {
                 "items", items.stream().limit(100)
                         .map(i -> Store.map("name", i.name(), "quantity", i.quantity(), "pence", i.pence(),
                                 "saved", i.saved())).toList());
+    }
+
+    /** A price, then a second one that is 0.00 or money off: "LARGE EGGS £2.50 £0.00". */
+    private static boolean hasSavingColumn(String row) {
+        Matcher second = PRICE.matcher(row);
+        if (!second.find()) return false;
+        Matcher first = PRICE.matcher(row.substring(0, second.start()));
+        if (!first.find() || first.group(1) != null || first.group(3) != null) return false;
+        boolean off = second.group(1) != null || second.group(3) != null;
+        return (off || second.group(2).replaceAll("[^\\dOo]", "").matches("[0Oo]+"))
+                && row.substring(0, first.start()).chars().filter(Character::isLetter).count() >= 3
+                && !NOT_AN_ITEM.matcher(row).find();
     }
 
     /** Puts the pieces the reader found on the same height back into one row, left to right. */

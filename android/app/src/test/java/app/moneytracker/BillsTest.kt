@@ -114,6 +114,51 @@ class BillsTest {
         assertEquals(1380L, b.total)
     }
 
+    /**
+     * A faint, tilted Iceland bill, as the phone reads one: the headings are misspelt and at different heights,
+     * and so are the shop and "BALANCE DUE". The saving beside each price must not be taken for the price.
+     */
+    @Test fun savingIsNeverThePriceWhenTheHeadingIsMisread() {
+        val photo = listOf(TextLine(44, 424, "lceland"),
+            TextLine(553, 591, "Store Hanager : Sam"),
+            TextLine(589, 1122, "SAVING"),
+            TextLine(594, 961, "AMOUNI"),
+            TextLine(599, 403, "QIY DESCRIPION"),
+            TextLine(680, 1119, "£0.00"),
+            TextLine(684, 400, "1 BROWN BREAD 800G"),
+            TextLine(684, 944, "£1.50"),
+            TextLine(729, 1118, "£0.00"),
+            TextLine(730, 403, "I ORANGE JUICE 1L"),
+            TextLine(731, 944, "£2.50"),
+            TextLine(772, 403, "2 FISH FINGERS 10PK"),
+            TextLine(778, 945, "£6.00"),
+            TextLine(779, 1117, "-£1.00"),
+            TextLine(815, 403, "1 GARDEN PEAS 900G"),
+            TextLine(827, 944, "£2.00"),
+            TextLine(827, 1115, "£0.00"),
+            TextLine(945, 466, "Sold IteMlS:"),
+            TextLine(963, 1177, "5"),
+            TextLine(1026, 463, "BALANCE DE"),
+            TextLine(1045, 1092, "£11.00"),
+            TextLine(1146, 431, "TENDEKS:"),
+            TextLine(1435, 454, "Credit/Debit Car ds"),
+            TextLine(1472, 1089, "£11.00"),
+            TextLine(1526, 480, "MastorCard"),
+            TextLine(1696, 474, "ANOUHT:"),
+            TextLine(1702, 681, "11. 00"),
+            TextLine(1732, 475, "TOTAL:"),
+            TextLine(1739, 679, "£11.00"))
+        val b = Bills.parse(Bills.level(photo), today)
+        assertEquals("Iceland", b.shop)
+        assertEquals(1100L, b.total)
+        assertEquals(listOf("BROWN BREAD 800G 1 150 0", "ORANGE JUICE 1L 1 250 0", "FISH FINGERS 10PK 2 500 100", "GARDEN PEAS 900G 1 200 0"),
+            b.items.map { "${it.name} ${it.quantity} ${it.pence} ${it.saved}" })
+        assertEquals(b.total, b.sum)
+        // One price not read at all: it is what is left of the total, not the 0.00 beside it.
+        val faint = Bills.parse(Bills.level(photo.filterNot { it.text == "£2.50" }), today)
+        assertEquals(250L, faint.items.single { it.name == "ORANGE JUICE 1L" }.pence)
+    }
+
     @Test fun discounts() {
         val d = Bills.fromText("Lidl\nPizza 1.29 A\nFree Bakery Prize -1.29\nLoaf 1.09 A\nTOTAL 1.09\nDate: 24/02/26\nTOTAL DISCOUNT 1.29\n")
         assertEquals(109L, d.total)

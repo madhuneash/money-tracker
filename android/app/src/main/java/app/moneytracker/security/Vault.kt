@@ -60,14 +60,18 @@ class Vault(context: Context) {
 
     /**
      * How many digits the PIN has (never the digits), so the lock screen can open the moment the last one is
-     * typed. 0 until it is known: set with the PIN, or learnt at the first unlock after an update.
+     * typed. 0 until it is known: set with the PIN, or learnt at the first unlock with it after an update.
      */
     val pinLength: Int get() = prefs.getInt(PIN_LENGTH, 0)
 
     fun lockedOutUntil(): Long = prefs.getLong(LOCKED_UNTIL, 0).takeIf { it > System.currentTimeMillis() } ?: 0
 
-    fun unlock(pin: CharArray): PinResult {
-        lockedOutUntil().takeIf { it > 0 }?.let { return PinResult.LockedOut(it) }
+    /**
+     * [carriesOn]: the same try with one more digit typed, for a PIN whose length is not known yet. It is part
+     * of the try already counted when its first six digits were checked, so it is not counted again.
+     */
+    fun unlock(pin: CharArray, carriesOn: Boolean = false): PinResult {
+        if (!carriesOn) lockedOutUntil().takeIf { it > 0 }?.let { return PinResult.LockedOut(it) }
         val salt = decode(prefs.getString(SALT, null)!!)
         // A key store failure is not a wrong PIN, so it is reported apart and never counted as a try.
         val inner = try {
@@ -80,6 +84,7 @@ class Vault(context: Context) {
             prefs.edit().putInt(FAILURES, 0).remove(LOCKED_UNTIL).putInt(PIN_LENGTH, pin.size).apply()
             PinResult.Unlocked(key)
         } catch (e: AEADBadTagException) {
+            if (carriesOn) return PinResult.Wrong(FREE_TRIES - prefs.getInt(FAILURES, 0))
             val failures = prefs.getInt(FAILURES, 0) + 1
             val edit = prefs.edit().putInt(FAILURES, failures)
             // 5 wrong: 30 seconds; each further wrong PIN doubles it, up to an hour.

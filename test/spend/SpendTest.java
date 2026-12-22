@@ -1171,6 +1171,45 @@ public final class SpendTest {
         Map<String, Object> icePhoto = Bill.parse(Bill.level(icePieces));
         eq(ice.get("items"), icePhoto.get("items"), "Iceland photo: both price columns stay with their item");
         eq(1380L, icePhoto.get("total"), "Iceland photo: balance due");
+        // A faint, tilted one: the headings, the shop and "BALANCE DUE" are misread, and at different heights.
+        List<Screenshot.Line> faint = List.of(new Screenshot.Line(44, 424, "lceland"),
+                new Screenshot.Line(553, 591, "Store Hanager : Sam"),
+                new Screenshot.Line(589, 1122, "SAVING"),
+                new Screenshot.Line(594, 961, "AMOUNI"),
+                new Screenshot.Line(599, 403, "QIY DESCRIPION"),
+                new Screenshot.Line(680, 1119, "£0.00"),
+                new Screenshot.Line(684, 400, "1 BROWN BREAD 800G"),
+                new Screenshot.Line(684, 944, "£1.50"),
+                new Screenshot.Line(729, 1118, "£0.00"),
+                new Screenshot.Line(730, 403, "I ORANGE JUICE 1L"),
+                new Screenshot.Line(731, 944, "£2.50"),
+                new Screenshot.Line(772, 403, "2 FISH FINGERS 10PK"),
+                new Screenshot.Line(778, 945, "£6.00"),
+                new Screenshot.Line(779, 1117, "-£1.00"),
+                new Screenshot.Line(815, 403, "1 GARDEN PEAS 900G"),
+                new Screenshot.Line(827, 944, "£2.00"),
+                new Screenshot.Line(827, 1115, "£0.00"),
+                new Screenshot.Line(945, 466, "Sold IteMlS:"),
+                new Screenshot.Line(963, 1177, "5"),
+                new Screenshot.Line(1026, 463, "BALANCE DE"),
+                new Screenshot.Line(1045, 1092, "£11.00"),
+                new Screenshot.Line(1146, 431, "TENDEKS:"),
+                new Screenshot.Line(1435, 454, "Credit/Debit Car ds"),
+                new Screenshot.Line(1472, 1089, "£11.00"),
+                new Screenshot.Line(1526, 480, "MastorCard"),
+                new Screenshot.Line(1696, 474, "ANOUHT:"),
+                new Screenshot.Line(1702, 681, "11. 00"),
+                new Screenshot.Line(1732, 475, "TOTAL:"),
+                new Screenshot.Line(1739, 679, "£11.00"));
+        Map<String, Object> dim = Bill.parse(Bill.level(faint));
+        eq("Iceland 1100", dim.get("shop") + " " + dim.get("total"), "faint Iceland photo: shop and total");
+        eq("[BROWN BREAD 800G 1 150 0, ORANGE JUICE 1L 1 250 0, FISH FINGERS 10PK 2 500 100, GARDEN PEAS 900G 1 200 0]",
+                ((List<?>) dim.get("items")).stream().map(o -> (Map<?, ?>) o)
+                        .map(i -> i.get("name") + " " + i.get("quantity") + " " + i.get("pence") + " " + i.get("saved")).toList().toString(),
+                "faint Iceland photo: the saving is never taken for the price");
+        Map<String, Object> dimmer = Bill.parse(Bill.level(faint.stream().filter(l -> !l.text().equals("£2.50")).toList()));
+        eq(true, dimmer.get("items").toString().contains("name=ORANGE JUICE 1L, quantity=1, pence=250"),
+                "a price not read is what is left of the total, not the 0.00 beside it");
         Map<String, Object> gratis = Bill.fromText("""
                 Lidl
                 Doughnut 0.49 A

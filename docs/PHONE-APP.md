@@ -66,7 +66,7 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 
 - **Getting about:** swipe sideways, or use the bar at the bottom, for Stats, Transactions and Accounts. Settings is
   behind the gear at the top.
-- **PIN:** the app opens on the last digit, with no OK to press. (The first unlock after updating still needs OK.)
+- **PIN:** the app opens on the last digit, with no OK to press. Only choosing a new PIN needs a button.
 - **The eye** at the top hides every amount as dots until you tap it again. Text you share still has its amounts.
 - **The bell** lists imports, bills, syncs and budgets gone over since you unlocked. It is kept in memory only and
   empties when the app locks.
@@ -75,8 +75,12 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 - **Adding quickly:** tap a recent payee to fill it in with its usual category, or type "450 Dinner" as the payee to
   fill the amount too. Shops you have paid before drop down as you type. The keypad does sums with + - × ÷.
 - **Finding payments:** **All**, **Debits**, **Credits** and **Recurring** narrow the list. Pull down to sync.
-- **Swiping a payment:** right copies it to today; left deletes one you added on the phone. Both can be undone. Tap
-  its icon to change its category. Swipe the heading, or use the arrows, for another day, week or month.
+- **Swiping a payment:** right shows a **Copy** button (to copy it to today); left shows **Delete** for one you added
+  on the phone. Nothing happens until you tap the button and say yes, and both can be undone. Tap
+  its icon to change its category. Swipe the heading, or use the arrows, for another day, week or month. The day view skips days without payments.
+- **Brought forward** counts every payment since your first statement. If the app does not know what an account held
+  before that, it says so: open the account's card under **Accounts**, tap **Set balance**, and enter the closing
+  balance printed on its latest statement.
 - **Budget pace:** under Stats → **Budget**, the thin mark is where even spending would be today. Green is on pace,
   blue a little ahead, red over.
 - **Picking payments:** on Transactions, press and hold a payment to pick it, then tap others to add them. The bar

@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,8 +47,6 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     var direction by remember { mutableIntStateOf(1) }
     // The view to go back to when the calendar is closed.
     var beforeCalendar by rememberSaveable { mutableStateOf(Mode.DAY) }
-    val step: (Long) -> Unit = { by -> direction = by.toInt(); period = period.step(by) }
-
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     val regular = remember(entries) { Quick.regularPayees(entries) }
     val matching = remember(entries, query, filter, regular) {
@@ -60,6 +60,17 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                 }
         }
     }
+    // Day by day goes from one day with payments to the next, skipping the empty ones between.
+    val earlier = remember(matching, period) { if (period.mode == Mode.DAY) Ledger.nextActiveDay(matching, period.anchor, -1) else null }
+    val later = remember(matching, period) { if (period.mode == Mode.DAY) Ledger.nextActiveDay(matching, period.anchor, 1) else null }
+    val step: (Long) -> Unit = { by ->
+        direction = by.toInt()
+        if (period.mode != Mode.DAY) period = period.step(by)
+        else (if (by < 0) earlier else later)?.let { period = period.copy(anchor = it) }
+    }
+    // The whole month is on screen in the calendar, so the Add button would cover its last days.
+    val calendar = period.mode == Mode.CALENDAR && LocalPageActive.current
+    DisposableEffect(calendar) { Ui.hideAdd = calendar; onDispose { Ui.hideAdd = false } }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val inPeriod = remember(matching, period) { Ledger.within(matching, period.from, period.to) }
@@ -84,7 +95,7 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
         }
         // The header swipes between periods; the rows below swipe on their own.
         Column(Modifier.swipeToStep(step)) {
-            PeriodHeader(period, step)
+            PeriodHeader(period, step, canGoBack = period.mode != Mode.DAY || earlier != null, canGoOn = period.mode != Mode.DAY || later != null)
             Pills(Mode.entries - Mode.CALENDAR, period.mode, { it.label },
                 { period = period.copy(mode = it) })
             // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
@@ -125,7 +136,7 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
                     onDelete: (Entry) -> Unit, onDuplicate: (Entry) -> Unit, onCategory: (Entry) -> Unit) {
     val all = remember(list) { list.map { it.id } }
     val today = LocalDate.now()
-    val copy = SwipeAction(Icons.Rounded.ContentCopy, "Copy to today", Palette.Teal) {}
+    val copy = SwipeAction(Icons.Rounded.ContentCopy, "Copy", Palette.Teal) {}
     val delete = SwipeAction(Icons.Rounded.Delete, "Delete", Palette.Red) {}
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
         for ((day, items) in Ledger.byDay(list)) {
@@ -140,8 +151,8 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
                     if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Muted, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            // Long-press a payment to pick it, then more, for sharing or deleting together. Swipe right to
-            // copy it to today; swipe left to delete one typed in here (statement payments stay).
+            // Long-press a payment to pick it, then more, for sharing or deleting together. Swipe right
+            // for a Copy button; left for Delete on one typed in here (statement payments stay). Both ask first.
             items(items, key = { it.id }) { e ->
                 Box(Modifier.animateItem()) {
                     SwipeRow(e.id, startAction = SwipeAction(copy.icon, copy.label, copy.color) { onDuplicate(e) },
@@ -223,17 +234,20 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
     val days = remember(entries, month) { Ledger.calendarDays(entries, month) }
     val today = LocalDate.now()
     val blank = month.atDay(1).dayOfWeek.value - 1
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 10.dp)) {
+    val weeks = (blank + month.lengthOfMonth() + 6) / 7
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Every week fits on the screen where it can; on a short screen the month scrolls instead.
+    val square = ((maxHeight - 46.dp) / weeks).coerceIn(50.dp, 64.dp)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 10.dp)) {
         Row {
             for (d in DayOfWeek.entries) Text(d.getDisplayName(TextStyle.SHORT, Locale.UK), color = Palette.Muted,
                 style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(6.dp))
-        val cells = blank + month.lengthOfMonth()
-        for (week in 0 until (cells + 6) / 7) Row(Modifier.fillMaxWidth()) {
+        for (week in 0 until weeks) Row(Modifier.fillMaxWidth()) {
             for (col in 0..6) {
                 val n = week * 7 + col - blank + 1
-                Box(Modifier.weight(1f).height(64.dp).padding(2.dp)) {
+                Box(Modifier.weight(1f).height(square).padding(2.dp)) {
                     if (n in 1..month.lengthOfMonth()) {
                         val date = month.atDay(n)
                         val t = days[n]
@@ -257,6 +271,7 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
                 }
             }
         }
+    }
     }
 }
 

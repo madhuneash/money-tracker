@@ -45,6 +45,7 @@ fun StatsScreen(
     entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
     onSetBudget: (String, Long) -> Unit, gifts: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
     openings: List<app.moneytracker.core.Opening> = emptyList(), parents: Map<String, String> = emptyMap(),
+    onSetBalance: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
     var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
@@ -68,6 +69,15 @@ fun StatsScreen(
         // Money in is income on the bank accounts; money out is everything else that left them this month.
         val moneyIn = Ledger.totals(inMonth.filter(Ledger::inBank)).income
         MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried)
+        // Without a starting balance an account is counted from zero, so say so rather than look exact.
+        val unknown = remember(entries, openings) { Ledger.withoutOpening(entries, openings) }
+        if (unknown.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable(onClick = onSetBalance).background(Palette.Surface)
+            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Info, null, tint = Palette.Amber, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Brought forward starts from zero for ${unknown.joinToString(", ")}. Tap to set the balance.",
+                color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
+        }
         if (totals.india > 0 || totals.saved > 0) Text(
             listOfNotNull(totals.india.takeIf { it > 0 }?.let { "Sent to India ${Money.format(it)}" },
                 totals.saved.takeIf { it > 0 }?.let { "Moved to savings ${Money.format(it)}" }).joinToString(" · "),
@@ -275,11 +285,11 @@ private fun Budgets(entries: List<Entry>, month: YearMonth, budgets: List<Budget
 
 @Composable
 fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
-    var text by remember { mutableStateOf(if (initial > 0) (initial / 100).toString() else "") }
+    var text by remember { mutableStateOf(if (initial > 0) Money.plain(initial).removeSuffix(".00") else "") }
     FormSheet(onDismissRequest = onDismiss, title = { Text(title) },
         text = {
             Column {
-                InputField(text, { text = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, singleLine = true,
+                InputField(text, { text = Money.typed(text, it) }, singleLine = true,
                     prefix = { Text(app.moneytracker.core.Money.symbol) }, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
                 Text("0 or empty removes it.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }

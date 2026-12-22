@@ -30,6 +30,22 @@ object Money {
 
     private val AMOUNT = Regex("[+-]?\\d{1,12}(\\.\\d{0,4})?")
 
+    /** An amount as you would type it: "2.50", with no sign, currency or commas, whatever the eye hides. */
+    fun plain(pence: Long): String = BigDecimal.valueOf(pence, 2).toPlainString()
+
+    /**
+     * What an amount box holds after an edit from [old] to [new]: digits, and one point. A point typed while
+     * there is already one takes its place, so "12.50" with a point typed after the 1 becomes "1.25".
+     */
+    fun typed(old: String, new: String, max: Int = 9): String {
+        val s = new.replace(',', '.').filter { it.isDigit() || it == '.' }
+        if (s.count { it == '.' } == 0) return s.take(max)
+        val changed = s.commonPrefixWith(old).length
+        val point = if (s.getOrNull(changed) == '.') changed else s.lastIndexOf('.')
+        val whole = s.substring(0, point).replace(".", "")
+        return (whole.ifEmpty { "0" } + "." + s.substring(point + 1).replace(".", "").take(2)).take(max)
+    }
+
     /** "£1,234.50" to 123450. Rejects forms such as 1e999999999, which are very expensive to convert. */
     fun pence(s: String): Long {
         val clean = s.replace("£", "").replace("₹", "").replaceFirst(Regex("(?i)^\\s*(inr|rs\\.?)"), "").replace(",", "").trim()

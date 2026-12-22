@@ -62,7 +62,10 @@ class DocsPicturesTest {
         try {
             see("Choose a PIN")
             shot("phone-pin")
-            repeat(2) { for (d in "123456") tap(d.toString()); tap("OK"); compose.waitForIdle() }
+            for (d in "123456") tap(d.toString())
+            tap("Next")
+            see("Enter it again")
+            for (d in "123456") tap(d.toString())
             compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
             val repo = app.session.repo!!
@@ -102,8 +105,15 @@ class DocsPicturesTest {
             tab("Transactions")
             tap("Week")
             shot("phone-transactions")
+            // A swiped row waits on its button.
+            compose.onAllNodesWithText("COSTA COFFEE", substring = true).onFirst().performTouchInput {
+                swipe(center, center + androidx.compose.ui.geometry.Offset(600f, 0f), 300) }
+            compose.waitForIdle()
+            shot("phone-swipe")
             compose.onNodeWithContentDescription("Calendar").performClick()
             shot("phone-calendar")
+            compose.onNodeWithContentDescription("Calendar").performClick() // Add is hidden while it is open
+            compose.waitForIdle()
             compose.onNodeWithContentDescription("Add a payment").performClick()
             see("Amount debited")
             for (k in listOf("1", "2", ".", "5", "0")) compose.onAllNodesWithText(k).onLast().performClick()

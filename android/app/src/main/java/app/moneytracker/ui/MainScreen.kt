@@ -209,6 +209,9 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 }
             }.onFailure { toast(it.message ?: "Could not copy it.") }
     }
+    // Copying and deleting both ask first; a stray swipe or tap changes nothing.
+    var askDelete by remember { mutableStateOf<List<String>>(emptyList()) }
+    var askCopy by remember { mutableStateOf<Entry?>(null) }
     val refresh: suspend () -> Unit = { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) }; session.reload() }
 
     if (settingsOpen) {
@@ -260,7 +263,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             }
         },
         floatingActionButton = {
-            AnimatedVisibility((tab == Tab.HOME || tab == Tab.STATS) && !Ui.selecting,
+            AnimatedVisibility((tab == Tab.HOME || tab == Tab.STATS) && !Ui.selecting && !Ui.hideAdd,
                 enter = scaleIn(spring(Spring.DampingRatioMediumBouncy)) + fadeIn(), exit = scaleOut() + fadeOut()) {
                 PopButton(onClick = { haptic(HapticFeedbackType.ContextClick); adding = true }, shape = MaterialTheme.shapes.large) {
                     Icon(Icons.Rounded.Add, "Add a payment")
@@ -278,18 +281,24 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             CompositionLocalProvider(LocalPageActive provides (page == pager.currentPage)) {
                 when (Tab.entries[page]) {
                     Tab.HOME -> TransactionsScreen(session.entries, onOpen = { open = it }, onImport = { go(Tab.ACCOUNTS) }, itemized = session.itemized,
-                        openings = session.openings, onDelete = deletePayments, onShare = sharePayments, onAdd = { adding = true },
-                        onDuplicate = duplicate, onCategory = { swapping = it }, onRefresh = refresh)
+                        openings = session.openings, onDelete = { askDelete = it }, onShare = sharePayments, onAdd = { adding = true },
+                        onDuplicate = { askCopy = it }, onCategory = { swapping = it }, onRefresh = refresh)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
-                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents)
+                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, onSetBalance = { go(Tab.ACCOUNTS) })
                     Tab.ACCOUNTS -> AccountsScreen(session.entries, session.imports, results, busy,
                         onPickStatements = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },
                         bills = bills, pending = session.pendingBills,
                         onTakeBill = { openCamera() },
                         onPickBills = { session.holdLock(); pickBills.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        onOpenBill = { checking = it }, queue = queue)
+                        onOpenBill = { checking = it }, queue = queue, openings = session.openings,
+                        onSetBalance = { a, day, held ->
+                            runCatching {
+                                val o = app.moneytracker.core.Ledger.openingFor(session.entries, session.openings, a, day, held)
+                                session.repo!!.opening(o.account, o.date, o.pence); session.reload()
+                            }.onSuccess { toast("Balance saved.") }.onFailure { toast(it.message ?: "Could not save.") }
+                        })
                 }
             }
           }
@@ -297,6 +306,20 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     }
 
     if (bellOpen) NoticeSheet { bellOpen = false }
+    if (askDelete.isNotEmpty()) {
+        val ids = askDelete
+        val one = session.entries.singleOrNull { it.id == ids.singleOrNull() }
+        FormSheet(onDismissRequest = { askDelete = emptyList() },
+            title = { Text(if (ids.size == 1) "Delete this payment?" else "Delete ${ids.size} payments?") },
+            text = { Text(one?.let { paymentLine(it) } ?: "Only payments added on this phone are deleted. Ones from statements stay.") },
+            confirmButton = { TextButton(onClick = { askDelete = emptyList(); deletePayments(ids) }) { Text("Yes, delete", color = Palette.Red) } },
+            dismissButton = { TextButton(onClick = { askDelete = emptyList() }) { Text("Cancel") } })
+    }
+    askCopy?.let { e ->
+        FormSheet(onDismissRequest = { askCopy = null }, title = { Text("Copy this payment to today?") }, text = { Text(paymentLine(e)) },
+            confirmButton = { PopButton(onClick = { askCopy = null; duplicate(e) }) { Text("Yes, copy") } },
+            dismissButton = { TextButton(onClick = { askCopy = null }) { Text("Cancel") } })
+    }
     swapping?.let { e ->
         CategorySwapSheet(e, session.categories, onDismiss = { swapping = null }) { c ->
             swapping = null
@@ -343,7 +366,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                     }.onFailure { toast(it.message ?: "Could not save.") }
             },
             onNote = { n -> session.repo?.setNote(e.id, n); session.reload() },
-            onDelete = { session.repo?.deleteManual(e.id); session.reload(); open = null; toast("Deleted.") },
+            onDelete = { open = null; askDelete = listOf(e.id) },
             items = remember(e.id, session.itemized) { session.repo?.itemsOf(e.id).orEmpty() },
             onRemoveItems = { session.repo?.editItems(e.id, emptyList()); session.reload(); open = null; toast("Items removed.") },
             onSaveItems = { list -> session.repo?.editItems(e.id, list); session.reload(); open = null; toast("Items saved.") },
@@ -400,3 +423,7 @@ private fun recentPayees(entries: List<Entry>): List<Pair<String, String>> =
     entries.asSequence().filter { it.typedIn || it.pence < 0 }.sortedByDescending { it.date }
         .map { it.description.trim() to it.category }.filter { it.first.length in 2..40 }
         .distinctBy { it.first }.toList()
+
+/** One payment in words, for a question about it: "Market stall · £12.50 · 3 Dec 2026". */
+private fun paymentLine(e: Entry) = listOf(e.note.ifBlank { e.description }.ifBlank { e.category }, app.moneytracker.core.Money.format(kotlin.math.abs(e.pence)),
+    e.date.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK))).joinToString(" · ")

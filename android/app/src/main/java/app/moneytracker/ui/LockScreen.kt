@@ -101,9 +101,12 @@ fun LockScreen(session: Session) {
     var lockedUntil by remember { mutableLongStateOf(vault.lockedOutUntil()) }
     val shake = remember { Animatable(0f) }
     val haptic = rememberHaptic()
-    // Unlocking opens the moment the last digit is typed, once the PIN's length is known. Choosing a PIN
-    // (6 to 12 digits) still ends with OK, since its length is yours to pick.
-    val length = if (firstRun) 0 else vault.pinLength
+    // Unlocking opens the moment the last digit is typed: there is no OK. Until the PIN's length is known
+    // (the first unlock after an update), it is tried after each digit from the sixth. Choosing a PIN of 6 to
+    // 12 digits ends with Next, since its length is yours to pick; typing it again ends by itself.
+    val length = if (firstRun) firstPin?.length ?: 0 else vault.pinLength
+    val trying = remember { kotlinx.coroutines.sync.Mutex() }
+    var counted by remember { mutableStateOf(false) } // this run of digits has been counted as a try
 
     suspend fun wrong(text: String) {
         message = text
@@ -133,6 +136,33 @@ fun LockScreen(session: Session) {
     LaunchedEffect(lockedUntil) {
         while (lockedUntil > System.currentTimeMillis()) { delay(1000); if (vault.lockedOutUntil() == 0L) lockedUntil = 0 }
         if (lockedUntil != 0L) { lockedUntil = 0; message = "" }
+    }
+
+    /** Tries what is typed so far; a longer PIN carries on, and deleting a digit starts a new try. */
+    fun trySoFar() {
+        val entered = pin
+        scope.launch {
+            trying.lock()
+            try {
+                if (pin != entered) return@launch // another digit came while waiting: that one is tried instead
+                when (val result = withContext(Dispatchers.IO) { vault.unlock(entered.toCharArray(), carriesOn = counted) }) {
+                    is Vault.PinResult.Unlocked -> { busy = true; withContext(Dispatchers.IO) { session.open(result.key) } }
+                    is Vault.PinResult.Wrong -> {
+                        counted = true
+                        if (entered.length >= 12) wrong("Wrong PIN.")
+                    }
+                    is Vault.PinResult.LockedOut -> { lockedUntil = result.untilMillis; wrong("Too many wrong PINs.") }
+                }
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                pin = ""
+                problem = "Could not open your data: ${describe(t)}"
+            } finally {
+                busy = false
+                trying.unlock()
+            }
+        }
     }
 
     fun submit() {
@@ -176,7 +206,16 @@ fun LockScreen(session: Session) {
     }
 
     val locked = lockedUntil > System.currentTimeMillis()
-    LaunchedEffect(pin) { if (length > 0 && pin.length == length && !busy && !locked) submit() }
+    LaunchedEffect(pin) {
+        if (pin.isEmpty()) counted = false
+        if (busy || locked) return@LaunchedEffect
+        if (length > 0) { if (pin.length == length) submit() }
+        else if (!firstRun && pin.length >= 6) {
+            trySoFar()
+            delay(2500) // no more digits came
+            message = "Not that PIN. Keep typing if yours is longer, or delete to try again."
+        }
+    }
     Column(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Surface, Palette.Background)))
             .systemBarsPadding().padding(horizontal = 28.dp),
@@ -238,13 +277,14 @@ fun LockScreen(session: Session) {
         val fingerprint = !firstRun && vault.biometricEnabled && biometricsAvailable(activity)
         PinPad(
             enabled = !busy && !locked,
-            // With a known length there is no OK: the last digit opens it. The corner key is the fingerprint.
-            corner = when { length == 0 -> PadCorner.OK; fingerprint -> PadCorner.FINGERPRINT; else -> PadCorner.NONE },
+            fingerprint = fingerprint,
             onDigit = { if (pin.length < 12 && (length == 0 || pin.length < length)) { haptic(HapticFeedbackType.TextHandleMove); pin += it; message = "" } },
-            onDelete = { haptic(HapticFeedbackType.TextHandleMove); pin = pin.dropLast(1) },
-            onCorner = { if (length == 0) submit() else biometricUnlock() },
+            onDelete = { haptic(HapticFeedbackType.TextHandleMove); counted = false; message = ""; pin = pin.dropLast(1) },
+            onFingerprint = ::biometricUnlock,
         )
         Spacer(Modifier.height(16.dp))
+        // Only while choosing a new PIN: the app cannot know when you have finished picking one.
+        if (firstRun && firstPin == null) PopButton(onClick = ::submit, enabled = !busy && pin.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Next") }
         if (fingerprint) {
             GhostButton(onClick = ::biometricUnlock, enabled = !busy && !locked, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Fingerprint, null)
@@ -276,32 +316,28 @@ fun describe(t: Throwable): String {
     return if (root === t) own else "$own [${root.javaClass.simpleName}: ${root.message ?: ""}]".take(300)
 }
 
-private enum class PadCorner { OK, FINGERPRINT, NONE }
-
-/** Round keys that press in, each with a tick. The bottom-right key is OK, the fingerprint, or nothing. */
+/** Round keys that press in, each with a tick. The bottom-right key is the fingerprint, or nothing. */
 @Composable
-private fun PinPad(enabled: Boolean, corner: PadCorner, onDigit: (String) -> Unit, onDelete: () -> Unit, onCorner: () -> Unit) {
+private fun PinPad(enabled: Boolean, fingerprint: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onFingerprint: () -> Unit) {
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "corner"))
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         for (row in rows) Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             for (key in row) {
-                if (key == "corner" && corner == PadCorner.NONE) { Spacer(Modifier.size(72.dp)); continue }
+                if (key == "corner" && !fingerprint) { Spacer(Modifier.size(72.dp)); continue }
                 val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val pressed by source.collectIsPressedAsState()
                 val squeeze by animateFloatAsState(if (pressed) 0.92f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh), label = "key")
-                val ok = key == "corner" && corner == PadCorner.OK
                 Box(
                     Modifier.size(72.dp).graphicsLayer { scaleX = squeeze; scaleY = squeeze }
-                        .silverCard(if (ok) Palette.Platinum else if (pressed) Palette.Card else Palette.CardHigh,
+                        .silverCard(if (pressed) Palette.Card else Palette.CardHigh,
                             if (pressed) Palette.EdgeBright else Palette.Edge, CircleShape)
                         .clickable(source, indication = null, enabled = enabled) {
-                            when (key) { "⌫" -> onDelete(); "corner" -> onCorner(); else -> onDigit(key) }
+                            when (key) { "⌫" -> onDelete(); "corner" -> onFingerprint(); else -> onDigit(key) }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
                         key == "⌫" -> Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = Palette.Text)
-                        ok -> Text("OK", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.OnPlatinum)
                         key == "corner" -> Icon(Icons.Rounded.Fingerprint, "Unlock with fingerprint", tint = Palette.Platinum)
                         else -> Text(key, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
                     }

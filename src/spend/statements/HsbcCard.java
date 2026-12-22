@@ -60,6 +60,11 @@ public final class HsbcCard {
     }
 
     /** Amount owed; a balance marked CR is money the bank owes you. */
+    /** The balance before the first row, as money: what was owed on the card is negative. */
+    public static long opening(String text) {
+        return -balance(text, "Previous Balance");
+    }
+
     private static long balance(String text, String label) {
         Matcher m = Pattern.compile("(?m)^\\s*" + label + "\\s+£?\\s*([\\d,]+\\.\\d\\d)\\s*(CR)?").matcher(text);
         if (!m.find()) throw unreadable("could not find the " + label.toLowerCase(Locale.UK));

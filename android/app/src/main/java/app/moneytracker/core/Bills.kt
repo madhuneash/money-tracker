@@ -22,8 +22,8 @@ data class BillDraft(val shop: String, val date: String, val total: Long, val te
  */
 object Bills {
     private val PRICE = Regex("(?:^|\\s)(-\\s?)?[£E]?\\s?([\\dOo]{1,4}\\s?[.,]\\s?[\\dOo]{2})\\s?(-)?(?:\\s?[A-D*])?$")
-    private val TOTAL = Regex("\\b(total|balance due|to pay|amount due)\\b", RegexOption.IGNORE_CASE)
-    private val NOT_AN_ITEM = Regex("\\b(sub\\s?total|total|balance|to pay|change|cash|visa|" +
+    private val TOTAL = Regex("\\b(total|balance d\\w{0,2}|to pay|amount due)\\b", RegexOption.IGNORE_CASE)
+    private val NOT_AN_ITEM = Regex("\\b(sold it\\w*|sub\\s?total|total|balance|to pay|change|cash|visa|" +
         "mastercard|card|contactless|vat|savings?|you saved|points|auth|merchant|tender|amount)\\b", RegexOption.IGNORE_CASE)
     private val MANY = Regex("^(\\d{1,2})\\s?[xX@]\\s?[£E]?\\s?[\\d.,]+.*$")
     private val PHONE_BAR = Regex("(\\bLTE\\b|\\b[KMB]/S\\b|\\bR?[45]G\\b.*\\bR?[45]G\\b|\\bVo\\b.*\\b(R?4G|5G)\\b|^\\d{1,2}:\\d{2}\\b)",
@@ -35,10 +35,12 @@ object Bills {
     private val BARE_COUNT = Regex("(\\d)\\s?[xX]$")
     /** A column heading for the money off beside each price ("AMOUNT SAVING"), as on Iceland's bills. */
     private val SAVING_COLUMN = Regex("\\bamount\\b.*\\bsavings?\\b", RegexOption.IGNORE_CASE)
-    /** A column heading for how many of each, before the names ("QTY DESCRIPTION"). */
-    private val QTY_COLUMN = Regex("^\\s*qty\\b", RegexOption.IGNORE_CASE)
-    private val LEADING_QTY = Regex("^(\\d{1,2})\\s+(?=\\p{L})")
-    private val DUE = Regex("\\b(balance due|to pay|amount due)\\b", RegexOption.IGNORE_CASE)
+    /** A column heading for how many of each, before the names ("QTY DESCRIPTION"); faint print reads as "QIY". */
+    private val QTY_COLUMN = Regex("^\\s*[qo0][ti1l][yv]\\b", RegexOption.IGNORE_CASE)
+    private val LEADING_QTY = Regex("^(\\d{1,2}|[Il|])\\s+(?=\\p{L})")
+    /** Money off a group of items ("Mix & Match 3 For £10.00"), not the name of one. */
+    private val OFFER = Regex("\\b(mix|match|for|off|coupon|discount|reward|promo|deal)\\b", RegexOption.IGNORE_CASE)
+    private val DUE = Regex("\\b(balance d\\w{0,2}|to pay|amount due)\\b", RegexOption.IGNORE_CASE)
     private val SHOPS = listOf("Tesco", "Iceland", "Argos", "Currys", "Amazon", "Asda", "Sainsbury's", "Morrisons", "Waitrose",
         "Lidl", "Aldi", "John Lewis", "Marks & Spencer", "M&S", "IKEA", "B&Q", "Boots", "Primark", "Costa", "Deliveroo", "B&M",
         "Co-op", "Ocado")
@@ -72,6 +74,9 @@ object Bills {
         var savingColumn = false
         var qtyColumn = false
         var due = 0L // what was left to pay after money off taken at the end
+        // The heading is often faint, or its words sit at different heights, so it cannot be relied on. A row
+        // that ends in a price and then 0.00 or money off shows the second column is there all the same.
+        if (rows.any(::hasSavingColumn)) savingColumn = true
         for (text in rows) {
             // A leading 1 read apart ("1 0.50" is 10.50), or read as a small L or capital i ("l.89").
             val row = text.replace(Regex("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))"), "$11")
@@ -107,6 +112,14 @@ object Bills {
                 name = name.substring(0, first.range.first).trim()
                 off = false
             }
+            // Only the saving was read beside a name: it must never pass for the price.
+            if (savingColumn && !pastItems && first == null && (off || pence == 0L) && name.count { it.isLetter() } >= 4
+                && !NOT_AN_ITEM.containsMatchIn(name) && !OFFER.containsMatchIn(name)) {
+                unpriced.add(if (qtyColumn) name.replace(LEADING_QTY, "") else name)
+                unpricedAt.add(items.size)
+                unpricedSaved.add(pence)
+                continue
+            }
             if (off && !pastItems && !TOTAL.containsMatchIn(name)) {
                 // Money off belongs to the item above it; under a name whose own price was not read, to that item.
                 if (unpriced.isNotEmpty() && unpricedAt.last() == items.size) {
@@ -131,7 +144,7 @@ object Bills {
             }
             var quantity = 1
             if (qtyColumn) LEADING_QTY.find(name)?.let {
-                quantity = it.groupValues[1].toInt().coerceAtLeast(1)
+                quantity = (it.groupValues[1].toIntOrNull() ?: 1).coerceAtLeast(1) // a faint 1 reads as I or l
                 name = name.substring(it.range.last + 1)
             }
             val each = EACH.find(name)
@@ -185,11 +198,23 @@ object Bills {
         return BillDraft(shop(all), date, total, tender, items.take(100))
     }
 
+    /** A price, then a second one that is 0.00 or money off: "LARGE EGGS £2.50 £0.00". */
+    private fun hasSavingColumn(row: String): Boolean {
+        val second = PRICE.find(row) ?: return false
+        val first = PRICE.find(row.substring(0, second.range.first)) ?: return false
+        val off = second.groupValues[1].isNotEmpty() || second.groupValues[3].isNotEmpty()
+        return first.groupValues[1].isEmpty() && first.groupValues[3].isEmpty() && (off || amount(second.groupValues[2]) == 0L) &&
+            row.substring(0, first.range.first).count { it.isLetter() } >= 3 && !NOT_AN_ITEM.containsMatchIn(row)
+    }
+
+    /** I, l and 1 look alike in print, so "lceland" is Iceland. */
+    private fun alike(s: String) = s.replace('i', 'l').replace('1', 'l')
+
     /** The shop named nearest the top. */
     fun shop(text: String): String {
-        val lower = text.lowercase(Locale.UK)
+        val lower = alike(text.lowercase(Locale.UK))
         return SHOPS.mapNotNull { s ->
-            Regex("(?<![\\p{L}])" + Regex.escape(s.lowercase(Locale.UK).replace("'s", "")) + "(?![\\p{L}])").find(lower)?.let { it.range.first to s }
+            Regex("(?<![\\p{L}])" + Regex.escape(alike(s.lowercase(Locale.UK).replace("'s", ""))) + "(?![\\p{L}])").find(lower)?.let { it.range.first to s }
         }.minByOrNull { it.first }?.second ?: ""
     }
 

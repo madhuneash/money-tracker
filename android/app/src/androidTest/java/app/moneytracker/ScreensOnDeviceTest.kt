@@ -49,10 +49,10 @@ class ScreensOnDeviceTest {
 
     private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
 
-    // Choosing a PIN ends with OK; unlocking opens by itself on the last digit, so there is no OK then.
+    // Only choosing a new PIN needs Next; typing it again, and unlocking, finish on the last digit.
     private fun pin(digits: String) {
         for (d in digits) tap(d.toString())
-        if (compose.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()) tap("OK")
+        if (compose.onAllNodesWithText("Next").fetchSemanticsNodes().isNotEmpty()) tap("Next")
     }
 
     @Test fun firstStartToErase() {
@@ -84,7 +84,7 @@ class ScreensOnDeviceTest {
         see("Market stall")
         see("12.50")
 
-        // ---- swiping a payment: right copies it to today, left deletes it, and Undo takes back either
+        // ---- swiping a payment only shows a button; the button asks; then Undo takes back either
         fun payments(n: Int) = compose.waitUntil(10_000) { compose.onAllNodesWithText("Market stall").fetchSemanticsNodes().size == n }
         fun slide(right: Boolean) = compose.onAllNodesWithText("Market stall").onFirst().performTouchInput {
             val far = 700f
@@ -93,14 +93,34 @@ class ScreensOnDeviceTest {
         }
         payments(1)
         slide(right = true)
+        see("Copy")
+        payments(1)
+        tap("Copy")
+        see("Copy this payment to today?")
+        tap("Cancel")
+        payments(1)
+        slide(right = true)
+        tap("Copy")
+        tap("Yes, copy")
         see("Copied to today")
         payments(2)
         tap("Undo")
         payments(1)
         slide(right = false)
+        see("Delete")
+        payments(1)
+        tap("Delete")
+        see("Delete this payment?")
+        tap("Yes, delete")
         payments(0)
         tap("Undo")
         payments(1)
+
+        // ---- the calendar hides the Add button, so its last days can be reached
+        compose.onNodeWithContentDescription("Calendar").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription("Calendar").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
         // ---- every tab opens
         for (tab in listOf("Stats", "Accounts", "Transactions")) {
@@ -192,6 +212,8 @@ class ScreensOnDeviceTest {
         tap("Market stall")
         see("Delete this payment")
         compose.onNodeWithText("Delete this payment").performScrollTo().performClick() // below the categories
+        see("Delete this payment?")
+        tap("Yes, delete")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Market stall").fetchSemanticsNodes().isEmpty() }
 
         // ---- locking and unlocking
@@ -200,6 +222,16 @@ class ScreensOnDeviceTest {
         see("Enter your PIN")
         pin("999999")
         see("Wrong PIN", 15_000)
+        pin("123456")
+        compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+
+        // ---- after an update the PIN's length is not known yet: it still opens on the last digit, with no OK
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.lock() }
+        context.getSharedPreferences("vault", android.content.Context.MODE_PRIVATE).edit().remove("pin_length").commit()
+        see("Enter your PIN")
+        scenario!!.recreate()
+        see("Enter your PIN")
+        check(compose.onAllNodesWithText("OK").fetchSemanticsNodes().isEmpty()) { "an OK button is back" }
         pin("123456")
         compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
@@ -212,5 +244,16 @@ class ScreensOnDeviceTest {
         see("Choose a PIN")
         check(!Repository.exists(context)) { "database file left behind" }
         check(!app.session.vault.isSetUp) { "keys left behind" }
+
+        // ---- a longer PIN of unknown length: its digits count as one try, however many are checked
+        val vault = app.session.vault
+        val prefs = context.getSharedPreferences("vault", android.content.Context.MODE_PRIVATE)
+        vault.create("12345678".toCharArray())
+        prefs.edit().remove("pin_length").commit()
+        fun left(r: app.moneytracker.security.Vault.PinResult) = (r as app.moneytracker.security.Vault.PinResult.Wrong).triesBeforeLockout
+        check(left(vault.unlock("123456".toCharArray())) == 4)
+        check(left(vault.unlock("1234567".toCharArray(), carriesOn = true)) == 4)
+        check(vault.unlock("12345678".toCharArray(), carriesOn = true) is app.moneytracker.security.Vault.PinResult.Unlocked)
+        check(vault.pinLength == 8)
     }
 }

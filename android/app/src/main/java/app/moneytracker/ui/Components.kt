@@ -61,7 +61,7 @@ fun TopBar(title: String, left: (@Composable () -> Unit)? = null, right: (@Compo
 
 /** "Tuesday / 24 Dec 2026" with arrows; swipe sideways on the list does the same. */
 @Composable
-fun PeriodHeader(period: Period, onStep: (Long) -> Unit) {
+fun PeriodHeader(period: Period, onStep: (Long) -> Unit, canGoBack: Boolean = true, canGoOn: Boolean = true) {
     val (small, big) = when (period.mode) {
         Mode.DAY -> period.anchor.format(DAY) to period.anchor.format(DATE)
         Mode.WEEK -> "Week" to "${period.from.format(SHORT)} – ${period.to.format(SHORT)}"
@@ -71,7 +71,7 @@ fun PeriodHeader(period: Period, onStep: (Long) -> Unit) {
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center) {
-        IconButton(onClick = { onStep(-1) }) { Icon(Icons.Rounded.ChevronLeft, "Earlier", tint = Palette.Muted) }
+        IconButton(onClick = { onStep(-1) }, enabled = canGoBack) { Icon(Icons.Rounded.ChevronLeft, "Earlier", tint = if (canGoBack) Palette.AccentLight else Palette.Edge) }
         AnimatedContent(small to big, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "period",
             modifier = Modifier.widthIn(min = 170.dp)) { (s, b) ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -83,7 +83,7 @@ fun PeriodHeader(period: Period, onStep: (Long) -> Unit) {
                 Text(b, style = MaterialTheme.typography.headlineMedium)
             }
         }
-        IconButton(onClick = { onStep(1) }) { Icon(Icons.Rounded.ChevronRight, "Later", tint = Palette.AccentLight) }
+        IconButton(onClick = { onStep(1) }, enabled = canGoOn) { Icon(Icons.Rounded.ChevronRight, "Later", tint = if (canGoOn) Palette.AccentLight else Palette.Edge) }
     }
 }
 

@@ -24,7 +24,7 @@ object Statements {
         Cub.matches(text) -> Cub.read(text).let { Read("CUB savings", it.rows, Country.INDIA, it.opening) }
         Monzo.matches(text) -> Monzo.read(text).let { Read("Monzo", it.rows, Country.UK, it.opening) }
         HsbcCurrent.matches(text) -> Read("HSBC debit", HsbcCurrent.parse(withPaidIn()), Country.UK, HsbcCurrent.opening(text))
-        else -> Read("HSBC Rewards credit card", HsbcCard.parse(text))
+        else -> Read("HSBC Rewards credit card", HsbcCard.parse(text), Country.UK, HsbcCard.opening(text))
     }
 }
 
@@ -74,6 +74,9 @@ object HsbcCard {
             throw unreadable("the rows do not add up to the new balance (out by £${pounds(expected - current)})")
         return rows
     }
+
+    /** The balance before the first row, as money: what was owed on the card is negative. */
+    fun opening(text: String): Long = -balance(text, "Previous Balance")
 
     /** Amount owed; a balance marked CR is money the bank owes you. */
     private fun balance(text: String, label: String): Long {

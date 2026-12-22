@@ -84,6 +84,11 @@ object Ledger {
         if (entries.any { it.date == today }) today
         else entries.map { it.date }.filter { !it.isAfter(today) }.maxOrNull() ?: today
 
+    /** The nearest day before ([by] < 0) or after [from] that has payments, or null when there is none. */
+    fun nextActiveDay(entries: List<Entry>, from: LocalDate, by: Int): LocalDate? =
+        if (by < 0) entries.map { it.date }.filter { it.isBefore(from) }.maxOrNull()
+        else entries.map { it.date }.filter { it.isAfter(from) }.minOrNull()
+
     /** The month to open on: this month if it has payments, else the latest month that has any. */
     fun lastActiveMonth(entries: List<Entry>, today: LocalDate): java.time.YearMonth =
         java.time.YearMonth.from(
@@ -118,6 +123,27 @@ object Ledger {
      */
     fun balanceAt(entries: List<Entry>, day: LocalDate, openings: List<Opening> = emptyList()): Long =
         entries.filter { inBank(it) && !it.date.isAfter(day) }.sumOf { it.pence } + opened(openings, java.time.YearMonth.from(day))
+
+    /** Bills paid by card whose bank payment has not arrived yet: spent, but no account of its own. */
+    const val AWAITING = "Awaiting statement"
+
+    /**
+     * Bank and card accounts with payments but no known starting balance. [broughtForward] counts them from
+     * zero, so it is out by whatever they held, or owed, before their first imported payment.
+     */
+    fun withoutOpening(entries: List<Entry>, openings: List<Opening>): List<String> =
+        entries.filter { inBank(it) && it.account != AWAITING }.map { it.account }.distinct().filter { a -> openings.none { it.account == a } }.sorted()
+
+    /**
+     * The opening balance that makes [account] hold [held] at the end of [day]. It is dated from the first
+     * payment, and before any opening already known, so that it takes that one's place here and on the laptop.
+     */
+    fun openingFor(entries: List<Entry>, openings: List<Opening>, account: String, day: LocalDate, held: Long): Opening {
+        val mine = entries.filter { it.account == account }
+        val first = mine.minOfOrNull { it.date } ?: day
+        val known = openings.firstOrNull { it.account == account }?.date?.minusDays(1)
+        return Opening(account, if (known != null && known.isBefore(first)) known else first, held - mine.filter { !it.date.isAfter(day) }.sumOf { it.pence })
+    }
 
     /** One calendar day: all money in, all money out, and how many payments. */
     data class Day(val moneyIn: Long, val moneyOut: Long, val count: Int)

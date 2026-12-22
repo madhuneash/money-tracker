@@ -90,13 +90,18 @@ public final class Screenshot {
         return out;
     }
 
+    private static String alike(String s) {
+        return s.replace('i', 'l').replace('1', 'l');
+    }
+
     public static Map<String, Object> details(String text) {
-        String lower = text.toLowerCase(Locale.UK);
+        // I, l and 1 look alike in print, so "lceland" is Iceland.
+        String lower = alike(text.toLowerCase(Locale.UK));
         // The name nearest the top wins.
         String shop = "";
         int at = Integer.MAX_VALUE;
         for (var e : SHOPS.entrySet()) {
-            Matcher found = Pattern.compile("(?<![\\p{L}])" + Pattern.quote(e.getKey()) + "(?![\\p{L}])")
+            Matcher found = Pattern.compile("(?<![\\p{L}])" + Pattern.quote(alike(e.getKey())) + "(?![\\p{L}])")
                     .matcher(lower);
             if (found.find() && found.start() < at) {
                 at = found.start();

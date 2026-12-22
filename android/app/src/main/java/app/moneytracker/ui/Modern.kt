@@ -2,6 +2,7 @@ package app.moneytracker.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,6 +18,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -47,7 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -76,6 +84,11 @@ object Ui {
     fun isSelected(scope: String, id: String) = selectScope == scope && id in selected
     fun selectAll() { allIds.filter { it !in selected }.forEach { selected.add(it) } }
     fun clearSelection() { selected.clear(); selectScope = "" }
+
+    /** The one swiped row that is showing its button; opening another closes it. */
+    var openRow by mutableStateOf<Any?>(null)
+    /** The calendar fills the screen to its last week, so the Add button steps aside for it. */
+    var hideAdd by mutableStateOf(false)
 
     val hidden = mutableStateListOf<String>()
     var snack: SnackbarHostState? = null
@@ -172,8 +185,10 @@ fun InputField(
     textStyle: androidx.compose.ui.text.TextStyle = LocalTextStyle.current,
     prefix: (@Composable () -> Unit)? = null,
     suffix: (@Composable () -> Unit)? = null,
+    /** Off for narrow boxes, where the clear button would leave no room to read what is typed. */
+    clearable: Boolean = true,
 ) {
-    val clear: (@Composable () -> Unit)? = trailingIcon ?: if (enabled && !readOnly && value.isNotEmpty() && visualTransformation == VisualTransformation.None) {
+    val clear: (@Composable () -> Unit)? = trailingIcon ?: if (clearable && enabled && !readOnly && value.isNotEmpty() && visualTransformation == VisualTransformation.None) {
         { IconButton({ onValueChange("") }) { Icon(Icons.Rounded.Close, "Clear", tint = Palette.Muted) } }
     } else null
     OutlinedTextField(value, onValueChange, modifier, enabled = enabled, readOnly = readOnly, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
@@ -289,35 +304,53 @@ fun rememberHaptic(): (HapticFeedbackType) -> Unit {
 /** What a swipe does: shown on the coloured tile under the row as it moves. */
 class SwipeAction(val icon: ImageVector, val label: String, val color: Color, val run: () -> Unit)
 
-/** A row that can be swiped: right for [startAction], left for [endAction]. It springs back after either. */
+/**
+ * A row that can be swiped: right for [startAction], left for [endAction]. A swipe does nothing by itself: the
+ * row stays open on a button, and only a tap on that button acts. A tap on the row, or opening another, closes it.
+ */
 @Composable
 fun SwipeRow(key: Any, startAction: SwipeAction?, endAction: SwipeAction?, content: @Composable () -> Unit) {
     val haptic = LocalHapticFeedback.current
-    val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * 0.35f })
-    LaunchedEffect(state.currentValue, key) {
-        when (state.currentValue) {
-            SwipeToDismissBoxValue.StartToEnd -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); startAction?.run?.invoke(); state.snapTo(SwipeToDismissBoxValue.Settled) }
-            SwipeToDismissBoxValue.EndToStart -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); endAction?.run?.invoke(); state.snapTo(SwipeToDismissBoxValue.Settled) }
-            else -> {}
+    val scope = rememberCoroutineScope()
+    val offset = remember(key) { Animatable(0f) }
+    val full = with(LocalDensity.current) { 104.dp.toPx() }
+    val mine = remember(key) { Any() }
+    suspend fun settle(to: Float) = offset.animateTo(to, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)).let { }
+    LaunchedEffect(Ui.openRow, Ui.selecting) { if (offset.value != 0f && (Ui.openRow !== mine || Ui.selecting)) settle(0f) }
+    DisposableEffect(key) { onDispose { if (Ui.openRow === mine) Ui.openRow = null } }
+    fun act(action: SwipeAction) { Ui.openRow = null; scope.launch { settle(0f) }; action.run() }
+    Box(Modifier.fillMaxWidth().draggable(
+        rememberDraggableState { by ->
+            val low = if (endAction != null) -full else 0f
+            val high = if (startAction != null) full else 0f
+            scope.launch { offset.snapTo((offset.value + by).coerceIn(low, high)) }
+        },
+        Orientation.Horizontal, enabled = !Ui.selecting && (startAction != null || endAction != null),
+        onDragStopped = {
+            val open = kotlin.math.abs(offset.value) > full * 0.5f
+            if (open) { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); Ui.openRow = mine }
+            else if (Ui.openRow === mine) Ui.openRow = null
+            settle(if (!open) 0f else if (offset.value > 0) full else -full)
+        },
+    )) {
+        val action = if (offset.value > 0) startAction else if (offset.value < 0) endAction else null
+        if (action != null) Box(Modifier.matchParentSize()) {
+            val shown = with(LocalDensity.current) { kotlin.math.abs(offset.value).toDp() }
+            Column(Modifier.align(if (offset.value > 0) Alignment.CenterStart else Alignment.CenterEnd).width(shown).fillMaxHeight()
+                .padding(4.dp).clip(MaterialTheme.shapes.medium).background(action.color).clickable { act(action) },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(action.icon, null, tint = Color.White)
+                Text(action.label, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+            }
+        }
+        Box(Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }) {
+            content()
+            // While open, a tap on the row closes it instead of opening the payment.
+            if (offset.value != 0f) Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, indication = null) {
+                Ui.openRow = null; scope.launch { settle(0f) }
+            })
         }
     }
-    SwipeToDismissBox(state, enableDismissFromStartToEnd = startAction != null && !Ui.selecting,
-        enableDismissFromEndToStart = endAction != null && !Ui.selecting,
-        backgroundContent = {
-            val dir = state.dismissDirection
-            val action = when (dir) { SwipeToDismissBoxValue.StartToEnd -> startAction; SwipeToDismissBoxValue.EndToStart -> endAction; else -> null }
-            val bg by animateColorAsState(action?.color ?: Color.Transparent, label = "swipe")
-            val grow by animateFloatAsState(if (state.targetValue != SwipeToDismissBoxValue.Settled) 1.25f else 0.9f,
-                spring(Spring.DampingRatioMediumBouncy), label = "icon")
-            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp).clip(MaterialTheme.shapes.large).background(bg).padding(horizontal = 24.dp),
-                horizontalArrangement = if (dir == SwipeToDismissBoxValue.StartToEnd) Arrangement.Start else Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                if (action != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(action.icon, null, tint = Color.White, modifier = Modifier.scale(grow))
-                    Text(action.label, color = Color.White, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }) { content() }
 }
 
 /** Tap to open; long-press (with a buzz) to start selecting; while selecting, taps pick and unpick. */

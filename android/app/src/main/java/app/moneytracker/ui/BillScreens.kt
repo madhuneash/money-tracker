@@ -106,19 +106,24 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
 
 @Composable
 private fun ItemEditor(item: BillItem, onChange: (BillItem) -> Unit, onRemove: () -> Unit) {
-    var price by remember(item) { mutableStateOf(if (item.pence > 0) Money.format(item.pence).removePrefix(Money.symbol) else "") }
+    // What is typed stays as typed; it is only written afresh when the item's price changes some other way
+    // (a line above was removed). Never the eye's dots: this box is for editing.
+    fun written(p: Long) = if (p > 0) Money.plain(p) else ""
+    fun worth(s: String) = runCatching { Money.pence(s.ifBlank { "0" }) }.getOrNull()
+    var price by remember { mutableStateOf(written(item.pence)) }
+    if (worth(price) != item.pence) price = written(item.pence)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
         InputField(item.name, { onChange(item.copy(name = it.take(60))) }, singleLine = true, placeholder = { Text("Item") },
             modifier = Modifier.weight(1f), textStyle = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.width(6.dp))
         InputField(item.quantity.toString(), { s -> s.filter(Char::isDigit).take(3).toIntOrNull()?.let { onChange(item.copy(quantity = it.coerceAtLeast(1))) } },
-            singleLine = true, modifier = Modifier.width(56.dp), textStyle = MaterialTheme.typography.bodySmall,
+            singleLine = true, clearable = false, modifier = Modifier.width(56.dp), textStyle = MaterialTheme.typography.bodySmall,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         Spacer(Modifier.width(6.dp))
         InputField(price, { s ->
-            price = s.filter { it.isDigit() || it == '.' }.take(8)
-            runCatching { Money.pence(price.ifBlank { "0" }) }.getOrNull()?.let { onChange(item.copy(pence = it)) }
-        }, singleLine = true, prefix = { Text(app.moneytracker.core.Money.symbol) }, modifier = Modifier.width(96.dp), textStyle = MaterialTheme.typography.bodySmall,
+            price = Money.typed(price, s, 8)
+            worth(price)?.let { onChange(item.copy(pence = it)) }
+        }, singleLine = true, clearable = false, prefix = { Text(app.moneytracker.core.Money.symbol) }, modifier = Modifier.width(96.dp), textStyle = MaterialTheme.typography.bodySmall,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove line", tint = Palette.Muted) }
     }

@@ -48,6 +48,7 @@ class CoreTest {
             06 Sep 26 05 Sep 26 REFUND SHOP 1,002.00CR
         """.trimIndent()
         val card = HsbcCard.parse(statement)
+        assertEquals("what was owed before the first row", -10000L, HsbcCard.opening(statement))
         assertEquals(4, card.size)
         assertEquals(-1250L, card[0].pence)
         assertEquals("MADEUP SHOP TOWN", card[0].description)
