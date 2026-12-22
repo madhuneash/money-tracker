@@ -159,6 +159,35 @@ class BillsTest {
         assertEquals(250L, faint.items.single { it.name == "ORANGE JUICE 1L" }.pence)
     }
 
+    /** Part gift card, part bank card: split only when the two amounts make up the total. */
+    @Test fun partPaidByGiftCard() {
+        val text = """
+            Iceland
+            QTY DESCRIPTION AMOUNT SAVING
+            1 LARGE EGGS 6 PACK £4.00 £0.00
+            1 GARDEN PEAS 900G £6.00 £0.00
+            BALANCE DUE £10.00
+            TENDERS:
+            Gift Card £4.00
+            Credit/Debit Cards £6.00
+            MasterCard
+            TOTAL: £6.00
+            03/12/2026 18:57
+        """.trimIndent()
+        val b = Bills.fromText(text)
+        assertEquals(1000L, b.total)
+        assertEquals(400L, b.gift)
+        assertEquals(600L, b.due)
+        assertEquals("card", b.tender)
+        assertEquals("cash", Bills.fromText(text.replace("Credit/Debit Cards", "Cash").replace("MasterCard\n", "")).tender)
+        // The amounts don't make up the total: one was misread, so it stays a gift card bill as before.
+        val unsure = Bills.fromText(text.replace("£6.00\nMasterCard", "£5.00\nMasterCard").replace("TOTAL: £6.00", "TOTAL: £5.00"))
+        assertEquals(0L, unsure.gift)
+        assertEquals("gift", unsure.tender)
+        // What is left on the card is not what it paid.
+        assertEquals(0L, Bills.fromText("Tesco\nMilk 5.00\nTOTAL 5.00\nGift card balance 2.00\nVisa 3.00\n").gift)
+    }
+
     @Test fun discounts() {
         val d = Bills.fromText("Lidl\nPizza 1.29 A\nFree Bakery Prize -1.29\nLoaf 1.09 A\nTOTAL 1.09\nDate: 24/02/26\nTOTAL DISCOUNT 1.29\n")
         assertEquals(109L, d.total)

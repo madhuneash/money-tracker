@@ -374,7 +374,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     }
 
     checking?.let { bill ->
-        val candidates = remember(bill.id) { session.repo?.candidatesFor(bill.draft.date, bill.draft.total).orEmpty() }
+        val candidates = remember(bill.id) { session.repo?.candidatesFor(bill.draft.date, bill.draft.due).orEmpty() }
         BillSheet(bill, candidates, onDismiss = { checking = null },
             onSave = { payment, items ->
                 session.repo?.attachBill(bill.id, payment, items); session.reload(); checking = null; toast("Bill saved to that payment.")

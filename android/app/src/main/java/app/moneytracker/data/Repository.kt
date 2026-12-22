@@ -24,7 +24,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
-        private const val VERSION = 6 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories
+        private const val VERSION = 7 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -96,6 +96,11 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             if ("parent" !in categoryColumns) db.execSQL("ALTER TABLE categories ADD COLUMN parent TEXT")
             for (name in Categories.billSubcategories(country))
                 db.execSQL("INSERT OR IGNORE INTO categories (name, parent) VALUES (?, ?)", arrayOf<Any>(name, Categories.BILLS))
+            // 7: what a gift card paid of a waiting bill, when the rest was paid another way.
+            val billColumns = db.rawQuery("PRAGMA table_info(bills)", emptyArray<String>()).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            }
+            if ("gift" !in billColumns) db.execSQL("ALTER TABLE bills ADD COLUMN gift INTEGER NOT NULL DEFAULT 0")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -319,6 +324,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             return@transaction BillResult("error", "No receipt could be read. Try again with the whole bill flat, in focus and well lit.")
         val result = match(draft)
         when {
+            result.status == "saved" -> result.copy(note = result.note + giftPart(draft))
             result.status != "review" -> result
             awaitable(draft, result.note) -> {
                 addAwaiting(draft)
@@ -326,7 +332,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                     "cash" -> "Added to your payments as cash."
                     "gift" -> "Added to your payments as paid by \"$GIFT_ACCOUNT\". Link it to its card on the laptop, under Gift cards."
                     else -> "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported."
-                })
+                } + giftPart(draft))
             }
             else -> { keepBill(draft, result.note); result }
         }
@@ -340,6 +346,22 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         && !note.startsWith("More than one") && runCatching { LocalDate.parse(b.date) }.isSuccess
 
     /**
+     * The part of a bill paid by gift card, as a "Gift card" payment of its own to link to its card. The
+     * bill's items stay with the other part. Returns a sentence saying so, or nothing without such a part.
+     */
+    private fun giftPart(b: BillDraft): String {
+        if (b.gift <= 0) return ""
+        val values = ContentValues().apply {
+            put("id", sha("bill-gift|${b.shop}|${b.date}|${b.total}|${b.gift}")); put("date", LocalDate.parse(b.date).toString())
+            put("account", GIFT_ACCOUNT); put("description", mask(b.shop).take(300))
+            put("pence", -b.gift); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
+        }
+        db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+        refresh()
+        return " The ${Money.format(b.gift)} paid by gift card is a \"$GIFT_ACCOUNT\" payment of its own."
+    }
+
+    /**
      * The bill as a payment of its own, so the spending shows now. Paid in cash it is final. Paid by gift
      * card it is a "Gift card" payment at its full value, until the laptop links it to its card. Otherwise
      * it is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
@@ -350,7 +372,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             put("id", id); put("date", LocalDate.parse(b.date).toString())
             put("account", when (b.tender) { "cash" -> "Cash"; "gift" -> GIFT_ACCOUNT; else -> AWAITING })
             put("description", mask(b.shop).take(300))
-            put("pence", -b.total); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
+            put("pence", -b.due); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
         }
         db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
         if (b.items.isNotEmpty()) replaceItems(id, b.items)
@@ -405,13 +427,13 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 (SELECT COALESCE(SUM(pence), -1) FROM items WHERE transaction_id = t.id) AS listed
             FROM transactions t WHERE pence = ? AND category NOT IN ($notSpending) AND account <> 'Gift card'
               AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(lower(description), ?) > 0 ORDER BY gap""",
-            arrayOf(b.date, (-b.total).toString(), b.date, word)).use { c ->
+            arrayOf(b.date, (-b.due).toString(), b.date, word)).use { c ->
             buildList { while (c.moveToNext()) add(listOf(c.getString(0), c.getString(1), c.getString(2), c.getDouble(3), c.getLong(4))) }
         }
         // A payment keeps the items it has unless this reading adds up better.
         val open = found.filter { (it[4] as Long) < 0 || Math.abs((it[4] as Long) - b.total) > Math.abs(b.sum - b.total) }
         if (open.isEmpty() && found.isNotEmpty()) return BillResult("already", "That payment already has this bill.")
-        if (open.size > 1 && open[0][3] == open[1][3]) return BillResult("review", "More than one payment of ${Money.format(b.total)} fits.")
+        if (open.size > 1 && open[0][3] == open[1][3]) return BillResult("review", "More than one payment of ${Money.format(b.due)} fits.")
         if (open.isNotEmpty()) {
             val p = open[0]
             replaceItems(p[0] as String, b.items)
@@ -419,25 +441,25 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 if (b.sum == b.total) "" else " Check the items: they add up to ${Money.format(b.sum)}, not ${Money.format(b.total)}.")
         }
         if (b.tender == "gift") return BillResult("review", "Paid with a gift card.")
-        return BillResult("review", "No payment of ${Money.format(b.total)} at ${b.shop} yet. It is tried again after each import or sync.")
+        return BillResult("review", "No payment of ${Money.format(b.due)} at ${b.shop} yet. It is tried again after each import or sync.")
     }
 
     private fun keepBill(b: BillDraft, note: String) {
         val id = sha("bill|${b.shop}|${b.date}|${b.total}|" + b.items.joinToString("|") { "${it.name}:${it.pence}" })
         val items = org.json.JSONArray(b.items.map { org.json.JSONObject().put("name", it.name).put("quantity", it.quantity)
             .put("pence", it.pence).put("saved", it.saved) })
-        db.execSQL("INSERT OR REPLACE INTO bills (id, shop, date, total, tender, items, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            arrayOf<Any>(id, b.shop, b.date, b.total, b.tender, items.toString(), note))
+        db.execSQL("INSERT OR REPLACE INTO bills (id, shop, date, total, tender, items, note, gift) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any>(id, b.shop, b.date, b.total, b.tender, items.toString(), note, b.gift))
     }
 
-    fun pendingBills(): List<Pending> = db.rawQuery("SELECT id, shop, date, total, tender, items, note FROM bills ORDER BY date DESC",
+    fun pendingBills(): List<Pending> = db.rawQuery("SELECT id, shop, date, total, tender, items, note, gift FROM bills ORDER BY date DESC",
         emptyArray<String>()).use { c ->
         buildList {
             while (c.moveToNext()) {
                 val a = org.json.JSONArray(c.getString(5))
                 val items = (0 until a.length()).map { a.getJSONObject(it).let { o ->
                     BillItem(o.getString("name"), o.getInt("quantity"), o.getLong("pence"), o.optLong("saved")) } }
-                add(Pending(c.getString(0), BillDraft(c.getString(1), c.getString(2), c.getLong(3), c.getString(4), items), c.getString(6)))
+                add(Pending(c.getString(0), BillDraft(c.getString(1), c.getString(2), c.getLong(3), c.getString(4), items, c.getLong(7)), c.getString(6)))
             }
         }
     }
@@ -447,9 +469,10 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         var matched = resolveAwaiting()
         for (p in pendingBills()) {
             val r = match(p.draft)
+            if (r.status == "saved") giftPart(p.draft)
             if (r.status != "review") { db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(p.id)); matched++ }
             // Bills left waiting by earlier versions become payments now, so their spending shows.
-            else if (awaitable(p.draft, r.note)) { addAwaiting(p.draft); db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(p.id)) }
+            else if (awaitable(p.draft, r.note)) { addAwaiting(p.draft); giftPart(p.draft); db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(p.id)) }
             else db.execSQL("UPDATE bills SET note = ? WHERE id = ?", arrayOf<Any>(r.note, p.id))
         }
         if (matched > 0) refresh()
@@ -469,6 +492,11 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     /** You chose the payment (and perhaps corrected the items). */
     fun attachBill(billId: String, transactionId: String, items: List<BillItem>) = transaction {
         replaceItems(transactionId, items)
+        val bill = pendingBills().firstOrNull { it.id == billId }?.draft
+        val paid = entries().firstOrNull { it.id == transactionId }
+        // A part paid by gift card is a payment of its own, unless the one you chose covers the whole bill.
+        if (bill != null && bill.gift > 0 && paid != null && -paid.pence < bill.total && paid.account != GIFT_ACCOUNT)
+            giftPart(bill.copy(date = bill.date.ifEmpty { paid.date.toString() }, shop = bill.shop.ifBlank { paid.description }))
         db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(billId))
     }
 

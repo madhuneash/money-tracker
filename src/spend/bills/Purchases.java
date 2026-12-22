@@ -22,6 +22,9 @@ public final class Purchases {
     public static void createTables(Database db) {
         db.run("CREATE TABLE IF NOT EXISTS bills (receipt_id TEXT PRIMARY KEY, shop TEXT NOT NULL, "
                 + "date TEXT NOT NULL, total INTEGER NOT NULL, tender TEXT NOT NULL, note TEXT NOT NULL)");
+        // What a gift card paid, when the rest was paid another way; databases from before this gain it here.
+        if (db.number("SELECT COUNT(*) FROM pragma_table_info('bills') WHERE name = 'gift'") == 0)
+            db.run("ALTER TABLE bills ADD COLUMN gift INTEGER NOT NULL DEFAULT 0");
         db.run("CREATE TABLE IF NOT EXISTS product_names (key TEXT PRIMARY KEY, name TEXT NOT NULL)");
         // Food types the owner set for a product (by its shown name), instead of those its words suggest
         db.run("CREATE TABLE IF NOT EXISTS product_types (key TEXT PRIMARY KEY, types TEXT NOT NULL)");
@@ -49,8 +52,8 @@ public final class Purchases {
         String id = idOf(bill);
         drop(id);
         if (!store(id, bill)) return;
-        db.run("INSERT INTO bills (receipt_id, shop, date, total, tender, note) VALUES (?, ?, ?, ?, ?, ?)",
-                id, bill.get("shop"), bill.get("date"), bill.get("total"), bill.getOrDefault("tender", ""), note);
+        db.run("INSERT INTO bills (receipt_id, shop, date, total, tender, note, gift) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                id, bill.get("shop"), bill.get("date"), bill.get("total"), bill.getOrDefault("tender", ""), note, BillMatch.gift(bill));
     }
 
     /** A bill with nothing to pay: its items count, and it never waits for a payment. */
@@ -90,7 +93,7 @@ public final class Purchases {
     /** Waiting bills, in the same shape as a freshly read one. */
     public List<Map<String, Object>> unmatched() {
         List<Map<String, Object>> out = db.rows(
-                "SELECT receipt_id AS id, shop, date, total, tender, note FROM bills ORDER BY date DESC, receipt_id");
+                "SELECT receipt_id AS id, shop, date, total, tender, note, gift FROM bills ORDER BY date DESC, receipt_id");
         for (var bill : out) {
             List<Object> items = new ArrayList<>();
             for (var r : db.rows("SELECT p.name, i.quantity, i.pence, i.saved FROM receipt_items i "

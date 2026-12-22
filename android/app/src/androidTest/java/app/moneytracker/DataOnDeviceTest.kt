@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
+import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
 import app.moneytracker.core.GiftCards
 import app.moneytracker.data.Repository
@@ -66,6 +67,29 @@ class DataOnDeviceTest {
         assertEquals("Groceries", entries.first { it.description.startsWith("TESCO") }.category)
         assertEquals("Income", entries.first { it.description.startsWith("ACME") }.category)
         assertEquals("both tries are in the history", listOf(0, 6), r.imports().map { it.added })
+    }
+
+    /** An update must keep everything a phone already holds: payments, items and bills left to check. */
+    @Test fun olderDatabaseKeepsItsData() {
+        val r = open()
+        r.add("Monzo", Csv.parse(statement), "statement")
+        val tesco = r.entries().first { it.description.startsWith("TESCO") }
+        r.setItems(tesco.id, listOf(BillItem("Bread", 1, 150)))
+        r.saveBill(BillDraft("Boots", "", 700, "gift", listOf(BillItem("Soap", 1, 700))))
+        val before = r.entries()
+        r.close(); repo = null
+        // As version 6 left it: no gift column on waiting bills.
+        val file = File(context.noBackupFilesDir, Country.UK.file)
+        val old = net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(file.path, ByteArray(32) { it.toByte() }, null,
+            net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null, null)
+        old.execSQL("ALTER TABLE bills DROP COLUMN gift")
+        old.version = 6
+        old.close()
+        val after = open()
+        assertEquals(before, after.entries())
+        assertEquals(listOf(BillItem("Bread", 1, 150)), after.itemsOf(tesco.id))
+        val bill = after.pendingBills().single().draft
+        assertEquals(BillDraft("Boots", "", 700, "gift", listOf(BillItem("Soap", 1, 700))), bill)
     }
 
     @Test fun dataIsEncryptedAtRest() {
@@ -266,6 +290,23 @@ class DataOnDeviceTest {
         // The laptop made both: the queue empties and its cards are taken.
         r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards).put("giftActionsDone", 2))
         assertEquals(0, r.giftActions().size)
+        // Part gift card, part bank card: two payments, and only the bank's part waits for the statement.
+        val split = BillDraft("Asda", "2026-11-10", 1000, "card", listOf(BillItem("Eggs", 1, 400), BillItem("Rice", 1, 600)), 400)
+        assertEquals("saved", r.saveBill(split).status)
+        val parts = { r.entries().filter { it.description.contains("asda", true) }.associate { it.account to it.pence } }
+        assertEquals(mapOf(Repository.AWAITING to -600L, Repository.GIFT_ACCOUNT to -400L), parts())
+        assertEquals("already", r.saveBill(split).status)
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n11/11/2026,ASDA STORES,-6.00"), "statement")
+        assertEquals("the bank's payment takes the card part only", mapOf("Monzo" to -600L, Repository.GIFT_ACCOUNT to -400L), parts())
+        assertEquals(2, r.itemsOf(r.entries().single { it.account == "Monzo" && it.pence == -600L }.id).size)
+        // No date read: it waits to be checked, still knowing its gift card part, until you choose the payment.
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n13/11/2026,BOOTS,-7.00"), "statement")
+        assertEquals("review", r.saveBill(BillDraft("Boots", "", 1250, "card", listOf(BillItem("Soap", 1, 1250)), 550)).status)
+        val held2 = r.pendingBills().single()
+        assertEquals(550L, held2.draft.gift)
+        r.attachBill(held2.id, r.entries().single { it.description == "BOOTS" }.id, held2.draft.items)
+        assertEquals(-550L, r.entries().single { it.description == "Boots" && it.account == Repository.GIFT_ACCOUNT }.pence)
+        assertEquals(0, r.pendingBills().size)
         val nothing = r.saveBill(BillDraft("", "", 0, "", emptyList()))
         assertEquals("an unreadable photo is not kept", "error", nothing.status)
         assertEquals(0, r.pendingBills().size)

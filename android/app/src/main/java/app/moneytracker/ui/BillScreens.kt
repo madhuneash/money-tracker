@@ -69,7 +69,7 @@ fun PendingBills(pending: List<Repository.Pending>, onOpen: (Repository.Pending)
 fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, onDismiss: () -> Unit,
               onSave: (String, List<BillItem>) -> Unit, onDelete: () -> Unit) {
     val items = remember { mutableStateListOf(*bill.draft.items.toTypedArray()) }
-    var chosen by remember { mutableStateOf(candidates.firstOrNull { -it.pence == bill.draft.total }?.id) }
+    var chosen by remember { mutableStateOf(candidates.firstOrNull { -it.pence == bill.draft.due }?.id) }
     val sum = items.sumOf { it.pence }
     TypingSheet(onDismiss = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
@@ -81,6 +81,9 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
             TextButton(onClick = { items.add(BillItem("", 1, 0)) }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(4.dp)); Text("Add a line") }
             Text("Items add up to ${Money.format(sum)}" + if (bill.draft.total > 0) " · total read ${Money.format(bill.draft.total)}" else "",
                 color = if (sum == bill.draft.total) Palette.Green else Palette.Amber, style = MaterialTheme.typography.bodySmall)
+            if (bill.draft.gift > 0) Text("${Money.format(bill.draft.gift)} by gift card, ${Money.format(bill.draft.due)} by ${if (bill.draft.tender == "cash") "cash" else "bank card"}. " +
+                "Choose the ${Money.format(bill.draft.due)} payment; the gift card part is added for you.",
+                color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(14.dp))
             Text("Which payment was it?", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             if (candidates.isEmpty()) Text("No payments near that date yet. Import the statement, then come back.",
@@ -92,7 +95,7 @@ fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, 
                     Text(c.description, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     Text("${c.date} · ${c.account}", color = Palette.Muted, fontSize = 11.sp)
                 }
-                Text(Money.format(c.pence), color = if (-c.pence == bill.draft.total) Palette.Green else Palette.Text,
+                Text(Money.format(c.pence), color = if (-c.pence == bill.draft.due) Palette.Green else Palette.Text,
                     style = MaterialTheme.typography.bodySmall)
             }
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

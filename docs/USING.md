@@ -179,6 +179,9 @@ can show any product month by month.
    - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
      Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
      waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
+   - **Paid part by gift card, part by bank card or cash:** saved as two payments, one for each part. Only
+     the bank's part waits for the statement. The items stay with that part. The bill is split only when
+     the two amounts printed on it add up to its total.
    - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
      correct the lines and choose the payment.
 
@@ -263,7 +266,8 @@ statement** and are saved by themselves when the payment is imported.
 - **Current savings** (Overview) is income less UK spending, money sent abroad and unused gift card
   money, up to the latest day every account in use is imported to. Hover over it to see the sum. It is
   not a bank balance.
-- **Money carried forward:** what was left over in earlier months is shown on each month.
+- **Money carried forward:** what was left over in earlier months is shown on each month. Gift cards count
+  when you buy them, so what you later buy with one is not taken off again; the same goes for cash.
 - **Balance (phone):** on Stats and Transactions, the money in your bank and card accounts: each account's
   opening balance plus every payment on it. Savings, money sent abroad and gift cards bought all count;
   a move between two of your own accounts cancels out. Cash, gift card and points accounts are left out.

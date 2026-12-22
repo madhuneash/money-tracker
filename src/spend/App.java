@@ -288,7 +288,7 @@ public final class App {
         if (path.equals("/api/bill/photo")) {
             Map<String, Object> bill = readable(Bill.read(bytes));
             bill.putAll(store.saveBill(bill));
-            bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total")));
+            bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total") - BillMatch.gift(bill)));
             send(x, 200, "application/json", Json.write(bill));
             return;
         }
@@ -297,7 +297,7 @@ public final class App {
             boolean pdf = bytes.length > 4 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F';
             Map<String, Object> bill = readable(Bill.fromText(pdf ? PdfText.text(bytes) : body));
             bill.putAll(store.saveBill(bill));
-            bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total")));
+            bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total") - BillMatch.gift(bill)));
             send(x, 200, "application/json", Json.write(bill));
             return;
         }
@@ -393,8 +393,8 @@ public final class App {
                             (int) Math.min(quantity, 1000), whole(item, "pence"), "",
                             item.get("saved") == null ? 0 : Math.max(0, whole(item, "saved"))));
                 }
-                store.setItems(text(m, "id"), lines, Boolean.TRUE.equals(m.get("unknown")));
-                if (m.get("bill") instanceof String bill) store.dropBill(bill);
+                if (m.get("bill") instanceof String bill) store.attachWaiting(bill, text(m, "id"), lines);
+                else store.setItems(text(m, "id"), lines, Boolean.TRUE.equals(m.get("unknown")));
             }
             case "/api/bill/delete" -> store.dropBill(text(object(body), "id"));
             case "/api/product/undo" -> store.undoAutoName(text(object(body), "name"));

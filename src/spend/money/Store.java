@@ -1069,6 +1069,24 @@ public final class Store {
         });
     }
 
+    /** A waiting bill whose payment you chose. A part paid by gift card becomes a payment of its own. */
+    public synchronized void attachWaiting(String bill, String payment, List<Receipts.Line> lines) throws IOException {
+        var waiting = purchases.unmatched().stream().filter(b -> bill.equals(b.get("id"))).findFirst().orElse(Map.of());
+        var chosen = db.rows("SELECT date, description, pence, account FROM spend_lines WHERE id = ?", payment);
+        long gift = BillMatch.gift(waiting);
+        // The payment you chose covers the whole bill after all, or is the gift card's own.
+        if (gift > 0 && !chosen.isEmpty() && (-(Long) chosen.getFirst().get("pence") >= (Long) waiting.get("total")
+                || GIFT_ACCOUNT.equals(chosen.getFirst().get("account")))) gift = 0;
+        if (gift > 0) attachBill(payment, lines);
+        else setItems(payment, lines, false);
+        if (gift > 0) {
+            String shop = (String) waiting.get("shop"), date = (String) waiting.get("date");
+            new BillMatch(this, db).giftPart(date.isEmpty() ? (String) chosen.getFirst().get("date") : date,
+                    shop.isBlank() ? (String) chosen.getFirst().get("description") : shop, gift);
+        }
+        dropBill(bill);
+    }
+
     /** Notes the money off against items already saved, only where every price is the same. */
     public synchronized boolean addSavings(String receipt, List<Receipts.Line> lines) throws IOException {
         List<Map<String, Object>> items = db.rows(
@@ -1252,7 +1270,8 @@ public final class Store {
                 "total", db.number(total, month), "previousTotal", db.number(total, previous),
                 "income", db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND month = ?", month),
                 "saved", -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND month = ?", SAVINGS, month),
-                "broughtForward", broughtForward(month),
+                "broughtForward", broughtForward(month), "carriedForward", carriedForward(month),
+                "giftCardsBought", -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND month = ?", GIFT_CARDS, month),
                 "categories", categoryTotals(month, previous),
                 "budgetNotices", budgets.notices(YearMonth.now()), "budgetPlans", budgets.list(YearMonth.now()),
                 "merchants", db.rows("SELECT merchant AS name, -SUM(pence) AS pence FROM spend_lines "
@@ -1468,15 +1487,27 @@ public final class Store {
     }
 
     /**
-     * What was left over from every month before [month]: income less UK spending, money sent to India
-     * and money moved into savings. A salary paid on the 28th is still there to spend next month.
+     * What was left over from every month before [month]: income less UK spending, money sent to India,
+     * money moved into savings and gift cards bought. A salary paid on the 28th is still there to spend
+     * next month. It follows the bank's money, as on the phone: what a gift card or withdrawn cash later
+     * pays for is spending, but that money left the bank when the card was bought or the cash taken out.
      * It starts from the first imported month, plus the opening balance of each account whose statements
      * print one, from that statement's month on (money already in the account when the records begin).
      */
     public synchronized long broughtForward(String month) {
-        return db.number("SELECT SUM(pence) FROM spend_lines WHERE month < ? "
-                + "AND (kind IN ('income', 'spend') OR category IN (?, ?))", month, SENT_TO_INDIA, SAVINGS)
-                + db.number("SELECT SUM(pence) FROM openings WHERE substr(date, 1, 7) <= ?", month);
+        return inBank(month, month);
+    }
+
+    /** What is left at the end of [month], worked out as [broughtForward]. */
+    public synchronized long carriedForward(String month) {
+        return inBank(YearMonth.parse(month).plusMonths(1).toString(), month);
+    }
+
+    private long inBank(String before, String openedBy) {
+        return db.number("SELECT SUM(pence) FROM spend_lines WHERE month < ? AND account NOT IN (?, 'Cash') "
+                + "AND (kind IN ('income', 'spend') OR category IN (?, ?, ?))",
+                before, GIFT_ACCOUNT, SENT_TO_INDIA, SAVINGS, GIFT_CARDS)
+                + db.number("SELECT SUM(pence) FROM openings WHERE substr(date, 1, 7) <= ?", openedBy);
     }
 
     /** Every bank line with its category, for the read-only personal agent tools. */

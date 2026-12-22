@@ -400,13 +400,28 @@ public final class Bill {
         // How it was paid, judged only from the lines after the total.
         String tender = "";
         boolean after = false;
+        List<Long> byGift = new ArrayList<>(), others = new ArrayList<>();
+        boolean cash = false;
         for (String row : rows) {
             String low = row.toLowerCase(Locale.UK);
             if (TOTAL.matcher(low).find() && !low.contains("sub")) after = true;
             if (!after) continue;
-            if (low.matches(".*(gift ?card|voucher).*")) tender = "gift";
+            boolean gifted = low.matches(".*(gift ?card|voucher).*");
+            Matcher price = PRICE.matcher(row);
+            if (price.find() && price.group(1) == null && price.group(3) == null
+                    && !low.matches(".*(remaining|saving|change|sub ?total).*") && !(gifted && low.contains("balance"))) {
+                long amount = Csv.pence(price.group(2).replace(" ", "").replace(',', '.').replace('O', '0').replace('o', '0'));
+                (gifted ? byGift : others).add(amount);
+                cash |= !gifted && low.matches(".*\\bcash\\b.*");
+            }
+            if (gifted) tender = "gift";
             else if (tender.isEmpty() && low.matches(".*(visa|mastercard|debit|contactless).*")) tender = "card";
         }
+        // Part gift card, part bank card or cash: only when the two amounts printed make up the total.
+        long gift = 0;
+        for (long part : new long[] {byGift.stream().mapToLong(Long::longValue).sum(), byGift.isEmpty() ? 0 : byGift.get(0)})
+            if (gift == 0 && part > 0 && part < total && others.contains(total - part)) gift = part;
+        if (gift > 0) tender = cash ? "cash" : "card";
         String all = String.join("\n", rows);
         String date = "";
         Matcher d = DATE.matcher(all);
@@ -421,7 +436,7 @@ public final class Bill {
                 // not a date after all
             }
         }
-        return Store.map("shop", Screenshot.details(all).get("shop"), "date", date, "total", total, "tender", tender,
+        return Store.map("shop", Screenshot.details(all).get("shop"), "date", date, "total", total, "tender", tender, "gift", gift,
                 "items", items.stream().limit(100)
                         .map(i -> Store.map("name", i.name(), "quantity", i.quantity(), "pence", i.pence(),
                                 "saved", i.saved())).toList());

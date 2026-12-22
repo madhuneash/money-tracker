@@ -1727,6 +1727,67 @@ public final class SpendTest {
         eq(false, flow.categoryList().stream().anyMatch(c -> "Savings".equals(c.get("name")) && "spend".equals(c.get("kind"))),
                 "Savings is not spending");
 
+        // Gift cards leave the bank when bought; what they (or withdrawn cash) pay for later does not leave it again.
+        Store cards = new Store(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+        cards.add("Monzo", Csv.parse("""
+                Transaction ID,Date,Name,Amount,Description
+                g1,01/10/2026,Employer,1000.00,SALARY
+                g2,02/10/2026,Voucherstore,-80.00,VOUCHERSTORE
+                g3,03/10/2026,Cash,-20.00,CASH WITHDRAWAL
+                g4,05/11/2026,Tesco,-100.00,TESCO STORES
+                """, false));
+        cards.addGiftPayment("2026-10-10", "Iceland", 3000, List.of());
+        cards.addAwaiting("2026-10-11", "Market", 500, List.of(), true);
+        Map<String, Object> cardMonth = cards.summary("2026-10");
+        eq(8000L, cardMonth.get("giftCardsBought"), "gift cards bought in October");
+        eq(5500L, cardMonth.get("total"), "spending still counts the gift card, the cash taken out and the cash bill");
+        eq(90000L, cardMonth.get("carriedForward"), "carried forward is what the bank has");
+        eq(90000L, cards.summary("2026-11").get("broughtForward"), "and is what November starts with");
+        eq(80000L, cards.summary("2026-11").get("carriedForward"), "less November's spending");
+
+        // A bill paid part by gift card, part by bank card: two payments, and the statement replaces only one.
+        Map<String, Object> part = Bill.fromText("""
+                Iceland
+                QTY DESCRIPTION AMOUNT SAVING
+                1 LARGE EGGS 6 PACK £4.00 £0.00
+                1 GARDEN PEAS 900G £6.00 £0.00
+                BALANCE DUE £10.00
+                TENDERS:
+                Gift Card £4.00
+                Credit/Debit Cards £6.00
+                MasterCard
+                TOTAL: £6.00
+                03/12/2026 18:57
+                """);
+        eq(400L, part.get("gift"), "the gift card's part");
+        eq("card", part.get("tender"), "the rest by bank card");
+        eq(1000L, part.get("total"), "the whole bill");
+        Store halves = new Store(Files.createTempDirectory("spend-halves").resolve("spend.db"));
+        part.put("date", "2026-10-12"); part.put("shop", "Iceland");
+        java.util.function.Supplier<Map<Object, Object>> held = () -> {
+            Map<Object, Object> out = new TreeMap<>();
+            for (var l : halves.allLines()) out.merge(l.get("account"), l.get("pence"), (a, b) -> (Long) a + (Long) b);
+            return out;
+        };
+        eq("saved", halves.saveBill(part).get("status"), "a split bill is added");
+        eq(Map.of(Store.AWAITING, -600L, Store.GIFT_ACCOUNT, -400L), held.get(), "as two payments");
+        eq("already", halves.saveBill(part).get("status"), "once");
+        halves.add("HSBC debit", Csv.parse("13/10/2026,ICELAND MADEUP,-6.00\n", false));
+        eq(Map.of("HSBC debit", -600L, Store.GIFT_ACCOUNT, -400L), held.get(), "the statement replaces the bank's part only");
+        eq(1000L, halves.summary("2026-10").get("total"), "counted once in all");
+        eq("already", halves.saveBill(part).get("status"), "and still only once after the statement");
+        // Waiting without a date: the payment you choose takes the items, and the gift card part follows.
+        halves.add("HSBC debit", Csv.parse("20/10/2026,BOOTS,-7.00\n", false));
+        halves.saveBill(Store.map("shop", "Boots", "date", "", "total", 1250L, "tender", "card", "gift", 550L, "items",
+                List.of(Store.map("name", "Soap", "quantity", 1, "pence", 1250L))));
+        var toCheck = (Map<?, ?>) ((List<?>) halves.summary("2026-10").get("unmatchedBills")).get(0);
+        String boots = (String) halves.linesForPhone().stream().filter(l -> l.get("description").equals("BOOTS")).findFirst().orElseThrow().get("id");
+        List<Receipts.Line> soap = List.of(new Receipts.Line(java.time.LocalDate.now(), "", "Soap", 1, 1250, "", 0));
+        halves.attachWaiting((String) toCheck.get("id"), boots, soap);
+        eq(-950L, held.get().get(Store.GIFT_ACCOUNT), "its gift card part is added");
+        eq(0, ((List<?>) halves.summary("2026-10").get("unmatchedBills")).size(), "nothing left to check");
+        halves.setItems(boots, soap, false); // its items add up to more than the bank payment, and can still be corrected
+
         System.out.println("All " + checks + " checks passed.");
     }
 

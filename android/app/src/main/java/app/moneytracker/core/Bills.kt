@@ -12,8 +12,12 @@ data class TextLine(val y: Int, val x: Int, val text: String)
 /** [pence] is what was paid; [saved] is the money off, so the full price is the two together. */
 data class BillItem(val name: String, val quantity: Int, val pence: Long, val saved: Long = 0)
 
-data class BillDraft(val shop: String, val date: String, val total: Long, val tender: String, val items: List<BillItem>) {
+/** [gift]: what a gift card paid of the total, when the rest was paid by bank card or cash ([tender]); otherwise 0. */
+data class BillDraft(val shop: String, val date: String, val total: Long, val tender: String, val items: List<BillItem>, val gift: Long = 0) {
     val sum: Long get() = items.sumOf { it.pence }
+
+    /** What the bank shows (or was paid in cash): the total less any part paid by gift card. */
+    val due: Long get() = total - gift
 }
 
 /**
@@ -177,13 +181,26 @@ object Bills {
         }
         var tender = ""
         var after = false
+        val byGift = mutableListOf<Long>()
+        val others = mutableListOf<Long>()
+        var cash = false
         for (r in rows) {
             val low = r.lowercase(Locale.UK)
             if (TOTAL.containsMatchIn(low) && "sub" !in low) after = true
             if (!after) continue
-            if (low.matches(Regex(".*(gift ?card|voucher).*"))) tender = "gift"
+            val gifted = low.matches(Regex(".*(gift ?card|voucher).*"))
+            val price = PRICE.find(r)
+            if (price != null && price.groupValues[1].isEmpty() && price.groupValues[3].isEmpty()
+                && !low.matches(Regex(".*(remaining|saving|change|sub ?total).*")) && !(gifted && "balance" in low)) {
+                (if (gifted) byGift else others).add(amount(price.groupValues[2]))
+                if (!gifted && low.contains(Regex("\\bcash\\b"))) cash = true
+            }
+            if (gifted) tender = "gift"
             else if (tender.isEmpty() && low.matches(Regex(".*(visa|mastercard|debit|contactless).*"))) tender = "card"
         }
+        // Part gift card, part bank card or cash: only when the two amounts printed make up the total.
+        val gift = listOf(byGift.sum(), byGift.firstOrNull() ?: 0L).firstOrNull { it in 1 until total && (total - it) in others } ?: 0L
+        if (gift > 0) tender = if (cash) "cash" else "card"
         val all = rows.joinToString("\n")
         var date = ""
         for (d in DATE.findAll(all)) {
@@ -195,7 +212,7 @@ object Bills {
                 if (day.year >= 2015 && !day.isAfter(today.plusDays(1))) { date = day.toString(); break }
             } catch (_: DateTimeException) { }
         }
-        return BillDraft(shop(all), date, total, tender, items.take(100))
+        return BillDraft(shop(all), date, total, tender, items.take(100), gift)
     }
 
     /** A price, then a second one that is 0.00 or money off: "LARGE EGGS £2.50 £0.00". */

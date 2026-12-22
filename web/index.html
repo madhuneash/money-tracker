@@ -936,7 +936,7 @@ function renderTop(d) {
   const before = d.previousIncome - d.previousTotal - sentIn(earlier.toISOString().slice(0, 7));
   const rate = d.income > 0 ? 100 * net / d.income : null;
   // Money is not lost at the end of a month: what was left carries on until spent, saved or sent.
-  const carried = d.broughtForward + net - d.saved;
+  const carried = d.carriedForward, gifts = d.giftCardsBought ? ' − ' + money(d.giftCardsBought) + ' of gift cards bought' : '';
   // Money sent to India is a UK idea: the India data has no such line.
   const uk = country === 'uk';
   $('kpis').replaceChildren(...[
@@ -946,8 +946,8 @@ function renderTop(d) {
     kpi('🧾', uk ? 'UK expenses' : 'Expenses', money(d.total), change(d.total, d.previousTotal), 'var(--red)'),
     uk && kpi('✈', 'Sent to India', money(india), 'not part of UK expenses', 'var(--amber)'),
     kpi('🐷', 'Moved to savings', money(d.saved), 'payments in the Savings category', 'var(--amber)'),
-    kpi('↩', 'Carried forward', money(carried), uk ? 'brought forward + income − expenses − India − savings'
-      : 'brought forward + income − expenses − savings', carried < 0 ? 'var(--red)' : 'var(--green)'),
+    kpi('↩', 'Carried forward', money(carried), (uk ? 'brought forward + income − expenses − India − savings'
+      : 'brought forward + income − expenses − savings') + gifts, carried < 0 ? 'var(--red)' : 'var(--green)'),
     kpi('🏦', 'Left this month', money(net), 'last month ' + money(before), 'var(--blue)'),
     kpi('％', 'Savings rate', rate === null ? '–' : rate.toFixed(1) + '%', uk ? 'after expenses and India' : 'after expenses', 'var(--amber)')
   ].filter(Boolean));
@@ -1772,7 +1772,7 @@ function renderUnmatched(bills) {
     box.ontoggle = async () => {
       if (!box.open || editor.hasChildNodes()) return;
       try {
-        const p = await call('/api/bill/payments?' + new URLSearchParams({ date: bill.date, total: bill.total }));
+        const p = await call('/api/bill/payments?' + new URLSearchParams({ date: bill.date, total: bill.total - (bill.gift || 0) }));
         showBill({ ...bill, payments: p.payments }, editor);
         const drop = el('button', 'Delete this bill');
         drop.onclick = () => confirm('Delete this bill and its items?') && send('/api/bill/delete', { id: bill.id }, 'itemStatus');

@@ -171,6 +171,9 @@ public final class Extras {
         long paid = -(Long) payment.get("pence"), listed = 0;
         if (db.value("SELECT value FROM gift_uses WHERE transaction_id = ?", id) instanceof Number used)
             paid = used.longValue();
+        // A bill partly paid by gift card lists more than its bank payment; it can still be corrected.
+        paid = Math.max(paid, db.number("SELECT SUM(i.pence) FROM receipt_items i JOIN receipts r ON r.id = i.receipt_id "
+                + "WHERE r.transaction_id = ?", id));
         for (var line : lines) {
             if (line.name().isBlank() || line.name().length() > 60 || line.quantity() < 1 || line.quantity() > 999
                     || line.pence() < 0) throw new IllegalArgumentException("Check the item name, quantity and price.");

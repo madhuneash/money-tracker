@@ -96,7 +96,8 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   already have. They are read on the phone with ML Kit (no internet) and never kept. Matching works as
   on the laptop: a bill with no bank payment yet is added as **"Awaiting statement"** and matched when
   the statement arrives. A bill paid by gift card is added straight away as a **"Gift card"** payment at its
-  full value, waiting for you to choose its card (below).
+  full value, waiting for you to choose its card (below). One paid part by gift card and part by bank card
+  becomes two payments, and only the bank's part waits for the statement.
 - **Gift cards:** Stats → **Gift cards** lists the gift cards your laptop keeps, as at the last sync, with
   what is left on each and what was bought with it. **Give it a name** (or **Rename**) names a card.
   Under **Paid by gift card: choose the card**, **Link** says which card paid a gift card payment (the
