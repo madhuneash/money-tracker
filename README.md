@@ -220,8 +220,8 @@ enough. New bank layouts are welcome: see [docs/CONTRIBUTING-BANKS.md](docs/CONT
 
 ## Status
 
-This is a personal project shared as it is. It reads the statement layouts its author's banks use; other
-banks work through CSV export, and new PDF layouts can be added ([how](docs/CONFIGURATION.md#adding-another-banks-statement-pdf)).
+This is a personal project shared as it is. It has readers for its author's banks and works
+out other banks' statement PDFs on the laptop; CSV exports work too ([more](docs/USING.md#1-import-your-bank-statements)).
 Amounts are in pounds sterling. It is **not financial advice**.
 
 ## Licence

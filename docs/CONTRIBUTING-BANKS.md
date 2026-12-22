@@ -43,6 +43,9 @@ save them as CSV.
 
 ## 2. A statement PDF reader (code)
 
+Most banks need no code: the laptop app works out a new layout by itself (`AnyStatement.java`) and proves it with the
+printed balances. Write a reader only for a layout it refuses, or to use a bank's statements on the phone.
+
 PDF statements have their totals printed on them, so the app can check every row it read and refuse a
 statement that doesn't add up. That makes them the most reliable import, but each bank's layout needs
 its own reader.

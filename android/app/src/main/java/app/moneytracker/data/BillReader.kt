@@ -1,9 +1,12 @@
 package app.moneytracker.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.Bills
+import app.moneytracker.core.Invoice
 import app.moneytracker.core.TextLine
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -27,6 +30,49 @@ class BillReader(private val context: Context) {
             }
             if (lines.isEmpty()) throw IllegalArgumentException("No text found. Try a flatter, brighter photo.")
             return Bills.parse(Bills.level(lines)) // a curled or tilted bill: prices lined up with their names first
+        } finally {
+            recognizer.close()
+        }
+    }
+
+    /**
+     * A bill that is a PDF, read in memory. One that is only a picture (a scan) is drawn page by page and read
+     * like a photo. Throws InvalidPasswordException when it is locked and [password] does not open it.
+     */
+    fun readPdf(uri: Uri, password: String?): BillDraft {
+        val importer = Importer(context)
+        val bytes = importer.read(uri)
+        try {
+            require(importer.isPdf(bytes)) { "This file is not a PDF." }
+            val rows = PdfRows.read(context, bytes, password)
+            return if (rows.isNotEmpty()) Invoice.read(rows) else scanned(uri)
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun scanned(uri: Uri): BillDraft {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            val lines = mutableListOf<TextLine>()
+            context.contentResolver.openFileDescriptor(uri, "r").use { file ->
+                requireNotNull(file) { "This file could not be opened." }
+                PdfRenderer(file).use { pdf ->
+                    var top = 0
+                    for (n in 0 until minOf(pdf.pageCount, 3)) pdf.openPage(n).use { page ->
+                        val wide = 1600
+                        val picture = Bitmap.createBitmap(wide, (wide.toLong() * page.height / page.width).toInt().coerceIn(1, 6000), Bitmap.Config.ARGB_8888)
+                        picture.eraseColor(android.graphics.Color.WHITE)
+                        page.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        for (block in Tasks.await(recognizer.process(InputImage.fromBitmap(picture, 0))).textBlocks) for (line in block.lines)
+                            line.boundingBox?.let { lines += TextLine(top + it.top, it.left, line.text) }
+                        top += picture.height
+                        picture.recycle()
+                    }
+                }
+            }
+            require(lines.isNotEmpty()) { "No text found in this PDF." }
+            return Bills.parse(Bills.level(lines))
         } finally {
             recognizer.close()
         }

@@ -72,9 +72,23 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     var bills by remember { mutableStateOf<List<BillOutcome>>(emptyList()) }
     var checking by remember { mutableStateOf<app.moneytracker.data.Repository.Pending?>(null) }
 
+    /** A locked PDF asks for its password, as often as it is wrong. */
+    suspend fun readPdfBill(uri: Uri, n: Int): app.moneytracker.core.BillDraft {
+        var password: String? = null
+        while (true) try {
+            return billReader.readPdf(uri, password)
+        } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            val ask = PasswordAsk("Bill ${n + 1}", again = password != null)
+            asking = ask
+            password = ask.answer.await()
+            asking = null
+            requireNotNull(password) { "Skipped: no password given." }
+        }
+    }
+
     // Photos are read one at a time, in memory only; the picker gives no lasting access to them.
     // [afterRead] runs once reading is over, whatever happened: it wipes a photo taken with the camera.
-    fun readBills(uris: List<Uri>, afterRead: () -> Unit = {}) {
+    fun readBills(uris: List<Uri>, pdf: Boolean = false, afterRead: () -> Unit = {}) {
         val repo = session.repo ?: return afterRead()
         if (uris.isEmpty()) return afterRead()
         scope.launch {
@@ -82,13 +96,13 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             bills = withContext(Dispatchers.IO) {
                 try { uris.mapIndexed { n, uri ->
                     try {
-                        val draft = billReader.read(uri)
+                        val draft = if (pdf) readPdfBill(uri, n) else billReader.read(uri)
                         val r = repo.saveBill(draft)
                         val title = listOf(draft.shop.ifBlank { "Bill ${n + 1}" }, draft.date, if (draft.total > 0) app.moneytracker.core.Money.format(draft.total) else "")
                             .filter { it.isNotBlank() }.joinToString(" · ")
                         BillOutcome(title, r.status, r.note)
                     } catch (e: Exception) {
-                        BillOutcome("Photo ${n + 1}", "error", e.message ?: "This photo could not be read.")
+                        BillOutcome((if (pdf) "PDF " else "Photo ") + (n + 1), "error", if (e is java.io.IOException) "This PDF could not be read." else e.message ?: "This bill could not be read.")
                     }
                 } } finally { afterRead() }
             }
@@ -99,10 +113,12 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             val said = listOfNotNull(saved.takeIf { it > 0 }?.let { if (it == 1) "1 bill saved" else "$it bills saved" }, waiting.takeIf { it > 0 }?.let { "$it to check" })
                 .joinToString(", ").ifEmpty { "No bills saved." }
             toast(said)
-            Notices.post(Icons.Rounded.ReceiptLong, "Bill photos read", said)
+            Notices.post(Icons.Rounded.ReceiptLong, if (pdf) "Bill PDFs read" else "Bill photos read", said)
         }
     }
     val pickBills = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { readBills(it) }
+
+    val pickBillPdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { readBills(it.take(20), pdf = true) }
 
     // The camera app writes one photo into the private cache; it is read, then overwritten and deleted.
     var shot by remember { mutableStateOf<Pair<java.io.File, Uri>?>(null) }
@@ -318,6 +334,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         bills = bills, pending = session.pendingBills,
                         onTakeBill = { openCamera() },
                         onPickBills = { session.holdLock(); pickBills.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onPickBillPdfs = { session.holdLock(); pickBillPdfs.launch(arrayOf("application/pdf")) },
                         onOpenBill = { checking = it }, queue = queue, openings = session.openings,
                         onSetBalance = { a, day, held ->
                             runCatching {

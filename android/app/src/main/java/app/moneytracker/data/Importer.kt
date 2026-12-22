@@ -68,7 +68,7 @@ class Importer(private val context: Context) {
     fun isPdfUri(uri: Uri): Boolean = context.contentResolver.getType(uri) == "application/pdf" ||
         displayName(uri).lowercase().endsWith(".pdf")
 
-    private fun read(uri: Uri): ByteArray {
+    internal fun read(uri: Uri): ByteArray {
         context.contentResolver.openInputStream(uri).use { input ->
             requireNotNull(input) { "This file could not be opened." }
             val bytes = input.readNBytesCompat(MAX + 1)
@@ -80,7 +80,7 @@ class Importer(private val context: Context) {
     private fun displayName(uri: Uri): String = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
 
-    private fun isPdf(b: ByteArray) = b.size > 4 && String(b, 0, minOf(b.size, 1024), Charsets.ISO_8859_1).contains("%PDF-")
+    internal fun isPdf(b: ByteArray) = b.size > 4 && String(b, 0, minOf(b.size, 1024), Charsets.ISO_8859_1).contains("%PDF-")
 
     /** Like the laptop: with [markPaidIn], amounts printed under "Paid in" are followed by a marker. */
     private fun text(pdf: ByteArray, markPaidIn: Boolean, password: String?): String {

@@ -46,6 +46,7 @@ fun AccountsScreen(
     onPickStatements: () -> Unit, onPickCsv: (String) -> Unit,
     bills: List<BillOutcome> = emptyList(), pending: List<Repository.Pending> = emptyList(),
     onPickBills: () -> Unit = {}, onOpenBill: (Repository.Pending) -> Unit = {}, onTakeBill: () -> Unit = {},
+    onPickBillPdfs: () -> Unit = {},
     queue: List<Staged> = emptyList(), openings: List<Opening> = emptyList(),
     /** The balance an account held at the end of a day, as its statement prints it. */
     onSetBalance: (String, LocalDate, Long) -> Unit = { _, _, _ -> },
@@ -77,6 +78,9 @@ fun AccountsScreen(
                     GhostButton(onClick = onPickBills, enabled = !busy, modifier = Modifier.weight(1f)) {
                         Icon(Icons.AutoMirrored.Rounded.ReceiptLong, null); Spacer(Modifier.width(6.dp)); ButtonText("Bill photos", "Bills")
                     }
+                }
+                GhostButton(onClick = onPickBillPdfs, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); ButtonText("Bill PDFs, such as Amazon invoices", "Bill PDFs")
                 }
                 Text("Bills: read on this phone and not kept (a camera photo is deleted as soon as it is read). " +
                     "A bill is saved to its payment when the shop, total and date fit.",

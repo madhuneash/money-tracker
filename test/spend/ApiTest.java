@@ -1,6 +1,7 @@
 package spend;
 
 import spend.money.*;
+import spend.statements.*;
 
 import static spend.TestKit.find;
 import static spend.TestKit.list;
@@ -56,6 +57,7 @@ public class ApiTest {
         t.eq(403, web.status, "only GET and POST");
         web.post("/api/budget", "not json");
         t.eq(400, web.status, "bad JSON is a plain 400");
+        learnedStatements(t, web);
         web.post("/api/budget", "[1]");
         t.eq("Expected a JSON object.", web.error(), "array instead of object");
         web.postBytes("/api/import?account=Monzo", new byte[App.MAX_BODY + 10]);
@@ -73,7 +75,7 @@ public class ApiTest {
         int checked = 0;
         while (paths.find()) {
             String path = paths.group(1);
-            boolean get = List.of("/api/summary", "/api/purchases", "/api/product", "/api/bill/payments").contains(path);
+            boolean get = List.of("/api/summary", "/api/purchases", "/api/product", "/api/bill/payments", "/api/layouts").contains(path);
             if (get) web.get(path);
             else web.post(path, "{}");
             t.yes(web.status != 404, "page calls a path the server has: " + path);
@@ -337,5 +339,55 @@ public class ApiTest {
         for (Map<String, Object> r : list(summary.get("transactions")))
             if (String.valueOf(r.get("description")).contains(description)) return (String) r.get("id");
         throw new AssertionError("no payment " + description + " in " + summary.get("transactions"));
+    }
+
+    static Object statement(TestKit.Web web, byte[] pdf, String layout) throws Exception {
+        var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(web.base + "/api/statement?file=example.pdf&country=uk"))
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(pdf)).header("X-Spend", "1");
+        if (layout != null) request.header("X-Layout", java.net.URLEncoder.encode(layout, java.nio.charset.StandardCharsets.UTF_8));
+        return web.send(request);
+    }
+
+    /** A bank the app has never seen: shown first, imported when confirmed, then recognised. */
+    static void learnedStatements(TestKit t, TestKit.Web web) throws Exception {
+        byte[] first = LayoutTest.pdf(LayoutTest.COLUMNS, null);
+        Map<String, Object> shown = map(statement(web, first, null));
+        t.eq("true Madeupsociety 4 uk", shown.get("learn") + " " + shown.get("account") + " " + shown.get("read") + " " + shown.get("country"), "a new kind is shown first");
+        t.eq(0, ((List<?>) map(web.get("/api/layouts")).get("layouts")).size(), "and nothing is kept until confirmed");
+        Map<String, Object> done = map(statement(web, first, "{\"account\":\"Example savings\",\"country\":\"uk\",\"auto\":true}"));
+        t.eq("4 Example savings", done.get("added") + " " + done.get("account"), "imported when confirmed");
+        done = map(statement(web, first, null));
+        t.eq("0 Example savings", done.get("added") + " " + done.get("account"), "recognised next time, nothing twice");
+        String kept = String.valueOf(web.get("/api/layouts"));
+        t.yes(kept.contains("madeupsociety") && !kept.contains("PERSON") && !kept.contains("CORNER") && !kept.contains("292"), "only the layout is remembered");
+        statement(web, LayoutTest.pdf(LayoutTest.COLUMNS.replace("800.00 ", "801.00 "), null), null);
+        t.eq(400, web.status, "an altered statement of a known kind is refused");
+        statement(web, LayoutTest.pdf("Dear reader, this is a letter.", null), null);
+        t.eq(400, web.status, "a letter is refused");
+        byte[] bare = LayoutTest.pdf(LayoutTest.NEWEST_FIRST.replaceAll("(?m)^Money.*\\n", ""), null);
+        Map<String, Object> ask = map(statement(web, bare, null));
+        t.eq("400 true", web.status + " " + ask.get("balances"), "asks for balances that are not printed");
+        t.eq(true, map(statement(web, bare, "{\"opening\":\"100.00\",\"closing\":\"119.00\"}")).get("learn"), "then checks them");
+        done = map(statement(web, bare, "{\"opening\":\"100.00\",\"closing\":\"119.00\",\"account\":\"Example current\",\"country\":\"uk\",\"auto\":false}"));
+        t.eq(3L, ((Number) done.get("added")).longValue(), "and imports");
+        web.post("/api/import/undo", "{\"id\":" + done.get("import") + "}");
+        t.eq(200, web.status, "undone");
+        t.eq(3L, ((Number) map(statement(web, bare, "{\"opening\":\"100.00\",\"closing\":\"119.00\",\"account\":\"Example current\",\"country\":\"uk\"}")).get("added")).longValue(),
+                "so it can be imported again");
+        for (Object l : (List<?>) map(web.get("/api/layouts")).get("layouts"))
+            web.post("/api/layout/delete", Json.write(Map.of("key", ((Map<?, ?>) l).get("key"))));
+        t.eq(0, ((List<?>) map(web.get("/api/layouts")).get("layouts")).size(), "forgotten");
+        // Leave the database as it was for the rest of the suite.
+        for (long id = 1; id <= 6; id++) web.post("/api/import/undo", "{\"id\":" + id + "}");
+
+        // A PDF bill, and the question the assistant is asked about it.
+        String amazon = java.nio.file.Files.readString(java.nio.file.Path.of("test/fixtures/pdf-bills.txt")).split("(?m)^== ")[1].split("\\r?\\n", 3)[2];
+        Store shop = new Store(TestKit.tempDir("agent").resolve("bills.db"));
+        var bill = spend.bills.Invoice.read(PdfWords.read(LayoutTest.pdf(amazon, null), ""), java.time.LocalDate.of(2026, 12, 20));
+        t.eq("saved", shop.saveBill(bill).get("status"), "a PDF bill is saved");
+        var answer = new spend.assistant.PersonalAgent(shop, "x").answer("list_bill_items",
+                Map.of("shops", List.of("amazon"), "from", "2026-02-01", "to", "2026-02-28"));
+        t.eq("3 £32.97", answer.get("lines_found") + " " + answer.get("total_paid"), "what did I buy from Amazon in February");
+        t.yes(answer.get("lines").toString().contains("Example Desk Tidy") && answer.get("lines").toString().contains("2026-02-03"), "with names and the day");
     }
 }

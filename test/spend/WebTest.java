@@ -204,6 +204,27 @@ public class WebTest {
         page.waitFor("$('statementResults').innerText.includes('FAILED')");
         t.yes(page.eval("$('statementResults').innerText").toString().contains("dropped.pdf"), "a dropped statement is read and reported");
 
+        // ---- a statement from a bank not seen before
+        page.eval("window.sent = Uint8Array.from(atob('" + java.util.Base64.getEncoder().encodeToString(LayoutTest.pdf(LayoutTest.COLUMNS, null)) + "'), c => c.charCodeAt(0));"
+                + "window.give = () => { const dt = new DataTransfer(); dt.items.add(new File([sent], 'new-bank.pdf', { type: 'application/pdf' }));"
+                + "$('statements').files = dt.files; $('importStatements').click(); }; give()");
+        page.waitFor("$('layoutDialog').open");
+        t.yes(page.eval("$('layoutDialog').innerText").toString().contains("4 payments") && page.eval("$('layoutSample').innerText").toString().contains("CORNER SHOP LONDON"),
+                "a new kind of statement is shown first");
+        t.eq("Madeupsociety false", page.eval("$('layoutAccount').value + ' ' + !!$('layoutBalances').offsetHeight"), "with a name suggested, and no balances to type");
+        if (System.getProperty("dialog.picture") != null)
+            Files.write(java.nio.file.Path.of(System.getProperty("dialog.picture")),
+                    java.util.Base64.getDecoder().decode((String) page.call("Page.captureScreenshot", java.util.Map.of("format", "png")).get("data")));
+        page.eval("$('layoutAccount').value = 'Example savings'; $('layoutOk').click()");
+        page.waitFor("$('statementResults').innerText.includes('added 4 new')");
+        page.waitFor("$('layouts').innerText.includes('Example savings')");
+        page.eval("window.confirm = () => true; [...$('statementResults').querySelectorAll('button')].find(b => b.textContent === 'Undo').click()");
+        page.waitFor("$('statementResults').innerText.includes('UNDONE')");
+        page.waitFor("!$('statements').files.length && !$('importStatements').disabled");
+        page.eval("[...$('layouts').querySelectorAll('button')].find(b => b.textContent === 'Forget').click()");
+        page.waitFor("$('layoutsSection').hidden");
+        t.yes(true, "imported, undone and forgotten");
+
         // ---- budgets
         page.eval("document.querySelector('.tab[data-tab=\"spending\"]').click()");
         page.eval("$('budgetAmount').value = ''; $('budget').click()");

@@ -1,0 +1,79 @@
+== Amazon invoice, prices with and without VAT
+shop Amazon | date 2026-02-03 | total 3297 | 1 x Example USB C Cable 2m Braided 999 | 2 x Example Desk Tidy 1998 | 1 x Delivery 300
+Paid                                                              Invoice
+Example Seller Ltd                                    Invoice number  INV-EXAMPLE-1
+                                                      Invoice date / Delivery date   05 February 2026
+Sold by Example Seller Ltd                            Total payable                  £32.97
+Billing address            Delivery address           Order information
+A PERSON                   A PERSON                   Order date       03 February 2026
+1 MADEUP ROAD              1 MADEUP ROAD              Order #          000-0000000-0000000
+For questions about your order visit www.amazon.co.uk/contact-us
+Description                               Qty    Unit price    VAT rate    Unit price    Item subtotal
+                                                (excl. VAT)               (incl. VAT)     (incl. VAT)
+Example USB C Cable                         1        £8.33         20%         £9.99           £9.99
+2m Braided
+ASIN: B000000000
+Example Desk Tidy                           2        £8.33         20%         £9.99          £19.98
+ASIN: B000000001
+Shipping Charges                                     £2.50                     £3.00           £3.00
+Invoice total                                                                                 £32.97
+VAT rate                     Item subtotal (excl. VAT)         VAT subtotal
+20%                          £27.49                            £5.48
+Total                        £27.49                            £5.48
+== Order page saved as a PDF
+shop Amazon | date 2026-02-14 | total 1249 | 1 x Example Paperback: a novel 1249
+Final Details for Order #000-0000000-0000000
+Order Placed: 14 February 2026
+Amazon.co.uk order number: 000-0000000-0000000
+Order Total: £12.49
+Items Ordered                                                                 Price
+1 of: Example Paperback: a novel                                              £12.49
+Sold by: Example Books Ltd
+Condition: New
+Item(s) Subtotal: £12.49
+Postage & Packing: £0.00
+Grand Total: £12.49
+== Another shop, prices before VAT and a thousand pounds
+shop Madeup Furniture | date 2026-04-07 | total 141600 | 1 x Oak table, six seats 120000 | 4 x Dining chair 21600
+Madeup Furniture Limited                                  INVOICE
+12 Example Street                                         Invoice Date      Due Date
+Exampletown                                               07/04/2026        07/05/2026
+Bill to: A PERSON
+Quantity     Description                         Unit Price        Amount
+1            Oak table, six seats                  1,000.00      1,000.00
+4            Dining chair                             45.00        180.00
+                                          Subtotal                1,180.00
+                                          VAT 20%                   236.00
+                                          Total                  £1,416.00
+Registered in England. VAT number GB000000000
+== Money off taken from the whole order
+shop Exampleshop | date 2026-03-09 | total 2700 | 1 x Boots, size 9 1800 | 1 x Wool socks 900
+Order confirmation                          www.exampleshop.co.uk
+Ordered on 9 March 2026
+Item                       Qty        Total
+Boots, size 9                1       £20.00
+Wool socks                   1       £10.00
+Subtotal                             £30.00
+Discount (WELCOME10)                 -£3.00
+Order total                          £27.00
+== An Indian tax invoice
+shop Amazon | date 2026-02-21 | total 129900 | 1 x Example Pressure Cooker 5 litre 129900
+Tax Invoice/Bill of Supply/Cash Memo                          amazon.in
+Sold By :                                                     Billing Address :
+Example Retail Private Limited                                A PERSON
+Order Number: 000-0000000-0000000                             Invoice Number : EX-0000
+Order Date: 21.02.2026                                        Invoice Date : 22.02.2026
+Sl. No   Description                      Unit Price   Qty   Net Amount   Tax Rate   Tax Type   Tax Amount   Total Amount
+1        Example Pressure Cooker           ₹1,100.85     1    ₹1,100.85        18%       IGST      ₹198.15      ₹1,299.00
+         5 litre
+         HSN:0000
+TOTAL:                                                                                          ₹198.15      ₹1,299.00
+Amount in Words: One Thousand Two Hundred And Ninety-nine only
+== A till receipt saved as a PDF has no table
+shop Tesco | date 2026-05-02 | total 415 | 1 x Milk 2 pints 165 | 1 x Bananas 250
+TESCO
+02/05/2026 10:14
+Milk 2 pints            £1.65
+Bananas                 £2.50
+TOTAL                   £4.15
+VISA                    £4.15

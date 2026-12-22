@@ -176,6 +176,8 @@ public final class App {
                 send(x, 400, "application/json", Json.write(Map.of("error", "Enter a valid number.")));
             } catch (java.time.DateTimeException e) {
                 send(x, 400, "application/json", Json.write(Map.of("error", friendlyDate(e))));
+            } catch (AnyStatement.NeedsBalances e) {
+                send(x, 400, "application/json", Json.write(Map.of("error", e.getMessage(), "balances", true)));
             } catch (PdfText.NeedsPassword e) {
                 send(x, 400, "application/json", Json.write(Map.of("error", e.getMessage(), "password", true)));
             } catch (IllegalArgumentException e) {
@@ -189,6 +191,43 @@ public final class App {
         });
         server.start();
         return server;
+    }
+
+    /**
+     * A statement read by working out its layout. The first of its kind is shown to be confirmed and named;
+     * the answer comes back with the file, which is read and proved again. Later ones import by themselves.
+     */
+    private static Map<String, Object> learned(Map<Country, Store> stores, AnyStatement.Found f, Map<?, ?> answer, String file) throws IOException {
+        Map<String, Object> known = null;
+        Country country = stores.containsKey(f.country()) ? f.country() : stores.keySet().iterator().next();
+        for (var e : stores.entrySet()) {
+            var saved = e.getValue().layout(f.key());
+            if (saved.isEmpty()) continue;
+            known = saved.get();
+            country = e.getKey();
+        }
+        boolean confirmed = answer.get("account") instanceof String, auto = known != null && (Long) known.get("auto") == 1;
+        String account = confirmed ? (String) answer.get("account") : known != null ? (String) known.get("account") : f.suggestedAccount();
+        if (confirmed) country = Country.of(answer.get("country") instanceof String c ? c : "");
+        Store target = stores.get(country);
+        if (target == null) throw new IllegalArgumentException(country.label + " is not set up.");
+        Country shown = country;
+        if (!confirmed && !auto) {
+            long in = 0, out = 0;
+            for (Csv.Row r : f.rows()) if (r.pence() > 0) in += r.pence(); else out -= r.pence();
+            List<Csv.Row> rows = f.rows();
+            return Store.map("learn", true, "account", account, "country", shown.code, "card", f.card(), "read", rows.size(),
+                    "from", rows.stream().map(Csv.Row::date).min(Comparator.naturalOrder()).orElseThrow().toString(),
+                    "to", rows.stream().map(Csv.Row::date).max(Comparator.naturalOrder()).orElseThrow().toString(),
+                    "in", shown.money(in), "out", shown.money(out), "remember", !f.key().isEmpty(),
+                    "sample", rows.stream().limit(5).map(r -> Store.map("date", r.date().toString(),
+                            "description", Store.mask(r.description()), "amount", (r.pence() < 0 ? "-" : "") + shown.money(Math.abs(r.pence())))).toList());
+        }
+        if (confirmed) target.saveLayout(f.key(), account, !Boolean.FALSE.equals(answer.get("auto")));
+        if (f.opening() != null)
+            target.opening(account, f.rows().stream().map(Csv.Row::date).min(Comparator.naturalOrder()).orElseThrow(), f.opening());
+        int added = target.add(account, f.rows(), "statement", file);
+        return Store.map("added", added, "read", f.rows().size(), "account", account, "country", country.code, "import", target.lastImport(), "learned", true);
     }
 
     private static void handle(Map<Country, Store> stores, HttpExchange x) throws IOException {
@@ -224,6 +263,8 @@ public final class App {
             } else if (path.equals("/api/bill/payments")) {
                 send(x, 200, "application/json", Json.write(Map.of("payments", store.paymentsFor(
                         query.getOrDefault("date", ""), Long.parseLong(query.getOrDefault("total", "0"))))));
+            } else if (path.equals("/api/layouts")) {
+                send(x, 200, "application/json", Json.write(Map.of("layouts", store.layouts())));
             } else if (path.equals("/api/countries")) {
                 send(x, 200, "application/json", Json.write(Map.of("countries", stores.keySet().stream()
                         .map(c -> Store.map("code", c.code, "label", c.label, "currency", c.currency, "symbol", c.symbol))
@@ -248,7 +289,15 @@ public final class App {
             String password = x.getRequestHeaders().getFirst("X-Pdf-Password");
             if (password != null) password = URLDecoder.decode(password, StandardCharsets.UTF_8);
             try {
-                Statements.Read read = Statements.read(bytes, password);
+                String said = x.getRequestHeaders().getFirst("X-Layout");
+                Map<?, ?> answer = said == null ? Map.of() : object(URLDecoder.decode(said, StandardCharsets.UTF_8));
+                Statements.Opened opened = Statements.open(bytes, password, answer.get("opening") instanceof String o
+                        && answer.get("closing") instanceof String c ? new long[] {Csv.signed(o), Csv.signed(c)} : null);
+                if (opened.found() != null) {
+                    send(x, 200, "application/json", Json.write(learned(stores, opened.found(), answer, query.get("file"))));
+                    return;
+                }
+                Statements.Read read = opened.known();
                 Store target = stores.get(read.country());
                 if (target == null) throw new IllegalArgumentException(read.country().label + " is not set up.");
                 if (read.opening() != null && !read.rows().isEmpty())
@@ -295,7 +344,9 @@ public final class App {
         if (path.equals("/api/bill/text")) {
             // Either the pasted words of a receipt, or a PDF of one.
             boolean pdf = bytes.length > 4 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F';
-            Map<String, Object> bill = readable(Bill.fromText(pdf ? PdfText.text(bytes) : body));
+            String password = x.getRequestHeaders().getFirst("X-Pdf-Password");
+            Map<String, Object> bill = readable(pdf ? Invoice.read(bytes,
+                    password == null ? "" : URLDecoder.decode(password, StandardCharsets.UTF_8)) : Bill.fromText(body));
             bill.putAll(store.saveBill(bill));
             bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total") - BillMatch.gift(bill)));
             send(x, 200, "application/json", Json.write(bill));
@@ -351,6 +402,8 @@ public final class App {
                 Map<?, ?> m = object(body);
                 store.setBalance(text(m, "name"), text(m, "kind"), whole(m, "pence"));
             }
+            case "/api/layout/delete" -> store.forgetLayout(text(object(body), "key"));
+            case "/api/import/undo" -> store.removeImport(whole(object(body), "id"));
             case "/api/balance/delete" -> store.removeBalance(text(object(body), "name"));
             case "/api/goal" -> {
                 Map<?, ?> m = object(body);

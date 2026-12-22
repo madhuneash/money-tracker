@@ -131,6 +131,7 @@
     color:var(--text); padding:20px; box-shadow:0 12px 40px rgba(0,0,0,.35); }
   dialog::backdrop { background:rgba(8,12,24,.55); }
   dialog h2 { margin:0; }
+  dialog [hidden] { display:none !important; }
   dialog input { width:100%; }
   .month-nav { display:flex; align-items:center; gap:6px; }
   .month-nav button { padding:6px 11px; }
@@ -573,7 +574,7 @@
       <div class="panel" data-panel="import" hidden>
         <section>
           <h2>Statement PDFs <span class="muted" style="font-weight:400">· recommended</span></h2>
-          <p class="hint">HSBC credit card, HSBC current account, Monzo, HDFC or City Union Bank. A statement is imported only if its rows agree with its printed totals. Known transactions are skipped. Each statement goes to its bank's country, whichever country is showing.</p>
+          <p class="hint">Any bank's statement, as downloaded from the bank. A new kind is shown to you once before it is imported. A statement is imported only if its rows agree with the balances or totals printed on it, so nothing else gets in. Known transactions are skipped. Each statement goes to its bank's country, whichever country is showing.</p>
           <p class="hint" id="keptNote">🔒 Password-protected statements are fine: you will be asked for the password. Only the transactions (date, description and amount) are kept. The file, its password, and the name, address and account number printed on it are never saved: they are discarded as soon as the transactions are read.</p>
           <div class="row">
             <input type="file" id="statements" accept=".pdf,application/pdf" multiple aria-label="Statement PDFs">
@@ -609,6 +610,9 @@
         </div>
         <section>
           <h2>Imported files</h2>
+          <div id="layoutsSection" hidden><h3>Kinds of statement learned</h3>
+            <p class="hint">Only the bank's web address, its column headings and your account name are kept.</p>
+            <div class="scroll"><table id="layouts"></table></div></div>
           <div class="scroll"><table id="imports"></table></div>
         </section>
       </div>
@@ -647,11 +651,29 @@
 </dialog>
 <dialog id="passwordDialog" aria-labelledby="passwordTitle">
   <form method="dialog" class="stack">
-    <h2 id="passwordTitle">Statement password</h2>
+    <h2 id="passwordTitle">PDF password</h2>
     <p id="passwordFile" class="muted"></p>
     <input id="pdfPassword" type="password" autocomplete="off" aria-label="Statement password">
-    <p class="hint">Used once, in memory, to open this file. Only its transactions are kept; the file, this password and the personal details printed on the statement are discarded straight after.</p>
+    <p class="hint">Used once, in memory, to open this file. Only its payments or items are kept; the file, this password and the personal details printed on it are discarded straight after.</p>
     <div class="row"><button value="ok" class="primary">Open</button><button value="cancel" formnovalidate>Skip this file</button></div>
+  </form>
+</dialog>
+<dialog id="layoutDialog" aria-labelledby="layoutTitle">
+  <form method="dialog" class="stack">
+    <h2 id="layoutTitle">New kind of statement</h2>
+    <p id="layoutAbout" class="muted"></p>
+    <div class="scroll"><table id="layoutSample"></table></div>
+    <div id="layoutBalances" class="stack">
+      <input id="layoutOpening" inputmode="decimal" autocomplete="off" aria-label="Opening balance" placeholder="Opening balance, as printed">
+      <input id="layoutClosing" inputmode="decimal" autocomplete="off" aria-label="Closing balance" placeholder="Closing balance, as printed">
+    </div>
+    <div id="layoutNames" class="stack">
+      <input id="layoutAccount" list="accountNames" maxlength="40" autocomplete="off" aria-label="Account name" placeholder="Account name, such as Starling current">
+      <select id="layoutCountry" aria-label="Country"><option value="uk">UK · £</option><option value="in">India · ₹</option></select>
+      <label id="layoutAutoRow"><input type="checkbox" id="layoutAuto" checked style="width:auto"> Import the next ones like this without asking</label>
+      <p class="hint">Turn this off if you have two accounts with this bank, so you are asked which one each time.</p>
+    </div>
+    <div class="row"><button value="ok" class="primary" id="layoutOk">Import</button><button value="cancel" formnovalidate>Skip this file</button></div>
   </form>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -696,7 +718,7 @@ function row(table, cells) {
 const num = (text, cls = '') => ({ text, cls: 'num ' + cls });
 
 async function call(url, options = {}) {
-  if (url.startsWith('/api/')) url += (url.includes('?') ? '&' : '?') + 'country=' + country;
+  if (url.startsWith('/api/') && !/[?&]country=/.test(url)) url += (url.includes('?') ? '&' : '?') + 'country=' + country;
   const r = await fetch(url, { ...options, headers: { ...(options.headers || {}), 'X-Spend': '1' } });
   const data = await r.json().catch(() => ({ error: 'Request failed.' }));
   if (!r.ok) throw Object.assign(new Error(data.error), { data });
@@ -716,6 +738,44 @@ function askPassword(file, again) {
     };
     d.showModal();
   });
+}
+/** A statement from a bank not seen before: shows what was read, or asks for its balances. Resolves to the answer, or null. */
+function askLayout(file, found, wrong) {
+  const d = $('layoutDialog'), balances = !found;
+  $('layoutTitle').textContent = balances ? 'Check this statement' : 'New kind of statement';
+  $('layoutAbout').textContent = balances ? file.name + ': ' + wrong
+    : `${file.name}: ${found.read} payments, ${found.from} to ${found.to}. ${found.in} in, ${found.out} out. They agree with the balances printed on it.`;
+  $('layoutBalances').hidden = !balances;
+  $('layoutNames').hidden = balances;
+  $('layoutOk').textContent = balances ? 'Check' : 'Import';
+  $('layoutSample').replaceChildren();
+  if (found) {
+    for (const s of found.sample) row($('layoutSample'), [s.date, s.description, num(amountsHidden ? '••••' : s.amount)]);
+    $('layoutAccount').value = found.account;
+    $('layoutCountry').value = found.country;
+    $('layoutAutoRow').hidden = !found.remember;
+  } else $('layoutOpening').value = $('layoutClosing').value = '';
+  $('layoutAccount').required = !balances;
+  $('layoutOpening').required = $('layoutClosing').required = balances;
+  d.returnValue = '';
+  return new Promise(done => {
+    d.onclose = () => done(d.returnValue !== 'ok' ? null : balances
+      ? { opening: $('layoutOpening').value.trim(), closing: $('layoutClosing').value.trim() }
+      : { account: $('layoutAccount').value.trim(), country: $('layoutCountry').value, auto: $('layoutAuto').checked });
+    d.showModal();
+  });
+}
+/** Kinds of statement the app has learned, each with a way to forget it. */
+async function showLayouts() {
+  const { layouts } = await call('/api/layouts');
+  $('layoutsSection').hidden = !layouts.length;
+  $('layouts').replaceChildren();
+  for (const l of layouts) {
+    const what = el('div', l.account), forget = el('button', 'Forget');
+    what.append(el('div', l.key.split('|')[0] + (l.auto ? ' · imported without asking' : ' · asks each time'), 'muted'));
+    forget.onclick = () => post('/api/layout/delete', { key: l.key }).then(showLayouts).catch(fail);
+    row($('layouts'), [what, forget]);
+  }
 }
 /** Placeholders and suggestions follow the country showing. */
 function showCountry() {
@@ -1473,6 +1533,18 @@ function showBill(bill, out) {
   if (!bill.payments.length) out.append(el('p', 'No payment near that date. Import the statement first, then read the bill again.', 'over'));
 }
 
+/** A PDF bill; a locked one asks for its password. */
+async function readPdfBill(file) {
+  for (let password = null;;) {
+    try {
+      return await call('/api/bill/text', { method: 'POST', body: file, headers: password === null ? {} : { 'X-Pdf-Password': encodeURIComponent(password) } });
+    } catch (e) {
+      if (!e.data || !e.data.password) throw e;
+      password = await askPassword(file, password !== null);
+      if (password === null) throw new Error('skipped, no password given.');
+    }
+  }
+}
 // Bills that match without doubt are saved by the app; the rest are shown to be checked.
 $('readBill').onclick = async () => {
   const out = $('billResult'), files = [...$('bill').files];
@@ -1485,7 +1557,7 @@ $('readBill').onclick = async () => {
     progress.textContent = `Reading ${i + 1} of ${files.length}…`;
     try {
       const bill = file.type === 'application/pdf'
-        ? await call('/api/bill/text', { method: 'POST', body: file })
+        ? await readPdfBill(file)
         : await call('/api/bill/photo', { method: 'POST', body: await shrink(file) });
       const title = [file.name, bill.shop, bill.date, bill.total ? money(bill.total) : ''].filter(Boolean).join(' · ');
       if (bill.status === 'review') {
@@ -2141,16 +2213,37 @@ $('importStatements').onclick =async () => {
   for (const [i, file] of files.entries()) {
     const line = lines[i];
     mark(line, 'READING', file.name);
-    let password = null;
+    let password = null, answer = {};
     for (;;) {
       try {
         const headers = password === null ? {} : { 'X-Pdf-Password': encodeURIComponent(password) };
+        if (Object.keys(answer).length) headers['X-Layout'] = encodeURIComponent(JSON.stringify(answer));
         const r = await call('/api/statement?file=' + encodeURIComponent(file.name), { method: 'POST', body: file, headers });
+        if (r.learn) {
+          mark(line, 'NEW KIND', file.name);
+          const said = await askLayout(file, r);
+          if (said) { answer = { ...answer, ...said }; mark(line, 'READING', file.name); continue; }
+          mark(line, 'SKIPPED', `${file.name}: skipped.`);
+          break;
+        }
         added += r.added;
         const where = r.country !== country ? ` (${r.country === 'in' ? 'India' : 'UK'})` : '';
         mark(line, 'DONE', `${file.name} (${r.account}${where}): read ${r.read} rows, added ${r.added} new.`, 'good');
+        if (r.learned && r.added) {
+          const undo = el('button', 'Undo');
+          undo.onclick = async () => {
+            if (!confirm(`Remove the ${r.added} payments this file added?`)) return;
+            try { await call('/api/import/undo?country=' + r.country, { method: 'POST', body: JSON.stringify({ id: r.import }) });
+              mark(line, 'UNDONE', file.name); await load(''); } catch (e) { fail(e); }
+          };
+          line.append(' ', undo);
+        }
       } catch (e) {
-        if (e.data && e.data.password) {
+        if (e.data && e.data.balances) {
+          const said = await askLayout(file, null, e.message);
+          if (said) { answer = { ...answer, ...said }; continue; }
+          mark(line, 'SKIPPED', `${file.name}: skipped.`);
+        } else if (e.data && e.data.password) {
           mark(line, 'NEEDS PASSWORD', file.name);
           password = await askPassword(file, password !== null);
           mark(line, 'READING', file.name);
@@ -2482,6 +2575,7 @@ function afterLoad(d) {
   $('payeeList').replaceChildren(...names('transactions'));
   showPicked();
   collectNotices(d);
+  showLayouts().catch(() => {});
 }
 showEye();
 

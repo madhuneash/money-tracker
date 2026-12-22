@@ -37,7 +37,23 @@ category rules (UPI payees, Swiggy, Zomato, BigBasket, electricity boards, recha
 Money sent to India stays a UK category (**Sent to India**). Money arriving in your Indian account is
 income in the India view; the two are not matched.
 
-### Statement PDFs (HSBC credit card, HSBC current account, Monzo, HDFC, City Union Bank)
+### Statement PDFs (any bank)
+
+HSBC (credit card and current account), Monzo, HDFC and City Union Bank have readers of their own. For any other
+bank the laptop app works out the layout itself:
+
+1. The first time, it shows a few of the payments it read and the totals. Give the account a name and press **Import**.
+2. The next statement of that kind is imported without asking. If you have two accounts with the bank, untick
+   **Import the next ones like this without asking**, so you choose the account each time.
+3. If the statement prints no opening and closing balance, you are asked to type them, so the payments can be checked.
+
+It accepts a statement only when every balance follows from the one before and the payments lead from the opening to
+the closing balance, or add up to the printed totals. Letters, invoices, scans and altered statements are refused.
+**Undo** beside the result removes what the file added, and **Forget** under *Kinds of statement learned* removes what
+was remembered: the bank's web address, its column headings and your account name, nothing else. The phone app
+reads the banks with their own readers; statements from other banks go in on the laptop and reach the phone by sync.
+
+### HSBC, Monzo, HDFC and City Union Bank
 
 HSBC and Monzo statements go to the UK view. HDFC and City Union Bank (CUB) savings account statements
 go to the India view. Download HDFC statements from NetBanking (Accounts → Account statement → PDF);
@@ -197,7 +213,9 @@ not supported: set your phone's camera to JPEG, or convert the photo first.
 
 ### Receipts from a website
 
-Print the receipt to PDF and upload it with the bills, or copy its text and use **Or paste receipt
+Any shop's PDF works: an Amazon invoice, an order confirmation, a tax invoice. The shop, the day you bought it, each
+product with its quantity and price, delivery and money off are read. Prices that add up to the total are preferred; if
+none do, correct the items after the bill is read. You can then ask the assistant "what did I buy from Amazon in February?". Upload the PDF with the bills, or copy its text and use **Or paste receipt
 text**.
 
 ### Other receipt files

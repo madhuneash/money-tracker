@@ -27,7 +27,8 @@ public final class BillDate {
     private static final Pattern MONTH_DAY = Pattern.compile(
             "(?i)(?<![a-z])" + MONTH + "\\.? ([\\dOo]{1,2})(?:st|nd|rd|th)?(?![\\d:/.])" + YEAR);
     private static final Pattern BOUGHT = Pattern.compile(
-            "(?i)\\b(purchased?|ordered|order (placed|date)|placed|bought|paid|date)\\b");
+            "(?i)\\b(purchased?|ordered|order (placed|date)|placed|bought)\\b");
+    private static final Pattern DATED = Pattern.compile("(?i)\\b(paid|date|dated|invoiced?)\\b");
     private static final Pattern DELIVERED = Pattern.compile(
             "(?i)\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|estimated)\\b");
     private static final Pattern NOT_BOUGHT = Pattern.compile("(?i)\\b(returns?|returned|refund\\w*|expir\\w*|valid"
@@ -54,9 +55,9 @@ public final class BillDate {
                 String label = above.isBlank() || above.trim().split("\\s+").length > 3 ? before : above;
                 if (NOT_BOUGHT.matcher(label).find()) continue;
                 boolean delivered = DELIVERED.matcher(label).find();
-                boolean bought = !delivered && BOUGHT.matcher(label).find();
-                if (f.year() == 0 && !bought) continue;
-                int rank = bought ? (f.year() > 0 ? 0 : 1) : delivered ? 3 : 2;
+                boolean bought = !delivered && BOUGHT.matcher(label).find(), dated = !delivered && DATED.matcher(label).find();
+                if (f.year() == 0 && !bought && !dated) continue;
+                int rank = delivered ? 5 : (bought ? 0 : dated ? 2 : 4) + (f.year() > 0 || !(bought || dated) ? 0 : 1);
                 LocalDate day = day(f, today);
                 if (day != null && rank < bestRank) {
                     best = day;

@@ -56,10 +56,12 @@ class FitsEveryScreenTest {
     private fun has(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     private fun tap(text: String) { compose.onAllNodesWithText(text).onFirst().performClick(); compose.waitForIdle() }
     private fun press(name: String) { compose.onAllNodesWithContentDescription(name).onFirst().performClick(); compose.waitForIdle() }
+    /** On screen, not only prepared by a list for later: a tap on such a row would land somewhere else. */
+    private fun shown(text: String) = compose.onAllNodesWithText(text, substring = true).let { all -> all.fetchSemanticsNodes().indices.any { all[it].isDisplayed() } }
     /** Swipes a list up until [text] shows, at most thirty times. */
     private fun SemanticsNodeInteraction.swipeTo(text: String) {
-        repeat(30) { if (has(text)) return; performTouchInput { swipe(Offset(centerX, height * 0.7f), Offset(centerX, height * 0.7f - 400f), 400) }; compose.waitForIdle() }
-        assertTrue("$text never showed", has(text))
+        repeat(30) { if (shown(text)) return; val far = if (has(text)) 160f else 400f; performTouchInput { swipe(Offset(centerX, height * 0.7f), Offset(centerX, height * 0.7f - far), 400) }; compose.waitForIdle() }
+        assertTrue("$text never showed", shown(text))
     }
     private fun back() { tools.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); compose.waitForIdle() }
 
@@ -156,7 +158,7 @@ class FitsEveryScreenTest {
             at("add typed"); back()
             press("Accounts"); at("accounts")
             compose.onNodeWithTag("accounts list").swipeTo("HSBC Rewards credit card")
-            compose.onAllNodesWithText("HSBC Rewards credit card").onFirst().performClick(); compose.waitForIdle()
+            compose.onAllNodesWithText("HSBC Rewards credit card").onFirst().performScrollTo().performClick(); compose.waitForIdle()
             compose.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - Offset(0f, height / 3f), 600) }; at("card open")
             press("Settings"); at("settings")
             repeat(3) { compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() }; compose.waitForIdle(); at("settings ${it + 2}") }

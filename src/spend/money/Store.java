@@ -67,6 +67,8 @@ public final class Store {
         // The balance each account had before its earliest imported statement (only banks that print it).
         db.run("CREATE TABLE IF NOT EXISTS openings (account TEXT PRIMARY KEY COLLATE NOCASE, "
                 + "date TEXT NOT NULL, pence INTEGER NOT NULL)");
+        // Statement layouts learned from files: which account each belongs to, and nothing about its contents.
+        db.run("CREATE TABLE IF NOT EXISTS layouts (key TEXT PRIMARY KEY, account TEXT NOT NULL, auto INTEGER NOT NULL, added TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY COLLATE NOCASE, "
                 + "target INTEGER NOT NULL, saved INTEGER NOT NULL, due TEXT)");
         db.run("CREATE TABLE IF NOT EXISTS gift_cards (transaction_id TEXT PRIMARY KEY, "
@@ -203,6 +205,30 @@ public final class Store {
             finishImport(importId, added);
             return added;
         });
+    }
+
+    /** Statement layouts learned so far. auto: the next statement like it is imported without asking. */
+    public synchronized List<Map<String, Object>> layouts() {
+        return db.rows("SELECT key, account, auto, added FROM layouts ORDER BY account, key");
+    }
+
+    public synchronized Optional<Map<String, Object>> layout(String key) {
+        return key.isEmpty() ? Optional.empty() : db.rows("SELECT key, account, auto, added FROM layouts WHERE key = ?", key).stream().findFirst();
+    }
+
+    public synchronized void saveLayout(String key, String account, boolean auto) throws IOException {
+        if (key.isEmpty()) return;
+        String a = label(account);
+        change(() -> db.run("INSERT INTO layouts (key, account, auto, added) VALUES (?, ?, ?, ?) ON CONFLICT (key) "
+                + "DO UPDATE SET account = excluded.account, auto = excluded.auto", key, a, auto ? 1 : 0, LocalDate.now().toString()));
+    }
+
+    public synchronized void forgetLayout(String key) throws IOException {
+        change(() -> db.run("DELETE FROM layouts WHERE key = ?", key));
+    }
+
+    public synchronized long lastImport() {
+        return db.number("SELECT COALESCE(MAX(id), 0) FROM imports");
     }
 
     /** Removes everything one file added. */

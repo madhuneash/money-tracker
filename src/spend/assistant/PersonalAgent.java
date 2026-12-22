@@ -320,7 +320,9 @@ public final class PersonalAgent {
                             "sort", Store.map("type", "string", "enum", List.of("largest", "newest"), "description", "Default largest."))),
             tool("list_bill_items", "What was bought, line by line, from the owner's bills and receipts: item name, quantity, "
                             + "price paid, price each and money off, with the shop and date (newest first), and each item's food types. "
-                            + "Use for questions such as \"what chocolate did I buy at Lidl today\" or \"how much milk this month\". "
+                            + "Covers every kind of shop, not only food. "
+                            + "Use for questions such as \"what did I purchase from Amazon in February\" (shops [\"amazon\"], from and to that month), "
+                            + "\"what chocolate did I buy at Lidl today\" or \"how much milk this month\". "
                             + "For a kind of food use types, not items: \"how much protein did I buy last month\" is types [\"protein\"] "
                             + "(meat, fish and eggs), \"greens\" is leafy greens, \"drinks\" is milk, juice and other drinks; by_type "
                             + "gives the count and spend for each type. Answer with those items, their quantities and spend: food types "
@@ -431,7 +433,8 @@ public final class PersonalAgent {
                 out.putAll(store().billLines(date(a, "from"), date(a, "to"), strings(a, "shops"), strings(a, "items"),
                         strings(a, "types"), limit));
                 if ((Integer) out.get("lines_found") == 0)
-                    out.put("note", "No bill lines match. Only bills the owner has added have items; try fewer words or a wider date range.");
+                    out.put("note", "No bill lines match. Only bills the owner has added have items; try fewer words or a wider date range. "
+                            + "For a shop, list_payments with its name in words still shows what was paid there.");
                 yield out;
             }
             case "month_summary" -> month(YearMonth.parse(text(a, "month")));

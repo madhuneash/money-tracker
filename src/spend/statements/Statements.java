@@ -64,6 +64,44 @@ public final class Statements {
         if (saveTo != null) java.nio.file.Files.writeString(saveTo, report);
     }
 
+    /**
+     * Opens any bank's statement. The app's own readers go first; a statement they do not know, or cannot
+     * read, goes to AnyStatement. Exactly one of the two results is set.
+     */
+    public record Opened(Read known, AnyStatement.Found found) {}
+
+    /** @param typed opening and closing balance the person typed, for a statement that prints none; or null */
+    public static Opened open(byte[] pdf, String password, long[] typed) throws IOException {
+        IllegalArgumentException why;
+        try {
+            Read read = read(pdf, password);
+            if (!anotherBanks(read.account(), PdfText.text(pdf, password))) return new Opened(read, null);
+            why = null;
+        } catch (PdfText.NeedsPassword e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            why = e;
+        }
+        try {
+            return new Opened(null, AnyStatement.read(PdfWords.read(pdf, password), typed, java.time.LocalDate.now()));
+        } catch (IllegalArgumentException e) {
+            // A statement from a bank the app knows is better explained by that bank's own reader.
+            if (why != null && !(e instanceof AnyStatement.NeedsBalances) && ownBank(PdfText.text(pdf, password))) throw why;
+            throw e;
+        }
+    }
+
+    private static boolean ownBank(String text) {
+        return HdfcStatement.matches(text) || HdfcYearlyStatement.matches(text) || CubStatement.matches(text) || MonzoStatement.matches(text)
+                || text.toLowerCase(java.util.Locale.ROOT).contains("hsbc");
+    }
+
+    /** Banks of the same group print the same layout as HSBC; their accounts must not be filed as HSBC's. */
+    private static boolean anotherBanks(String account, String text) {
+        if (!account.startsWith("HSBC") || text.toLowerCase(java.util.Locale.ROOT).contains("hsbc")) return false;
+        return !AnyStatement.bank(text, "").isEmpty();
+    }
+
     /** @param password the statement's password, or null or empty when it has none */
     public static Read read(byte[] pdf, String password) throws IOException {
         String text = PdfText.text(pdf, password);

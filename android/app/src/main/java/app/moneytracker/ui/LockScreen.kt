@@ -15,7 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -80,6 +83,45 @@ fun fingerprintTrouble(t: Throwable) = when {
         "This phone's secure key store isn't ready for fingerprint keys. Open Android Settings, then Security, then " +
             "Screen lock. Set your screen lock again (the same PIN is fine), then turn this on again. Your app PIN still works."
     else -> "Fingerprint did not work (${describe(t)}). Use your PIN."
+}
+
+/** A padlock inside the app's spending ring, with what the app looks after around it. Smaller sizes keep only the padlock. */
+@Composable
+private fun LockArt(size: androidx.compose.ui.unit.Dp) {
+    val drawn = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { drawn.animateTo(1f, tween(900)) }
+    val colours = listOf(Palette.Amber, Palette.Green, Palette.Platinum, Palette.Red, Palette.Muted)
+    val edge = Palette.Edge
+    val glow = Palette.CardHigh
+    val ring = size >= 96.dp
+    Box(Modifier.size(size), Alignment.Center) {
+        if (ring) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val r = this.size.minDimension / 2
+            drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.55f), glow.copy(alpha = 0f)), radius = r), r)
+            drawCircle(edge.copy(alpha = 0.7f), r * 0.86f, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            val wide = r * 0.09f
+            val at = r * 0.62f
+            var from = -90f
+            for ((i, share) in listOf(0.36f, 0.22f, 0.18f, 0.13f, 0.11f).withIndex()) {
+                val sweep = share * 360f
+                drawArc(colours[i], from + 7f, ((sweep - 14f) * drawn.value).coerceAtLeast(0.1f), false,
+                    topLeft = center - androidx.compose.ui.geometry.Offset(at, at), size = androidx.compose.ui.geometry.Size(at * 2, at * 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(wide, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                from += sweep
+            }
+        }
+        if (ring) for ((icon, angle) in listOf(Icons.Rounded.ShoppingCart to -150.0, Icons.Rounded.Savings to -30.0, Icons.Rounded.CreditCard to 90.0)) {
+            val far = size * 0.43f
+            Box(Modifier.offset(far * kotlin.math.cos(Math.toRadians(angle)).toFloat(), far * kotlin.math.sin(Math.toRadians(angle)).toFloat())
+                .size(size * 0.17f).clip(CircleShape).background(Palette.Card).border(1.dp, Palette.Edge, CircleShape), Alignment.Center) {
+                Icon(icon, null, tint = Palette.Platinum, modifier = Modifier.size(size * 0.09f))
+            }
+        }
+        val middle = if (ring) size * 0.4f else 64.dp
+        Box(Modifier.size(middle).silverCard(Palette.CardHigh, Palette.EdgeBright.copy(alpha = 0.5f), CircleShape), Alignment.Center) {
+            Icon(Icons.Rounded.Lock, null, tint = Palette.Platinum, modifier = Modifier.size(middle * 0.46f))
+        }
+    }
 }
 
 @Composable
@@ -226,19 +268,21 @@ fun LockScreen(session: Session) {
         .systemBarsPadding().padding(horizontal = 28.dp)) {
     // On its side the phone has the pad beside the words; on a small one the keys shrink and the padlock goes.
     val short = isShort()
-    val small = maxHeight < 640.dp
-    val height = maxHeight
+    // Larger text needs more of the height, so the keys and the picture give some up.
+    val larger = ((androidx.compose.ui.platform.LocalDensity.current.fontScale - 1f) * 220).coerceAtLeast(0f).dp
+    val height = if (short) maxHeight else maxHeight - larger
+    val small = height < 640.dp
     val offerRestore = firstRun && firstPin == null && restored == null
     val keySize = (if (short) (height - 36.dp - 72.dp) / 4 else (height - (if (small) 316.dp else 398.dp) - (if (offerRestore) 48.dp else 0.dp)) / 4).coerceIn(44.dp, 72.dp)
+    // The picture takes up what the words and keys leave free, so a tall phone has no empty stretches.
+    val art = if (short) 96.dp else ((height - 334.dp - (if (offerRestore) 48.dp else 0.dp) - keySize * 4) * 0.86f).coerceIn(64.dp, 220.dp)
     val restoreLink: @Composable () -> Unit = {
         if (offerRestore) TextButton(onClick = restore, enabled = !busy) {
             FitText("Moving from another phone? Restore a backup", "Restore a backup", "Restore")
         }
     }
     val words: @Composable ColumnScope.() -> Unit = {
-        if (!small) Box(Modifier.size(64.dp).silverCard(Palette.CardHigh, Palette.EdgeBright.copy(alpha = 0.5f), CircleShape), Alignment.Center) {
-            Icon(Icons.Rounded.Lock, null, tint = Palette.Platinum, modifier = Modifier.size(30.dp))
-        }
+        if (!small) LockArt(art)
         Spacer(Modifier.height(18.dp))
         FitText(if (firstRun) "WELCOME TO MONEY TRACKER" else "WELCOME BACK", color = Palette.Muted, style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.height(6.dp))
@@ -323,9 +367,9 @@ fun LockScreen(session: Session) {
     }
     // Large text can still need more than the screen: then it scrolls.
     else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.weight(0.6f))
+        Spacer(Modifier.weight(0.4f))
         words()
-        Spacer(Modifier.weight(0.3f))
+        Spacer(Modifier.weight(0.4f))
         pad()
         Spacer(Modifier.height(20.dp))
     }

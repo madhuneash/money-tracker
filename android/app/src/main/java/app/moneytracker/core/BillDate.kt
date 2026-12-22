@@ -16,7 +16,8 @@ object BillDate {
     private val YEAR_FIRST = Regex("(?<!\\d)(20\\d\\d)-(\\d\\d)-(\\d\\d)(?!\\d)")
     private val DAY_MONTH = Regex("(?i)(?<![\\da-z])([\\dOo]{1,2}) ?(?:st|nd|rd|th)?[\\s,./-]{1,2}(?:of )?$MONTH\\.?$YEAR")
     private val MONTH_DAY = Regex("(?i)(?<![a-z])$MONTH\\.? ([\\dOo]{1,2})(?:st|nd|rd|th)?(?![\\d:/.])$YEAR")
-    private val BOUGHT = Regex("(?i)\\b(purchased?|ordered|order (placed|date)|placed|bought|paid|date)\\b")
+    private val BOUGHT = Regex("(?i)\\b(purchased?|ordered|order (placed|date)|placed|bought)\\b")
+    private val DATED = Regex("(?i)\\b(paid|date|dated|invoiced?)\\b")
     private val DELIVERED = Regex("(?i)\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|estimated)\\b")
     private val NOT_BOUGHT = Regex("(?i)\\b(returns?|returned|refund\\w*|expir\\w*|valid|until|due|before|by|warranty|guarantee\\w*|since)\\b")
     private const val MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec"
@@ -38,8 +39,9 @@ object BillDate {
                 if (NOT_BOUGHT.containsMatchIn(label)) continue
                 val delivered = DELIVERED.containsMatchIn(label)
                 val bought = !delivered && BOUGHT.containsMatchIn(label)
-                if (f.year == null && !bought) continue
-                val rank = when { bought && f.year != null -> 0; bought -> 1; !delivered -> 2; else -> 3 }
+                val dated = !delivered && DATED.containsMatchIn(label)
+                if (f.year == null && !bought && !dated) continue
+                val rank = when { delivered -> 5; bought -> 0; dated -> 2; else -> 4 } + if (f.year == null && (bought || dated)) 1 else 0
                 val day = day(f, today) ?: continue
                 if (rank < bestRank) { best = day; bestRank = rank }
             }
