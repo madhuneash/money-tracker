@@ -257,6 +257,10 @@ public class ApiTest {
         t.yes(bill.containsKey("payments"), "bill offered matching payments");
         web.post("/api/bill/text", "hello");
         t.yes(web.status == 400, "unreadable bill text explained, not a crash: " + web.text);
+        String two = java.nio.file.Files.readString(java.nio.file.Path.of("test/fixtures/pdf-bills.txt")).split("(?m)^== Two invoices of one order paid separately[^\\n]*\\n[^\\n]*\\n")[1].split("(?m)^== ")[0];
+        Map<String, Object> several = map(web.postBytes("/api/bill/text", LayoutTest.pdf(two, null)));
+        t.eq(200, web.status, "a PDF of several bills read " + web.text);
+        t.eq("2400 [1200]", several.get("total") + " " + ((List<?>) several.get("more")).stream().map(m -> ((Map<?, ?>) m).get("total")).toList(), "each bill in it, without the copy");
         web.post("/api/bill/delete", "{\"id\":\"nope\"}");
         t.yes(web.status != 500, "deleting an unknown bill is handled");
 

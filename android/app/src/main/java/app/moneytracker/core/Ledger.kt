@@ -18,7 +18,14 @@ data class Entry(
     val matched: Boolean = false,
     /** Typed in on this phone, rather than read from a statement. */
     val typedIn: Boolean = false,
-)
+    /** The part of the same bill paid by gift card, counted in [pence]. Only on the payments the screens list. */
+    val gift: GiftPart? = null,
+) {
+    val paidWith: String get() = if (gift == null) account else "${GiftCards.ACCOUNT} + $account"
+}
+
+/** [value]: what came off the card. [cost]: what that cost you, which is less for a card bought at a discount. */
+data class GiftPart(val id: String, val value: Long, val cost: Long)
 
 /** The views of the Transactions tab, in the order their tabs show; the calendar opens from the icon at the top. */
 enum class Mode(val label: String) { DAY("Day"), WEEK("Week"), MONTH("Month"), YEAR("Year"), CALENDAR("Calendar") }

@@ -16,7 +16,7 @@ enum class FileKind {
             val statement = try {
                 Opened.open(text, withPaidIn, { page }, null, today).let { (it.known?.rows ?: it.found?.rows).orEmpty().isNotEmpty() }
             } catch (e: IllegalArgumentException) { false }
-            val bill = try { proved(Invoice.read(page, today)) } catch (e: IllegalArgumentException) { false }
+            val bill = try { Invoice.bills(page, today).all(::proved) } catch (e: IllegalArgumentException) { false }
             return of(statement, bill)
         }
 

@@ -81,7 +81,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     var checking by remember { mutableStateOf<app.moneytracker.data.Repository.Pending?>(null) }
 
     /** A locked PDF asks for its password, as often as it is wrong. */
-    suspend fun readPdfBill(uri: Uri, n: Int, known: String?): app.moneytracker.core.BillDraft {
+    suspend fun readPdfBill(uri: Uri, n: Int, known: String?): List<app.moneytracker.core.BillDraft> {
         var password = known
         while (true) try {
             return billReader.readPdf(uri, password)
@@ -103,15 +103,17 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         return scope.launch {
             busy = true
             bills = withContext(Dispatchers.IO) {
-                try { uris.mapIndexed { n, uri ->
+                try { uris.flatMapIndexed { n, uri ->
                     try {
-                        val draft = if (isPdf(uri)) readPdfBill(uri, n, passwords[uri]) else billReader.read(uri)
+                        val drafts = if (isPdf(uri)) readPdfBill(uri, n, passwords[uri]) else listOf(billReader.read(uri))
+                        drafts.map { draft ->
                         val r = repo.saveBill(draft)
                         val title = listOf(draft.shop.ifBlank { "Bill ${n + 1}" }, draft.date, if (draft.total > 0) app.moneytracker.core.Money.format(draft.total) else "")
                             .filter { it.isNotBlank() }.joinToString(" · ")
                         BillOutcome(title, r.status, r.note)
+                        }
                     } catch (e: Exception) {
-                        BillOutcome((if (isPdf(uri)) "PDF " else "Photo ") + (n + 1), "error", if (e is java.io.IOException || e is SecurityException) "This file could not be read." else e.message ?: "This bill could not be read.")
+                        listOf(BillOutcome((if (isPdf(uri)) "PDF " else "Photo ") + (n + 1), "error", if (e is java.io.IOException || e is SecurityException) "This file could not be read." else e.message ?: "This bill could not be read."))
                     }
                 } } finally { afterRead() }
             }
@@ -228,16 +230,18 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
 
     // Payments typed in on this phone can be deleted, with Undo; ones from statements stay.
     val deletePayments: (List<String>) -> Unit = { ids ->
-        val mine = session.entries.filter { it.id in ids && it.typedIn }.map { it.id }
+        val chosen = session.shown.filter { it.id in ids && it.typedIn }
+        val mine = chosen.map { it.id }
         val kept = ids.size - mine.size
         if (mine.isEmpty()) toast("Payments from statements can't be deleted; only ones added on this phone.")
         else Ui.undoable(mine, (if (mine.size == 1) "Payment deleted" else "${mine.size} payments deleted") +
             (if (kept > 0) " ($kept from statements kept)" else "")) {
-            mine.forEach { session.repo?.deleteManual(it) }; session.reload()
+            // A bill's gift card part goes with it.
+            (mine + chosen.mapNotNull { it.gift?.id }).forEach { session.repo?.deleteManual(it) }; session.reload()
         }
     }
     val sharePayments: (List<String>) -> Unit = { ids ->
-        val list = session.entries.filter { it.id in ids }.sortedBy { it.date }
+        val list = session.shown.filter { it.id in ids }.sortedBy { it.date }
         session.holdLock()
         shareText(context, if (list.size == 1) "1 payment" else "${list.size} payments",
             list.map { "${it.date} · ${it.note.ifBlank { it.description }} · ${app.moneytracker.core.Money.format(it.pence, true, reveal = true)}" })
@@ -417,12 +421,12 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
           HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { Tab.entries[it].name }) { page ->
             CompositionLocalProvider(LocalPageActive provides (page == pager.currentPage)) {
                 when (Tab.entries[page]) {
-                    Tab.HOME -> TransactionsScreen(session.entries, onOpen = { open = it }, onImport = { go(Tab.ACCOUNTS) }, itemized = session.itemized,
+                    Tab.HOME -> TransactionsScreen(session.shown, accounts = session.entries, onOpen = { open = it }, onImport = { go(Tab.ACCOUNTS) }, itemized = session.itemized,
                         openings = session.openings, onDelete = { askDelete = it }, onShare = sharePayments, onAdd = { adding = true },
                         onDuplicate = { askCopy = it }, onCategory = { swapping = it }, onRefresh = refresh)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
-                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents)
+                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, shown = session.shown)
                     Tab.ACCOUNTS -> AccountsScreen(session.entries, session.imports, results, busy,
                         onPickStatements = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },
@@ -455,7 +459,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     if (bellOpen) NoticeSheet { bellOpen = false }
     if (askDelete.isNotEmpty()) {
         val ids = askDelete
-        val one = session.entries.singleOrNull { it.id == ids.singleOrNull() }
+        val one = session.shown.singleOrNull { it.id == ids.singleOrNull() }
         FormSheet(onDismissRequest = { askDelete = emptyList() },
             title = { Text(if (ids.size == 1) "Delete this payment?" else "Delete ${ids.size} payments?") },
             text = { Text(one?.let { paymentLine(it) } ?: "Only payments added on this phone are deleted. Ones from statements stay.") },

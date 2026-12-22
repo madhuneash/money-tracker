@@ -360,6 +360,13 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             buildList { while (c.moveToNext()) add(BillItem(c.getString(0), c.getInt(1), c.getLong(2), c.getLong(3))) }
         }
 
+    /** Bills paid part by gift card, by the id of the other part. */
+    fun giftParts(): Map<String, GiftPart> {
+        val listed = db.rawQuery("SELECT transaction_id, SUM(pence) FROM items GROUP BY transaction_id", emptyArray<String>())
+            .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getLong(1)) } }
+        return if (listed.isEmpty()) emptyMap() else GiftCards.parts(entries(), listed, giftCards())
+    }
+
     /** Ids of payments that have items, for showing a mark on them. */
     fun withItems(): Set<String> = db.rawQuery("SELECT DISTINCT transaction_id FROM items", emptyArray<String>())
         .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
@@ -419,19 +426,27 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         && !note.startsWith("More than one") && runCatching { LocalDate.parse(b.date) }.isSuccess
 
     /**
-     * The part of a bill paid by gift card, as a "Gift card" payment of its own to link to its card. The
-     * bill's items stay with the other part. Returns a sentence saying so, or nothing without such a part.
+     * The part of a bill paid by gift card, put on the card of exactly its value if there is one. The bill's items
+     * stay with the other part, and the two are listed as one payment ([giftParts]). They are kept apart because
+     * the bank's statement has only its own part. Returns a sentence saying so, or nothing without such a part.
      */
     private fun giftPart(b: BillDraft): String {
         if (b.gift <= 0) return ""
+        val day = LocalDate.parse(b.date)
+        if (entries().any { it.account == GIFT_ACCOUNT && it.date == day && it.pence == -b.gift && it.description == mask(b.shop).take(300) }) return ""
+        // The laptop gives the same id, so a bill read on both is counted once.
+        val id = sha("bill-payment|${b.shop}|${b.date}|${b.gift}|0")
         val values = ContentValues().apply {
-            put("id", sha("bill-gift|${b.shop}|${b.date}|${b.total}|${b.gift}")); put("date", LocalDate.parse(b.date).toString())
+            put("id", id); put("date", day.toString())
             put("account", GIFT_ACCOUNT); put("description", mask(b.shop).take(300))
             put("pence", -b.gift); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
         }
+        db.execSQL("DELETE FROM deleted WHERE id = ?", arrayOf<Any>(id)) // removed before, and now read again
         db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+        val card = GiftCards.exact(giftCards(), b.shop, day, b.gift)
+        if (card != null) queue(GiftAction("link", card = card.id, payment = id))
         refresh()
-        return " The ${Money.format(b.gift)} paid by gift card is a \"$GIFT_ACCOUNT\" payment of its own."
+        return " ${Money.format(b.gift)} of it was paid by gift card" + if (card != null) ", taken from your card of that value." else ". Choose the card under Gift cards."
     }
 
     /**
@@ -448,6 +463,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             put("pence", -b.due); put("category", Categories.OTHER); put("manual", 0); put("source", "manual")
         }
         db.insertWithOnConflict("transactions", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+        db.execSQL("DELETE FROM deleted WHERE id = ?", arrayOf<Any>(id))
         if (b.items.isNotEmpty()) replaceItems(id, b.items)
         refresh()
     }
@@ -469,7 +485,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             val found = db.rawQuery("""SELECT id, manual, abs(julianday(date) - julianday(?)) AS gap,
                     EXISTS (SELECT 1 FROM items i WHERE i.transaction_id = t.id) AS listed
                 FROM transactions t WHERE account NOT IN (?, 'Gift card', 'Cash') AND pence = ?
-                  AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(lower(description), ?) > 0 ORDER BY listed, gap""",
+                  AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(replace(lower(description), 'amzn', 'amazon'), ?) > 0 ORDER BY listed, gap""",
                 arrayOf(p[1] as String, AWAITING, (p[2] as Long).toString(), p[1] as String, word)).use { c ->
                 buildList { while (c.moveToNext()) add(listOf(c.getString(0), c.getInt(1), c.getDouble(2), c.getInt(3))) }
             }
@@ -499,7 +515,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         val found = db.rawQuery("""SELECT id, date, account, abs(julianday(date) - julianday(?)) AS gap,
                 (SELECT COALESCE(SUM(pence), -1) FROM items WHERE transaction_id = t.id) AS listed
             FROM transactions t WHERE pence = ? AND category NOT IN ($notSpending) AND account <> 'Gift card'
-              AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(lower(description), ?) > 0 ORDER BY gap""",
+              AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(replace(lower(description), 'amzn', 'amazon'), ?) > 0 ORDER BY gap""",
             arrayOf(b.date, (-b.due).toString(), b.date, word)).use { c ->
             buildList { while (c.moveToNext()) add(listOf(c.getString(0), c.getString(1), c.getString(2), c.getDouble(3), c.getLong(4))) }
         }
@@ -922,5 +938,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         Transfers.match(all)
         for (t in all) db.execSQL("UPDATE transactions SET category = ?, paired = ? WHERE id = ?",
             arrayOf<Any?>(t.category, t.pairedWith, t.id))
+        // Both parts of a bill are the same kind of spending.
+        for ((main, part) in giftParts())
+            db.execSQL("UPDATE transactions SET category = (SELECT category FROM transactions WHERE id = ?) WHERE id = ?", arrayOf<Any>(main, part.id))
     }
 }

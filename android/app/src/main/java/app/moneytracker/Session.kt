@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import app.moneytracker.core.GiftCards
 import app.moneytracker.core.Backup
 import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
@@ -32,6 +33,8 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
     var country by mutableStateOf(Country.UK)
         private set
     var entries by mutableStateOf<List<Entry>>(emptyList())
+    /** The payments as listed on screen: a bill paid part by gift card is one. Balances use [entries]. */
+    var shown by mutableStateOf<List<Entry>>(emptyList())
         private set
     var categories by mutableStateOf<List<String>>(emptyList())
         private set
@@ -126,6 +129,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         openings = r.openings()
         pendingBills = r.pendingBills()
         itemized = r.withItems()
+        shown = GiftCards.join(entries, r.giftParts())
     }
 
     fun lock() {
@@ -136,7 +140,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         key?.fill(0)
         key = null
         layouts = emptyList()
-        entries = emptyList(); categories = emptyList(); parents = emptyMap(); budgets = emptyList(); rules = emptyMap(); imports = emptyList(); pendingBills = emptyList(); itemized = emptySet()
+        entries = emptyList(); shown = emptyList(); categories = emptyList(); parents = emptyMap(); budgets = emptyList(); rules = emptyMap(); imports = emptyList(); pendingBills = emptyList(); itemized = emptySet()
     }
 
     /** Everything here, for a backup: each country's data, the key that opens it, and how the app looks. */

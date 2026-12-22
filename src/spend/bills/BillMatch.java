@@ -81,8 +81,9 @@ public final class BillMatch {
     }
 
     /**
-     * Records the part of a bill paid by gift card as a payment of its own: taken from that shop's card
-     * where one fits, otherwise waiting to be linked to its card. The bill's items stay with the other part.
+     * Records the part of a bill paid by gift card: taken from the card of that value, or that shop's card where
+     * one fits, otherwise waiting to be linked to its card. The bill's items stay with the other part, and the
+     * two are shown as one payment (Store.giftParts).
      * Returns a sentence saying so, or nothing when there is no such part.
      */
     public String giftPart(String date, String shop, long gift) throws IOException {
@@ -90,13 +91,28 @@ public final class BillMatch {
         String first = shop.toLowerCase(Locale.UK).split("[ '&]")[0];
         String word = first.length() > 2 ? first : shop.toLowerCase(Locale.UK);
         // Already there, from an earlier reading of this bill here or on the phone.
+        if (db.number("SELECT COUNT(*) FROM gift_uses u JOIN spend_lines s ON s.id = u.transaction_id WHERE u.value = ? AND s.date = ? "
+                + "AND instr(lower(u.shop), ?) > 0", gift, date, word) > 0) return "";
         if (store.unlinkedGiftPayments().stream().anyMatch(p -> p.get("date").equals(date) && p.get("value").equals(gift)
                 && ((String) p.get("shop")).toLowerCase(Locale.UK).contains(word))) return "";
+        String said = " " + store.money(gift) + " of it was paid by gift card";
+        // A card of exactly this value is what was used; it is put on that card as it is added.
+        if (store.hasExactCard(shop, date, gift)) {
+            store.addGiftPayment(date, shop, gift, List.of());
+            return said + ", taken from your card of that value.";
+        }
+        // Otherwise that shop's oldest card with enough left.
+        var own = store.giftCards().stream().filter(c -> ((String) c.get("label")).toLowerCase(Locale.UK).contains(word)
+                        && ((String) c.get("date")).compareTo(date) <= 0 && (Long) c.get("left") >= gift)
+                .min(Comparator.comparing((Map<String, Object> c) -> (String) c.get("date")));
+        if (own.isPresent()) {
+            store.linkGiftPayment(store.addGiftPayment(date, shop, gift, List.of()), (String) own.get().get("id"));
+            return said + ", taken from the card bought on " + own.get().get("date") + ".";
+        }
         Map<String, Object> card = giftCard(date, word, gift, List.of());
-        if ("saved".equals(card.get("status"))) return " Gift card part, " + store.money(gift) + ": " + card.get("note");
+        if ("saved".equals(card.get("status"))) return said + ". " + card.get("note");
         store.addGiftPayment(date, shop, gift, List.of());
-        return " The " + store.money(gift) + " paid by gift card is a \"" + Store.GIFT_ACCOUNT
-                + "\" payment of its own, to link to its card under Gift cards.";
+        return said + ". Choose the card under Gift cards.";
     }
 
     /** Returns "status" (saved, already or review) and "note", a sentence saying what happened. */
@@ -152,7 +168,7 @@ public final class BillMatch {
                     + "abs(julianday(s.date) - julianday(?)) AS gap FROM spend_lines s "
                     + "WHERE s.pence = ? AND s.kind = 'spend' AND s.account <> ? "
                     + "AND julianday(s.date) - julianday(?) BETWEEN -1 AND 4 "
-                    + "AND instr(lower(s.description), ?) > 0 "
+                    + "AND instr(" + Store.shopText("s.description") + ", ?) > 0 "
                     // A payment keeps the bill it has unless this reading is closer to adding up.
                     + "AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = s.id AND abs((SELECT "
                     + "COALESCE(SUM(pence), 0) FROM receipt_items i WHERE i.receipt_id = r.id) + s.pence) <= ?) "
@@ -168,7 +184,7 @@ public final class BillMatch {
                         + store.money(total) + "."));
             }
             // A second copy of a bill already linked would count its items twice.
-            if (db.number("SELECT COUNT(*) FROM spend_lines s WHERE s.pence = ? AND instr(lower(s.description), ?) > 0 "
+            if (db.number("SELECT COUNT(*) FROM spend_lines s WHERE s.pence = ? AND instr(" + Store.shopText("s.description") + ", ?) > 0 "
                     + "AND julianday(s.date) - julianday(?) BETWEEN -1 AND 4 "
                     + "AND EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = s.id)", -due, word, date) > 0)
                 return Store.map("status", "already", "note", "That payment already has a bill.");
@@ -201,7 +217,9 @@ public final class BillMatch {
         List<Map<String, Object>> cards = store.giftCards().stream()
                 .filter(c -> ((String) c.get("label")).toLowerCase(Locale.UK).contains(word)
                         && ((String) c.get("date")).compareTo(date) <= 0)
-                .sorted(Comparator.comparing((Map<String, Object> c) -> (String) c.get("date")))
+                // One of exactly this value first, then the oldest.
+                .sorted(Comparator.comparing((Map<String, Object> c) -> (Long) c.get("left") != total)
+                        .thenComparing(c -> (String) c.get("date")))
                 .toList();
         // Oldest card with enough money left on it.
         for (var card : cards) {

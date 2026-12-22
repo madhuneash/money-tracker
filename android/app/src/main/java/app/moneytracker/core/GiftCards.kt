@@ -52,6 +52,58 @@ object GiftCards {
         return cards
     }
 
+    /**
+     * Bills paid part by gift card: the other payment's id, and its gift card part. The rules are the laptop's
+     * (Store.giftParts): the bill's items, whose sums are [listed], add up to both parts.
+     */
+    fun parts(entries: List<Entry>, listed: Map<String, Long>, cards: List<GiftCard>): Map<String, GiftPart> {
+        val uses = cards.flatMap { it.uses }.associateBy { it.paymentId }
+        val mains = entries.filter { it.pence < 0 && it.id in listed && it.account != ACCOUNT && it.category !in Categories.NOT_SPENDING }
+        val parts = linkedMapOf<String, GiftPart>()
+        for (g in entries.filter { it.account == ACCOUNT && it.id !in listed }.sortedWith(compareBy({ it.date }, { it.id }))) {
+            val use = uses[g.id]
+            val value = use?.value ?: -g.pence
+            if (value <= 0) continue
+            val word = shopWord(g.description)
+            val fit = mains.filter { it.id !in parts && it.date >= g.date.minusDays(1) && it.date <= g.date.plusDays(4) }.mapNotNull { m ->
+                val rest = listed.getValue(m.id) + m.pence
+                val off = kotlin.math.abs(rest - value)
+                // Some lines misread: then the shop must be the same, and the part have come from a bill.
+                if (off >= kotlin.math.abs(rest) || off > 0 && (word !in shopText(m.description) || use?.canUnlink == false)) null
+                else Triple(m, off, kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(g.date, m.date)))
+            }.sortedWith(compareBy({ it.second }, { it.third }))
+            val best = fit.firstOrNull() ?: continue
+            // Two fit equally: left as they are rather than guessed.
+            if (fit.size > 1 && fit[1].second == best.second && fit[1].third == best.third) continue
+            parts[best.first.id] = GiftPart(g.id, value, -g.pence)
+        }
+        return parts
+    }
+
+    /** The payments as the screens list them: both parts of a bill as one, for the whole amount. */
+    fun join(entries: List<Entry>, parts: Map<String, GiftPart>): List<Entry> {
+        if (parts.isEmpty()) return entries
+        val inside = parts.values.map { it.id }.toSet()
+        return entries.filter { it.id !in inside }.map { e -> parts[e.id]?.let { e.copy(pence = e.pence - it.cost, gift = it) } ?: e }
+    }
+
+    /** The word a shop is recognised by in the bank's wording: its first, or the whole of a short name. */
+    fun shopWord(shop: String): String = shop.lowercase().let { s -> s.split(Regex("[ '&-]")).first().takeIf { it.length > 2 } ?: s }
+
+    /** Banks print Amazon as "AMZN". */
+    fun shopText(description: String): String = description.lowercase().replace("amzn", "amazon")
+
+    /**
+     * The unused card of exactly [value] that paid the gift card part of a bill: the shop's own, or one with no
+     * shop's name. The oldest where several are alike; null when there is none, or their prices differ.
+     */
+    fun exact(cards: List<GiftCard>, shop: String, date: LocalDate, value: Long): GiftCard? {
+        val fit = cards.filter { it.uses.isEmpty() && !it.date.isAfter(date) && (it.face == value || it.assumed && it.paid == value) }.sortedBy { it.date }
+        fit.firstOrNull { shopWord(shop) in it.label.lowercase() }?.let { return it }
+        val plain = fit.filter { !it.assumed && it.label.lowercase().replace(Regex("unknown shop|e-?gift|gift|cards?|vouchers?|[^a-z]"), "").isEmpty() }
+        return plain.firstOrNull()?.takeIf { plain.map { c -> c.paid }.distinct().size == 1 }
+    }
+
     /** Payments made by gift card that no card is chosen for yet. */
     fun unlinked(cards: List<GiftCard>, entries: List<Entry>): List<Entry> {
         val linked = cards.flatMap { c -> c.uses.map { it.paymentId } }.toSet()

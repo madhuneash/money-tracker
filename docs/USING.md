@@ -195,9 +195,12 @@ can show any product month by month.
    - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
      Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
      waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
-   - **Paid part by gift card, part by bank card or cash:** saved as two payments, one for each part. Only
-     the bank's part waits for the statement. The items stay with that part. The bill is split only when
-     the two amounts printed on it add up to its total.
+   - **Paid part by gift card, part by bank card or cash:** one payment for the whole bill, showing how much each
+     part paid. The gift card part is taken from the card of exactly that value: the shop's own, or one with no
+     shop's name. If there is none, it comes off the shop's card with enough left, or waits under **Gift cards**
+     for you to choose. Underneath, the two amounts stay separate, because your bank's statement has only its part.
+   - **Several bills in one PDF:** each is read. Invoices paid together (the same payment reference or order) are
+     saved as one bill, because your bank shows one payment. A second copy of a bill is left out.
    - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
      correct the lines and choose the payment.
 

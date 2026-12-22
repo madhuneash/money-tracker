@@ -73,6 +73,58 @@ object Invoice {
         return if (columns.addsUp() || summary(page).total > 0) columns else till
     }
 
+    private val INVOICE_NUMBER = Regex("(?i)\\b(?:invoice|bill|receipt)\\s*(?:#|no\\b\\.?|number|id)\\s*[:.#]?\\s*((?=\\S*\\d)[A-Z0-9][\\w/-]{3,})")
+    private val ORDER_NUMBER = Regex("(?i)\\border\\s*(?:#|no\\b\\.?|number|id)\\s*[:.#]?\\s*((?=\\S*\\d)[A-Z0-9][\\w/-]{3,})")
+    private val PAYMENT = Regex("(?i)\\bpayment ref\\w*\\.?\\s*(?:id|no\\b\\.?|number|#)?\\s*[:.#]?\\s*((?=\\S*\\d)[\\w-]{6,})")
+    private val FIRST_PAGE = Regex("(?i)\\bpage\\s*1\\s*(?:of|/)\\s*\\d+\\b")
+
+    private fun number(rows: List<Row>, kind: Regex) = rows.firstNotNullOfOrNull { kind.find(it.text) }?.groupValues?.get(1)?.uppercase() ?: ""
+
+    /**
+     * Every bill in a file, which may hold several, each starting on a page of its own. Bills paid together (the
+     * same payment reference or, where none is printed, the same order) are one, as they are to the bank; a second
+     * copy of a bill is left out.
+     */
+    fun bills(page: List<Row>, today: LocalDate = LocalDate.now()): List<BillDraft> {
+        val sheets = page.groupBy { it.page }.values.toList()
+        if (sheets.size !in 2..60) return listOf(read(page, today))
+        var parts: List<List<Row>> = sheets
+        if (!sheets.all { FileKind.proved(read(it, today)) }) {
+            // A page belongs to the bill before it unless it says it is a first page or has another number.
+            val split = mutableListOf<MutableList<Row>>()
+            var current = ""
+            for (sheet in sheets) {
+                val number = number(sheet, INVOICE_NUMBER)
+                val other = number.isNotEmpty() && current.isNotEmpty() && number != current
+                if (split.isEmpty() || other || sheet.any { FIRST_PAGE.containsMatchIn(it.text) }) { split += mutableListOf<Row>(); current = "" }
+                split.last() += sheet
+                if (number.isNotEmpty()) current = number
+            }
+            parts = split
+        }
+        if (parts.size == 1) return listOf(read(page, today))
+        val bills = linkedMapOf<String, BillDraft>()
+        val seen = mutableSetOf<Pair<String, BillDraft>>()
+        var sure = true
+        for ((i, part) in parts.withIndex()) {
+            val bill = read(part, today)
+            if (bill.total == 0L && bill.items.isEmpty()) continue // terms, or a blank back
+            if (!seen.add(number(part, INVOICE_NUMBER) to bill)) continue
+            sure = sure && FileKind.proved(bill)
+            val paid = number(part, PAYMENT).ifEmpty { number(part, ORDER_NUMBER) }
+            val key = if (paid.isEmpty()) "$i" else "${bill.shop}|${bill.date}|$paid"
+            bills[key] = bills[key]?.let { a ->
+                a.copy(total = a.total + bill.total, gift = a.gift + bill.gift, items = (a.items + bill.items).take(100),
+                    tender = if (a.tender == bill.tender) a.tender else "")
+            } ?: bill
+        }
+        if (!sure || bills.isEmpty()) {
+            val whole = read(page, today)
+            if (bills.isEmpty() || FileKind.proved(whole)) return listOf(whole)
+        }
+        return bills.values.toList()
+    }
+
     fun read(page: List<Row>, today: LocalDate = LocalDate.now()): BillDraft {
         require(page.isNotEmpty()) { "No text found. This PDF may be a scan: take a photo of the bill instead." }
         val rows = page.map { it.copy(words = PdfWords.joined(it.words)) }
@@ -275,6 +327,8 @@ object Invoice {
         var table = false
         var finished = false
         for ((i, row) in rows.withIndex()) {
+            // A page that prints the headings again starts with its own letterhead, not more of the last item.
+            if (table && row.page != rows[i - 1].page && rows.any { it.page == row.page && heads(it).isNotEmpty() }) table = false
             val found = heads(row)
             if (found.isNotEmpty() && !finished) { heads = found; table = true; inTable += i; continue }
             val money = row.words.mapNotNull(PdfWords::money)
@@ -332,8 +386,9 @@ object Invoice {
     }
 
     /** Settles which column holds what was paid: the one that adds up, once delivery and money off are counted. */
-    private fun priced(lines: List<Line>, extras: LongArray, total: Long): List<BillItem> {
+    private fun priced(lines: List<Line>, printed: LongArray, total: Long): List<BillItem> {
         if (lines.isEmpty()) return emptyList()
+        val extras = if (printed[0] == printed[1]) LongArray(2) else printed // free delivery, printed as a charge and its refund
         // Each line's amount, counting columns from the right.
         fun column(fromRight: Int) = lines.map { it.money[maxOf(0, it.money.size - 1 - fromRight)].pence }
         var best: List<Long>? = null
@@ -406,12 +461,18 @@ object Invoice {
 
     private fun text(words: List<Word>) = words.joinToString(" ") { it.text }
 
+    /** Order numbers only Amazon writes this way: its order page may name nothing but the sellers. */
+    private val AMAZON_ORDER = Regex("(?i)\\border\\b.{0,20}?(?<![\\w-])(\\d{3}|D\\d\\d)\\s?-\\s?\\d{7}\\s?-\\s?\\d{7}(?![\\w-])")
+
     private fun shop(rows: List<Row>, inTable: Set<Int>): String {
+        if (rows.any { AMAZON_ORDER.containsMatchIn(it.text) }) return "Amazon"
         // "Boots, size 9" inside the table is not the shop.
         val outside = rows.filterIndexed { i, _ -> i !in inTable }.joinToString("\n") { it.text }
         Bills.shop(outside).takeIf { it.isNotEmpty() }?.let { return it }
-        rows.firstNotNullOfOrNull { SELLER.find(it.text) }?.let { return company(it.groupValues[1]) }
-        rows.flatMap(::cells).map(::text).firstOrNull { COMPANY.matches(it) && !BILL_TO.matches(it) }?.let { return company(it) }
+        val sellers = rows.mapNotNull { SELLER.find(it.text) }.map { company(it.groupValues[1]) }.distinct()
+        if (sellers.size == 1) return sellers[0]
+        // Several sellers on one bill sell through a shop, and none of them is it.
+        if (sellers.isEmpty()) rows.flatMap(::cells).map(::text).firstOrNull { COMPANY.matches(it) && !BILL_TO.matches(it) }?.let { return company(it) }
         val sites = SITE.findAll(outside).map { it.groupValues[1].lowercase() }.filter { !NOT_A_SHOP.matches(it) }.groupingBy { it }.eachCount()
         return sites.maxByOrNull { it.value }?.key?.replaceFirstChar { it.uppercase() } ?: ""
     }

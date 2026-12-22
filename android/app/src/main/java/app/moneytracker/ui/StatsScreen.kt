@@ -44,7 +44,7 @@ private enum class StatsTab(val label: String) { STATS("Spending"), BUDGET("Budg
 fun StatsScreen(
     entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
     onSetBudget: (String, Long) -> Unit, gifts: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
-    openings: List<app.moneytracker.core.Opening> = emptyList(), parents: Map<String, String> = emptyMap(),
+    openings: List<app.moneytracker.core.Opening> = emptyList(), parents: Map<String, String> = emptyMap(), shown: List<Entry> = entries,
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
     var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
@@ -101,7 +101,7 @@ fun StatsScreen(
         }
         Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
             when (tab) {
-                StatsTab.STATS -> Breakdown(head, foot, inMonth, ym, onOpen, available = brought + totals.income, parents = parents)
+                StatsTab.STATS -> Breakdown(head, foot, remember(shown, month) { Ledger.within(shown, ym.atDay(1), ym.atEndOfMonth()) }, ym, onOpen, available = brought + totals.income, parents = parents)
                 StatsTab.BUDGET -> Budgets(head, foot, entries, ym, budgets, categories, onSetBudget, parents)
                 StatsTab.GIFTS -> {}
             }
@@ -174,7 +174,7 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
                             Column(Modifier.weight(1f)) {
                                 Text(e.description, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(e.account, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                                Text(e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                             }
                             // A refund in the category shows as money back.
                             Text(Money.format(e.pence, sign = true), color = if (e.pence > 0) Palette.Green else Palette.Text,

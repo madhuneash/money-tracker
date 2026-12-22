@@ -66,7 +66,107 @@ public final class Invoice {
 
     private Invoice() {}
 
-    /** A PDF as uploaded. One that is only a picture (a scan) is drawn and read like a photo. */
+    private static final Pattern INVOICE_NUMBER = Pattern.compile("(?i)\\b(?:invoice|bill|receipt)\\s*(?:#|no\\b\\.?|number|id)\\s*[:.#]?\\s*((?=\\S*\\d)[A-Z0-9][\\w/-]{3,})");
+    private static final Pattern ORDER_NUMBER = Pattern.compile("(?i)\\border\\s*(?:#|no\\b\\.?|number|id)\\s*[:.#]?\\s*((?=\\S*\\d)[A-Z0-9][\\w/-]{3,})");
+    private static final Pattern PAYMENT = Pattern.compile("(?i)\\bpayment ref\\w*\\.?\\s*(?:id|no\\b\\.?|number|#)?\\s*[:.#]?\\s*((?=\\S*\\d)[\\w-]{6,})");
+    private static final Pattern FIRST_PAGE = Pattern.compile("(?i)\\bpage\\s*1\\s*(?:of|/)\\s*\\d+\\b");
+
+    private static String number(List<Row> rows, Pattern kind) {
+        for (Row r : rows) {
+            Matcher m = kind.matcher(r.text());
+            if (m.find()) return m.group(1).toUpperCase(Locale.UK);
+        }
+        return "";
+    }
+
+    /**
+     * Every bill in a file, which may hold several, each starting on a page of its own. Bills paid together (the
+     * same payment reference or, where none is printed, the same order) are one, as they are to the bank; a second
+     * copy of a bill is left out.
+     */
+    public static List<Map<String, Object>> bills(List<Row> page, LocalDate today) {
+        List<List<Row>> sheets = new ArrayList<>();
+        for (Row r : page) {
+            if (sheets.isEmpty() || sheets.getLast().getLast().page() != r.page()) sheets.add(new ArrayList<>());
+            sheets.getLast().add(r);
+        }
+        if (sheets.size() < 2 || sheets.size() > 60) return List.of(read(page, today));
+        List<List<Row>> parts = sheets;
+        if (!sheets.stream().allMatch(s -> proved(read(s, today)))) {
+            // A page belongs to the bill before it unless it says it is a first page or has another number.
+            parts = new ArrayList<>();
+            String current = "";
+            for (List<Row> sheet : sheets) {
+                String number = number(sheet, INVOICE_NUMBER);
+                boolean other = !number.isEmpty() && !current.isEmpty() && !number.equals(current);
+                if (parts.isEmpty() || other || sheet.stream().anyMatch(r -> FIRST_PAGE.matcher(r.text()).find())) {
+                    parts.add(new ArrayList<>());
+                    current = "";
+                }
+                parts.getLast().addAll(sheet);
+                if (!number.isEmpty()) current = number;
+            }
+        }
+        if (parts.size() == 1) return List.of(read(page, today));
+        Map<String, Map<String, Object>> bills = new java.util.LinkedHashMap<>();
+        Set<String> seen = new HashSet<>();
+        boolean sure = true;
+        for (int i = 0; i < parts.size(); i++) {
+            Map<String, Object> bill = read(parts.get(i), today);
+            if ((Long) bill.get("total") == 0 && ((List<?>) bill.get("items")).isEmpty()) continue; // terms, or a blank back
+            if (!seen.add(number(parts.get(i), INVOICE_NUMBER) + bill)) continue;
+            sure &= proved(bill);
+            String paid = number(parts.get(i), PAYMENT), order = number(parts.get(i), ORDER_NUMBER);
+            String key = paid.isEmpty() && order.isEmpty() ? "" + i : bill.get("shop") + "|" + bill.get("date") + "|" + (paid.isEmpty() ? order : paid);
+            bills.merge(key, bill, Invoice::together);
+        }
+        if (!sure || bills.isEmpty()) {
+            Map<String, Object> whole = read(page, today);
+            if (bills.isEmpty() || proved(whole)) return List.of(whole);
+        }
+        return List.copyOf(bills.values());
+    }
+
+    private static Map<String, Object> together(Map<String, Object> a, Map<String, Object> b) {
+        Map<String, Object> both = new java.util.LinkedHashMap<>(a);
+        for (String sum : List.of("total", "gift")) both.put(sum, (Long) a.get(sum) + (Long) b.get(sum));
+        List<Object> items = new ArrayList<>((List<?>) a.get("items"));
+        items.addAll((List<?>) b.get("items"));
+        both.put("items", items.stream().limit(100).toList());
+        if (!a.get("tender").equals(b.get("tender"))) both.put("tender", "");
+        return both;
+    }
+
+    /** Its products add up to its total. */
+    private static boolean proved(Map<String, Object> bill) {
+        List<?> items = (List<?>) bill.get("items");
+        return !"".equals(bill.get("date")) && (Long) bill.get("total") > 0 && !items.isEmpty()
+                && bill.get("total").equals(items.stream().mapToLong(i -> (Long) ((Map<?, ?>) i).get("pence")).sum());
+    }
+
+    /** Every bill in a PDF as uploaded. */
+    public static List<Map<String, Object>> readAll(byte[] pdf, String password) throws java.io.IOException {
+        List<Row> rows = PdfWords.read(pdf, password);
+        if (!rows.isEmpty()) return bills(rows, LocalDate.now());
+        // A scan of several bills: each page read on its own, and taken only if every bill adds up.
+        try (var document = org.apache.pdfbox.Loader.loadPDF(pdf, password)) {
+            int pages = document.getNumberOfPages();
+            if (pages > 1 && pages <= 10) {
+                var renderer = new org.apache.pdfbox.rendering.PDFRenderer(document);
+                for (int i = 0; i < pages; i++) {
+                    var box = document.getPage(i).getCropBox();
+                    var png = new java.io.ByteArrayOutputStream();
+                    javax.imageio.ImageIO.write(renderer.renderImage(i, Math.min(1600 / Math.max(1, box.getWidth()), 2900 / Math.max(1, box.getHeight()))), "png", png);
+                    for (Row r : PdfWords.placed(Screenshot.reading(png.toByteArray()).words())) rows.add(new Row(i + 1, r.y(), r.words()));
+                }
+                List<Map<String, Object>> bills = rows.isEmpty() ? List.of() : bills(rows, LocalDate.now());
+                if (!bills.isEmpty() && bills.stream().allMatch(Invoice::proved)) return bills;
+            }
+        }
+        return List.of(read(pdf, password));
+    }
+
+    /** A PDF of one bill. One that is only a picture (a scan) is drawn and read like a photo. */
     public static Map<String, Object> read(byte[] pdf, String password) throws java.io.IOException {
         List<Row> rows = PdfWords.read(pdf, password);
         if (!rows.isEmpty()) return read(rows, LocalDate.now());
@@ -349,6 +449,9 @@ public final class Invoice {
         boolean table = false, finished = false;
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
+            // A page that prints the headings again starts with its own letterhead, not more of the last item.
+            if (table && row.page() != rows.get(i - 1).page()
+                    && rows.stream().anyMatch(r -> r.page() == row.page() && !heads(r).isEmpty())) table = false;
             List<Head> found = heads(row);
             if (!found.isEmpty() && !finished) {
                 heads = found;
@@ -433,6 +536,7 @@ public final class Invoice {
     /** Settles which column holds what was paid: the one that adds up, once delivery and money off are counted. */
     private static List<Bill.Item> priced(List<Line> lines, long[] extras, long total) {
         if (lines.isEmpty()) return List.of();
+        if (extras[0] == extras[1]) extras = new long[2]; // free delivery, printed as a charge and its refund
         int columns = lines.stream().mapToInt(l -> l.money.size()).max().orElse(0);
         long[] best = null;
         long delivery = 0, off = 0;
@@ -519,17 +623,24 @@ public final class Invoice {
         return String.join(" ", words.stream().map(Word::text).toList());
     }
 
+    /** Order numbers only Amazon writes this way: its order page may name nothing but the sellers. */
+    private static final Pattern AMAZON_ORDER = Pattern.compile("(?i)\\border\\b.{0,20}?(?<![\\w-])(\\d{3}|D\\d\\d)\\s?-\\s?\\d{7}\\s?-\\s?\\d{7}(?![\\w-])");
+
     private static String shop(List<Row> rows, Set<Integer> inTable) {
+        for (Row row : rows) if (AMAZON_ORDER.matcher(row.text()).find()) return "Amazon";
         StringBuilder outside = new StringBuilder();
         // "Boots, size 9" inside the table is not the shop.
         for (int i = 0; i < rows.size(); i++) if (!inTable.contains(i)) outside.append(rows.get(i).text()).append('\n');
         String known = (String) Screenshot.details(outside.toString()).get("shop");
         if (!known.isEmpty()) return known;
+        Set<String> sellers = new java.util.LinkedHashSet<>();
         for (Row row : rows) {
             Matcher m = SELLER.matcher(row.text());
-            if (m.find()) return company(m.group(1));
+            if (m.find()) sellers.add(company(m.group(1)));
         }
-        for (Row row : rows)
+        if (sellers.size() == 1) return sellers.iterator().next();
+        // Several sellers on one bill sell through a shop, and none of them is it.
+        if (sellers.isEmpty()) for (Row row : rows)
             for (List<Word> cell : cells(row))
                 if (COMPANY.matcher(text(cell)).matches() && !text(cell).matches("(?i).*\\b(bill(ed)?|ship|deliver(ed)?) to\\b.*")) return company(text(cell));
         String site = AnyStatement.site(outside.toString());

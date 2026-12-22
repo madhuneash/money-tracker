@@ -109,7 +109,7 @@ class Importer(private val context: Context) {
             if (!isPdf(pdf)) return FileKind.UNSURE
             val text = text(pdf, markPaidIn = false, password)
             // Only a picture: statements are not read from pictures, so it is a bill or nothing known.
-            if (text.isBlank()) return FileKind.of(false, FileKind.proved(BillReader(context).readPdf(uri, password)))
+            if (text.isBlank()) return FileKind.of(false, BillReader(context).readPdf(uri, password).all(FileKind::proved))
             return FileKind.ofPdf(text, { text(pdf, markPaidIn = true, password) }, { PdfRows.read(context, pdf, password) })
         } finally {
             pdf.fill(0)

@@ -320,9 +320,13 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 Spacer(Modifier.width(12.dp))
                 Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence)
+            entry.gift?.let { g ->
+                Text("${Money.format(g.value)} by gift card + ${Money.format(-entry.pence - g.cost)} ${if (entry.account == app.moneytracker.data.Repository.AWAITING) "awaiting its statement" else "by ${entry.account}"}",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence + (entry.gift?.let { it.value - it.cost } ?: 0))
             // Only this payment: others to the same person or shop stay as they are.
-            if (entry.pence < 0 && entry.account != app.moneytracker.core.GiftCards.ACCOUNT) {
+            if (entry.pence < 0 && entry.gift == null && entry.account != app.moneytracker.core.GiftCards.ACCOUNT) {
                 val gift = entry.category == Categories.GIFT_CARDS
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp).clickable { onGift(!gift) }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

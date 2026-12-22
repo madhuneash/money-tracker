@@ -146,3 +146,109 @@ United Kingdom                                              Total:              
         Example Toaster
         Sold by: Amazon.co.uk
         £30.00
+== Order summary page that names only its sellers, part paid by gift card
+shop Amazon | date 2026-03-01 | total 3000 | gift 1000 | 1 x Example Rucksack 1800 | 1 x Example Torch 1200
+Order Summary
+Order placed 1 March 2026          Order No. 000-0000000-0000002
+Dispatch to                 Payment method                  Order Summary
+A PERSON                    Gift Card                       Item(s) Subtotal:            £30.00
+MADEUP ROAD                 Mastercard 0000                 Postage & Packing:            £0.00
+EXAMPLETOWN                                                 Total:                       £30.00
+United Kingdom                                              Gift Card Amount:           -£10.00
+                                                            Grand Total:                 £20.00
+        Example Rucksack
+        Sold by: Madeup Shop
+        £18.00
+        Example Torch
+        Sold by: Other Direct
+        £12.00
+== Two invoices of one order in one file, paid together
+shop Amazon | date 2026-03-01 | total 3600 | 1 x Example Camera Strap 2400 | 1 x Example Rain Jacket 1200
+Invoice
+A PERSON                                       Payment reference ID Abc0000001
+1 MADEUP ROAD                                  Sold by Madeup One Ltd
+EXAMPLETOWN                                    Invoice date / Delivery date   03.03.2026
+                                               Invoice #                      EX0000001
+                                               Total payable                  £24.00
+Order date          01.03.2026
+Order #             000-0000000-0000001
+Description                          Qty    Unit price     VAT rate    Unit price     Item subtotal
+                                            (excl. VAT)                (incl. VAT)    (incl. VAT)
+Example Camera Strap                 1      £20.00         20%         £24.00         £24.00
+Shipping Charges                            £1.00                      £1.20          £1.20
+Promotions                                  -£1.00                     -£1.20         -£1.20
+                                            Invoice total                             £24.00
+Page 1 of 1
+Invoice
+A PERSON                                       Payment reference ID Abc0000001
+1 MADEUP ROAD                                  Sold by Madeup Two Ltd
+EXAMPLETOWN                                    Invoice date / Delivery date   03.03.2026
+                                               Invoice #                      EX0000002
+                                               Total payable                  £12.00
+Order date          01.03.2026
+Order #             000-0000000-0000001
+Description                          Qty    Unit price     VAT rate    Unit price     Item subtotal
+                                            (excl. VAT)                (incl. VAT)    (incl. VAT)
+Example Rain Jacket                  1      £10.00         20%         £12.00         £12.00
+Shipping Charges                            £1.00                      £1.20          £1.20
+Promotions                                  -£1.00                     -£1.20         -£1.20
+                                            Invoice total                             £12.00
+Page 1 of 1
+== Two invoices of one order paid separately, and a copy of the second
+shop Amazon | date 2026-03-01 | total 2400 | 1 x Example Camera Strap 2400 || shop Amazon | date 2026-03-01 | total 1200 | 1 x Example Rain Jacket 1200
+Invoice
+A PERSON                                       Payment reference ID Abc0000001
+1 MADEUP ROAD                                  Sold by Madeup One Ltd
+EXAMPLETOWN                                    Invoice date / Delivery date   03.03.2026
+                                               Invoice #                      EX0000001
+                                               Total payable                  £24.00
+Order date          01.03.2026
+Order #             000-0000000-0000001
+Description                          Qty    Unit price     VAT rate    Unit price     Item subtotal
+                                            (excl. VAT)                (incl. VAT)    (incl. VAT)
+Example Camera Strap                 1      £20.00         20%         £24.00         £24.00
+Shipping Charges                            £1.00                      £1.20          £1.20
+Promotions                                  -£1.00                     -£1.20         -£1.20
+                                            Invoice total                             £24.00
+Page 1 of 1
+Invoice
+A PERSON                                       Payment reference ID Abc0000002
+1 MADEUP ROAD                                  Sold by Madeup Two Ltd
+EXAMPLETOWN                                    Invoice date / Delivery date   03.03.2026
+                                               Invoice #                      EX0000002
+                                               Total payable                  £12.00
+Order date          01.03.2026
+Order #             000-0000000-0000001
+Description                          Qty    Unit price     VAT rate    Unit price     Item subtotal
+                                            (excl. VAT)                (incl. VAT)    (incl. VAT)
+Example Rain Jacket                  1      £10.00         20%         £12.00         £12.00
+Shipping Charges                            £1.00                      £1.20          £1.20
+Promotions                                  -£1.00                     -£1.20         -£1.20
+                                            Invoice total                             £12.00
+Page 1 of 1
+Invoice
+A PERSON                                       Payment reference ID Abc0000002
+1 MADEUP ROAD                                  Sold by Madeup Two Ltd
+EXAMPLETOWN                                    Invoice date / Delivery date   03.03.2026
+                                               Invoice #                      EX0000002
+                                               Total payable                  £12.00
+Order date          01.03.2026
+Order #             000-0000000-0000001
+Description                          Qty    Unit price     VAT rate    Unit price     Item subtotal
+                                            (excl. VAT)                (incl. VAT)    (incl. VAT)
+Example Rain Jacket                  1      £10.00         20%         £12.00         £12.00
+Shipping Charges                            £1.00                      £1.20          £1.20
+Promotions                                  -£1.00                     -£1.20         -£1.20
+                                            Invoice total                             £12.00
+Page 1 of 1
+== One invoice over two pages
+shop Madeup Tools | date 2026-04-07 | total 4500 | 1 x Example Hammer 1500 | 2 x Example Saw 3000
+Madeup Tools Ltd
+Invoice No: MT-1001            Invoice date: 7 April 2026          Page 1 of 2
+Description                    Qty       Unit price       Amount
+Example Hammer                 1         £15.00           £15.00
+Madeup Tools Ltd
+Invoice No: MT-1001            Invoice date: 7 April 2026          Page 2 of 2
+Description                    Qty       Unit price       Amount
+Example Saw                    2         £15.00           £30.00
+                                         Total due        £45.00

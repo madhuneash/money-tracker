@@ -1553,12 +1553,15 @@ $('readBill').onclick = async () => {
   out.replaceChildren();
   const progress = el('p', '', 'muted'), done = el('ul'), check = el('div');
   out.append(progress, done, check);
+  let read = 0;
   for (const [i, file] of files.entries()) {
     progress.textContent = `Reading ${i + 1} of ${files.length}…`;
     try {
-      const bill = file.type === 'application/pdf'
+      const first = file.type === 'application/pdf'
         ? await readPdfBill(file)
         : await call('/api/bill/photo', { method: 'POST', body: await shrink(file) });
+      for (const bill of [first, ...(first.more || [])]) { // one PDF can hold several bills
+      read++;
       const title = [file.name, bill.shop, bill.date, bill.total ? money(bill.total) : ''].filter(Boolean).join(' · ');
       if (bill.status === 'review') {
         const box = el('details'), editor = el('div');
@@ -1566,9 +1569,10 @@ $('readBill').onclick = async () => {
         check.append(box);
         showBill(bill, editor);
       } else done.append(el('li', title + ' — ' + bill.note, bill.status === 'saved' ? 'good' : 'muted'));
+      }
     } catch (e) { done.append(el('li', file.name + ': ' + (e.message || 'could not be opened'), 'over')); }
   }
-  progress.textContent = `Read ${files.length} bills. ${check.children.length} to check.`;
+  progress.textContent = `Read ${read} ${read === 1 ? 'bill' : 'bills'}. ${check.children.length} to check.`;
   $('bill').value = '';
   $('readBill').disabled = false;
   await load().catch(fail);
@@ -1870,8 +1874,22 @@ function renderUnmatched(bills) {
   }));
 }
 
+// A bill paid part by gift card is one payment: its gift card part goes into the row of the other part.
+function joinParts(d) {
+  const byId = new Map(d.transactions.map(t => [t.id, t])), gone = new Set();
+  for (const [id, part] of Object.entries(d.giftParts || {})) {
+    const main = byId.get(id);
+    if (!main || !byId.has(part.id)) continue;
+    main.gift = { ...part, rest: main.pence };
+    main.pence -= part.cost;
+    gone.add(part.id);
+  }
+  d.transactions = d.transactions.filter(t => !gone.has(t.id));
+}
+
 async function load(month = $('month').value) {
   const d = await call('/api/summary?month=' + encodeURIComponent(month || ''));
+  joinParts(d);
   const monthName = m => new Date(m + '-01T12:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   $('month').replaceChildren(...(d.months.length ? d.months : [d.month])
     .map(m => new Option(monthName(m), m, false, m === d.month)));
@@ -2079,9 +2097,9 @@ function renderTransactions() {
   const d = latest;
   if (!d) return;
   const words = $('txnSearch').value.trim().toLowerCase(), category = $('txnCategory').value, account = $('txnAccount').value;
-  const list = d.transactions.filter(t => (!category || t.category === category) && (!account || t.account === account)
+  const list = d.transactions.filter(t => (!category || t.category === category) && (!account || t.account === account || (t.gift && account === 'Gift card'))
     && ofKind(t)
-    && (!words || (t.description + ' ' + t.account + ' ' + t.category).toLowerCase().includes(words)));
+    && (!words || (t.description + ' ' + t.account + ' ' + t.category + (t.gift ? ' gift card' : '')).toLowerCase().includes(words)));
   const out = list.filter(t => t.pence < 0).reduce((s, t) => s - t.pence, 0), into = list.filter(t => t.pence > 0).reduce((s, t) => s + t.pence, 0);
   $('txnSummary').textContent = `${list.length} of ${d.transactions.length} payments · ${money(out)} out · ${money(into)} in`;
   $('transactions').replaceChildren();
@@ -2123,6 +2141,8 @@ function renderTransactions() {
     const what = el('div', t.description);
     const how = t.manual ? 'set by you' : t.matched ? 'matched transfer' : 'predicted';
     what.append(el('div', t.date + ' · ' + t.account + ' · ' + how, 'muted'));
+    if (t.gift) what.append(el('div', money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
+      + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement' : ' by ' + t.account), 'muted'));
     const tick = el('input');
     tick.type = 'checkbox';
     tick.setAttribute('aria-label', 'Pick ' + t.description + ', ' + t.date);

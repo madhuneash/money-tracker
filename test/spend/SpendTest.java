@@ -1839,7 +1839,7 @@ public final class SpendTest {
         eq(90000L, cards.summary("2026-11").get("broughtForward"), "and is what November starts with");
         eq(80000L, cards.summary("2026-11").get("carriedForward"), "less November's spending");
 
-        // A bill paid part by gift card, part by bank card: two payments, and the statement replaces only one.
+        // A bill paid part by gift card, part by bank card: two amounts, and the statement replaces only one.
         Map<String, Object> part = Bill.fromText("""
                 Iceland
                 QTY DESCRIPTION AMOUNT SAVING
@@ -1870,6 +1870,11 @@ public final class SpendTest {
         eq(Map.of("HSBC debit", -600L, Store.GIFT_ACCOUNT, -400L), held.get(), "the statement replaces the bank's part only");
         eq(1000L, halves.summary("2026-10").get("total"), "counted once in all");
         eq("already", halves.saveBill(part).get("status"), "and still only once after the statement");
+        String bankPart = (String) halves.linesForPhone().stream().filter(l -> l.get("account").equals("HSBC debit")).findFirst().orElseThrow().get("id");
+        eq(400L, halves.giftParts().get(bankPart).get("value"), "listed as one payment with its gift card part");
+        halves.setCategory(bankPart, "Shopping", "");
+        eq(List.of("Shopping", "Shopping"), halves.linesForPhone().stream().map(l -> l.get("category")).toList(), "with one category");
+        joinedGiftCards();
         // Waiting without a date: the payment you choose takes the items, and the gift card part follows.
         halves.add("HSBC debit", Csv.parse("20/10/2026,BOOTS,-7.00\n", false));
         halves.saveBill(Store.map("shop", "Boots", "date", "", "total", 1250L, "tender", "card", "gift", 550L, "items",
@@ -1883,6 +1888,52 @@ public final class SpendTest {
         halves.setItems(boots, soap, false); // its items add up to more than the bank payment, and can still be corrected
 
         System.out.println("All " + checks + " checks passed.");
+    }
+
+    /** The gift card part of a bill goes on the card of exactly its value. */
+    private static void joinedGiftCards() throws Exception {
+        java.util.function.Function<String, Store> made = labels -> {
+            try {
+                Store s = new Store(Files.createTempDirectory("spend-exact").resolve("spend.db"));
+                s.add("HSBC debit", Csv.parse("01/09/2026,VOUCHERSTORE A,-20.00\n02/09/2026,VOUCHERSTORE B,-10.00\n03/09/2026,VOUCHERSTORE C,-10.00\n"
+                        + "13/10/2026,AMZN MKTPLACE,-30.00\n", false));
+                String[] names = labels.split(",");
+                for (var c : s.giftCards()) {
+                    int n = ((String) c.get("description")).charAt(13) - 'A';
+                    s.setGiftCard((String) c.get("id"), n == 0 ? 5000 : 1000, names[n]);
+                }
+                return s;
+            } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        };
+        Map<String, Object> bill = Store.map("shop", "Amazon", "date", "2026-10-12", "total", 4000L, "tender", "", "gift", 1000L,
+                "items", List.of(Store.map("name", "Lamp", "quantity", 1, "pence", 4000L)));
+        java.util.function.Function<Store, String> used = s -> s.giftCards().stream().filter(c -> !((List<?>) c.get("uses")).isEmpty())
+                .map(c -> c.get("label") + " " + c.get("date")).toList().toString();
+        for (String[] c : new String[][] {
+                {"Amazon card,Tesco card,Amazon card", "[Amazon card 2026-09-03]", "the shop's card of that value, not its larger one"},
+                {"Amazon card,Unknown shop gift card,Gift card", "[Unknown shop gift card 2026-09-02]", "a card with no shop's name, the oldest"},
+                {"Tesco card,Tesco card,Iceland card", "[]", "never another shop's"},
+                {"Amazon card,Tesco card,Tesco card", "[Amazon card 2026-09-01]", "otherwise the shop's card with enough on it"}}) {
+            Store s = made.apply(c[0]);
+            eq("saved", s.saveBill(new java.util.HashMap<>(bill)).get("status"), "matched to a payment the bank calls AMZN");
+            eq(c[1], used.apply(s), c[2]);
+            eq(1, s.giftParts().size(), "one payment");
+        }
+        // Taken off its card by hand, it stays off.
+        Store s = made.apply("Tesco card,Amazon card,Amazon card");
+        s.saveBill(new java.util.HashMap<>(bill));
+        s.undoGiftUse((String) s.giftParts().values().iterator().next().get("id"));
+        s.add("HSBC debit", Csv.parse("20/10/2026,CORNER SHOP,-1.00\n", false));
+        eq("[]", used.apply(s), "not put back on a card");
+        eq(1, s.giftParts().size(), "and still one payment");
+        // A bill read on the phone before this version: joined and put on its card when it syncs.
+        Store synced = made.apply("Tesco card,Amazon card,Tesco card");
+        String main = (String) synced.linesForPhone().stream().filter(l -> l.get("description").equals("AMZN MKTPLACE")).findFirst().orElseThrow().get("id");
+        synced.syncWithPhone(List.of(Store.map("id", "a".repeat(24), "date", "2026-10-12", "account", Store.GIFT_ACCOUNT, "description", "Amazon",
+                "pence", -1000L, "category", "Uncategorised", "manual", false, "source", "manual")), Map.of(), Map.of(), List.of(),
+                List.of(Store.map("transaction_id", main, "name", "Lamp", "quantity", 1L, "pence", 4000L, "saved", 0L)));
+        eq("a".repeat(24), synced.giftParts().get(main).get("id"), "an earlier split bill is one payment");
+        eq("[Amazon card 2026-09-02]", used.apply(synced), "on its card");
     }
 
     private interface Callable {

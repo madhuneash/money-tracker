@@ -64,7 +64,7 @@ class PdfBillOnDeviceTest {
 
     @Test fun readsAnOrderPageThatIsAPicture() {
         try {
-            val b = BillReader(context).readPdf(pdf(page, picture = true), null)
+            val b = BillReader(context).readPdf(pdf(page, picture = true), null).single()
             assertEquals("Amazon 2026-02-15 5000", "${b.shop} ${b.date} ${b.total}")
             assertEquals("Example Kettle 2000, Example Toaster 3000", b.items.joinToString { "${it.name} ${it.pence}" })
         } finally {
@@ -74,10 +74,10 @@ class PdfBillOnDeviceTest {
 
     @Test fun readsTextAndScannedBills() {
         try {
-            val b = BillReader(context).readPdf(pdf(order, picture = false), null)
+            val b = BillReader(context).readPdf(pdf(order, picture = false), null).single()
             assertEquals("Exampleshop 2026-03-09 3000", "${b.shop} ${b.date} ${b.total}")
             assertEquals("1 Desk lamp 2000, 2 Wool socks 1000", b.items.joinToString { "${it.quantity} ${it.name} ${it.pence}" })
-            val scan = BillReader(context).readPdf(pdf(order, picture = true), null)
+            val scan = BillReader(context).readPdf(pdf(order, picture = true), null).single()
             assertEquals("2026-03-09 3000", "${scan.date} ${scan.total}")
             assertEquals(2, scan.items.size)
         } finally {

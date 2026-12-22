@@ -37,7 +37,8 @@ public final class LayoutTest {
     }
 
     private static String bill(Map<String, Object> b) {
-        StringBuilder s = new StringBuilder("shop " + b.get("shop") + " | date " + b.get("date") + " | total " + b.get("total"));
+        StringBuilder s = new StringBuilder("shop " + b.get("shop") + " | date " + b.get("date") + " | total " + b.get("total")
+                + (b.get("gift").equals(0L) ? "" : " | gift " + b.get("gift")));
         for (Object o : (List<?>) b.get("items")) {
             Map<?, ?> i = (Map<?, ?>) o;
             s.append(" | ").append(i.get("quantity")).append(" x ").append(i.get("name")).append(' ').append(i.get("pence"));
@@ -244,7 +245,7 @@ public final class LayoutTest {
         for (String part : Files.readString(Path.of("test/fixtures/pdf-bills.txt")).split("(?m)^== ")) {
             if (part.isBlank()) continue;
             String[] lines = part.split("\\r?\\n", 3);
-            eq(lines[1], bill(spend.bills.Invoice.read(PdfWords.laidOut(lines[2]), TODAY)), lines[0]);
+            eq(lines[1], String.join(" || ", spend.bills.Invoice.bills(PdfWords.laidOut(lines[2]), TODAY).stream().map(LayoutTest::bill).toList()), lines[0]);
         }
         eq(true, refused(() -> spend.bills.Invoice.read(List.of(), TODAY)).startsWith("No text found"), "a scanned bill");
         // A gift card taken off before the grand total: the bill is what both came to.

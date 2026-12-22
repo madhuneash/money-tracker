@@ -409,7 +409,7 @@ class DataOnDeviceTest {
         // The laptop made both: the queue empties and its cards are taken.
         r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards).put("giftActionsDone", 2))
         assertEquals(0, r.giftActions().size)
-        // Part gift card, part bank card: two payments, and only the bank's part waits for the statement.
+        // Part gift card, part bank card: kept as two amounts, listed as one payment, and only the bank's part waits for the statement.
         val split = BillDraft("Asda", "2026-11-10", 1000, "card", listOf(BillItem("Eggs", 1, 400), BillItem("Rice", 1, 600)), 400)
         assertEquals("saved", r.saveBill(split).status)
         val parts = { r.entries().filter { it.description.contains("asda", true) }.associate { it.account to it.pence } }
@@ -417,7 +417,13 @@ class DataOnDeviceTest {
         assertEquals("already", r.saveBill(split).status)
         r.add("Monzo", Csv.parse("Date,Description,Amount\n11/11/2026,ASDA STORES,-6.00"), "statement")
         assertEquals("the bank's payment takes the card part only", mapOf("Monzo" to -600L, Repository.GIFT_ACCOUNT to -400L), parts())
-        assertEquals(2, r.itemsOf(r.entries().single { it.account == "Monzo" && it.pence == -600L }.id).size)
+        val bankPart = r.entries().single { it.account == "Monzo" && it.pence == -600L }
+        assertEquals(2, r.itemsOf(bankPart.id).size)
+        val onScreen = GiftCards.join(r.entries(), r.giftParts())
+        assertEquals("one payment for the whole bill", listOf(-1000L to "Gift card + Monzo"),
+            onScreen.filter { it.description.contains("asda", true) }.map { it.pence to it.paidWith })
+        r.setCategory(bankPart.id, "Shopping", false)
+        assertEquals("its category is for both parts", setOf("Shopping"), r.entries().filter { it.description.contains("asda", true) }.map { it.category }.toSet())
         // No date read: it waits to be checked, still knowing its gift card part, until you choose the payment.
         r.add("Monzo", Csv.parse("Date,Description,Amount\n13/11/2026,BOOTS,-7.00"), "statement")
         assertEquals("review", r.saveBill(BillDraft("Boots", "", 1250, "card", listOf(BillItem("Soap", 1, 1250)), 550)).status)

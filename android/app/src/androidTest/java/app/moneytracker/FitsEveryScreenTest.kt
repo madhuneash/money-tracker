@@ -82,6 +82,7 @@ class FitsEveryScreenTest {
     private fun check(place: String) {
         compose.waitForIdle()
         for (node in compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()) {
+            if (!node.layoutInfo.isPlaced) continue // a row the list has prepared for later: it is nowhere yet
             val words = node.config[SemanticsProperties.Text].joinToString { it.text }
             val button = node.buttonAbove()
             val money = Regex("[+-]?[£₹][\\d,.]+").matches(words)
@@ -92,7 +93,7 @@ class FitsEveryScreenTest {
             if (t.lineCount > 1) problems += "$place: \"$words\" takes ${t.lineCount} lines"
             else if (t.isLineEllipsized(0) || t.multiParagraph.intrinsics.maxIntrinsicWidth > node.size.width + 2) problems += "$place: \"$words\" is cut off"
             val root = node.root!!.semanticsOwner.rootSemanticsNode.size.width
-            if (node.positionInRoot.x < -1 || node.positionInRoot.x + node.size.width > root + 1) problems += "$place: \"$words\" runs off the side"
+            if (node.positionInRoot.x < -1 || node.positionInRoot.x + node.size.width > root + 1) problems += "$place: \"$words\" runs off the side (from ${node.positionInRoot.x.toInt()}, ${node.positionInRoot.y.toInt()}, wide ${node.size.width} of $root)"
         }
         if (pictures) tools.uiAutomation.takeScreenshot()?.let { b ->
             val dir = File(context.getExternalFilesDir(null), "fit-pictures").apply { mkdirs() }
@@ -141,6 +142,7 @@ class FitsEveryScreenTest {
             repo.add("HSBC Rewards credit card", Csv.parse("Date,Description,Amount\n$m,TESCO STORES,-1234.56\n$m,A SHOP WITH A VERY LONG NAME INDEED LTD,-19.99"), "statement")
             repo.setBudget("Groceries", 30000); repo.setBudget("Bills", 500000)
             repo.saveBill(BillDraft("Morrisons", m.toString(), 1840, "gift", listOf(BillItem("Groceries", 1, 1840))))
+            repo.saveBill(BillDraft("Bookshop", m.toString(), 134599, "", listOf(BillItem("Encyclopedia", 1, 134599)), 2500)) // part by gift card
             repo.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", org.json.JSONArray().put(
                 org.json.JSONObject().put("id", "a".repeat(24)).put("date", m.toString()).put("description", "VOUCHERSTORE").put("paid", 4000L)
                     .put("face", 5000L).put("label", "").put("assumed", false).put("uses", org.json.JSONArray()))))
@@ -164,6 +166,14 @@ class FitsEveryScreenTest {
             compose.onAllNodesWithText("NETFLIX", substring = true).onFirst().performTouchInput { longClick() }; compose.waitForIdle(); at("selecting")
             back()
             Thread.sleep(400); compose.onAllNodesWithText("NETFLIX", substring = true).onFirst().performScrollTo().performClick(); see("This is a gift card"); at("payment")
+            back()
+            Thread.sleep(400)
+            // It may be above or below what shows now; then a little lower, clear of the day's heading.
+            compose.onAllNodes(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst().let {
+                it.performScrollToNode(hasText("Bookshop")); it.performTouchInput { swipe(Offset(centerX, height * 0.4f), Offset(centerX, height * 0.4f + 120f), 400) }
+            }
+            compose.waitForIdle()
+            at("joined row"); compose.onAllNodesWithText("Bookshop").onFirst().performScrollTo().performClick(); see("by gift card +"); at("joined payment")
             back()
             press("Add a payment"); see("Amount debited"); at("add")
             for (k in "1234567.89") compose.onAllNodesWithText(k.toString()).onLast().performClick()

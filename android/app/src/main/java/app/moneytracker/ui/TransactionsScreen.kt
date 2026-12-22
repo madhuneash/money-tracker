@@ -40,7 +40,8 @@ private val DM = DateTimeFormatter.ofPattern("dd/MM", Locale.UK)
 fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: () -> Unit, itemized: Set<String> = emptySet(),
                        openings: List<app.moneytracker.core.Opening> = emptyList(),
                        onDelete: (List<String>) -> Unit = {}, onShare: (List<String>) -> Unit = {}, onAdd: () -> Unit = {},
-                       onDuplicate: (Entry) -> Unit = {}, onCategory: (Entry) -> Unit = {}, onRefresh: suspend () -> Unit = {}) {
+                       onDuplicate: (Entry) -> Unit = {}, onCategory: (Entry) -> Unit = {}, onRefresh: suspend () -> Unit = {},
+                       accounts: List<Entry> = entries) {
     var period by rememberSaveable(saver = PeriodSaver) { mutableStateOf(Period(Mode.DAY, Ledger.lastActiveDay(entries, LocalDate.now()))) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -51,7 +52,7 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     val regular = remember(entries) { Quick.regularPayees(entries) }
     val matching = remember(entries, query, filter, regular) {
         entries.filter { e ->
-            (query.isBlank() || (e.description + " " + e.category + " " + e.account + " " + e.note).contains(query, ignoreCase = true)) &&
+            (query.isBlank() || (e.description + " " + e.category + " " + e.paidWith + " " + e.note).contains(query, ignoreCase = true)) &&
                 when (filter) {
                     Filter.ALL -> true
                     Filter.DEBITS -> e.pence < 0
@@ -102,7 +103,7 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                 { period = period.copy(mode = it) })
             // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
             val balanceDay = minOf(period.to, maxOf(LocalDate.now(), entries.maxOfOrNull { it.date } ?: LocalDate.now()))
-            val balance = remember(entries, openings, balanceDay) { Ledger.balanceAt(entries, balanceDay, openings) }
+            val balance = remember(accounts, openings, balanceDay) { Ledger.balanceAt(accounts, balanceDay, openings) }
             SummaryStrip(Ledger.totals(inPeriod), balance)
         }
         FilterRow(filter) { filter = it }

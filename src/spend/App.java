@@ -345,11 +345,16 @@ public final class App {
             // Either the pasted words of a receipt, or a PDF of one.
             boolean pdf = bytes.length > 4 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F';
             String password = x.getRequestHeaders().getFirst("X-Pdf-Password");
-            Map<String, Object> bill = readable(pdf ? Invoice.read(bytes,
-                    password == null ? "" : URLDecoder.decode(password, StandardCharsets.UTF_8)) : Bill.fromText(body));
-            bill.putAll(store.saveBill(bill));
-            bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total") - BillMatch.gift(bill)));
-            send(x, 200, "application/json", Json.write(bill));
+            // A PDF may hold several bills: the first, with the others under "more".
+            List<Map<String, Object>> bills = new ArrayList<>();
+            for (var read : pdf ? Invoice.readAll(bytes, password == null ? "" : URLDecoder.decode(password, StandardCharsets.UTF_8)) : List.of(Bill.fromText(body)))
+                bills.add(readable(new LinkedHashMap<>(read)));
+            for (var bill : bills) {
+                bill.putAll(store.saveBill(bill));
+                bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total") - BillMatch.gift(bill)));
+            }
+            if (bills.size() > 1) bills.get(0).put("more", List.copyOf(bills.subList(1, bills.size())));
+            send(x, 200, "application/json", Json.write(bills.get(0)));
             return;
         }
         switch (path) {

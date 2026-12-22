@@ -13,12 +13,12 @@ class InvoiceTest {
     @Test fun samplesReadAsOnTheLaptop() {
         val file = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "test/fixtures/pdf-bills.txt") }.first { it.exists() }
         val parts = file.readText().split(Regex("(?m)^== ")).filter { it.isNotBlank() }
-        assertEquals(10, parts.size)
+        assertEquals(14, parts.size)
         for (part in parts) {
             val (name, expected, page) = part.split(Regex("\\r?\\n"), 3)
-            val b = Invoice.read(PdfWords.laidOut(page), LocalDate.of(2026, 12, 20))
-            assertEquals(name, expected, "shop ${b.shop} | date ${b.date} | total ${b.total}" +
-                b.items.joinToString("") { " | ${it.quantity} x ${it.name} ${it.pence}" })
+            assertEquals(name, expected, Invoice.bills(PdfWords.laidOut(page), LocalDate.of(2026, 12, 20)).joinToString(" || ") { b ->
+                "shop ${b.shop} | date ${b.date} | total ${b.total}" + (if (b.gift > 0) " | gift ${b.gift}" else "") +
+                    b.items.joinToString("") { " | ${it.quantity} x ${it.name} ${it.pence}" } })
         }
     }
 
