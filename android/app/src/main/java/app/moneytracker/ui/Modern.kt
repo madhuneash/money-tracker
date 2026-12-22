@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -339,8 +341,10 @@ fun SwipeRow(key: Any, startAction: SwipeAction?, endAction: SwipeAction?, conte
             Column(Modifier.align(if (offset.value > 0) Alignment.CenterStart else Alignment.CenterEnd).width(shown).fillMaxHeight()
                 .padding(4.dp).clip(MaterialTheme.shapes.medium).background(action.color).clickable { act(action) },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(action.icon, null, tint = Color.White)
-                Text(action.label, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                // Dark words on a pale button (light theme), white on a deep one.
+                val on = if (action.color.compositeOver(MaterialTheme.colorScheme.background).luminance() > 0.4f) Color(0xFF0B132B) else Color.White
+                Icon(action.icon, null, tint = on)
+                Text(action.label, color = on, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
             }
         }
         Box(Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }) {

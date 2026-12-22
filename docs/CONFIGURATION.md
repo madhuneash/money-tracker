@@ -93,7 +93,7 @@ To use money sent abroad for another country, change the category name and the s
 (`remitly|western union|...`) in both apps. Search the code for the old name to find every place. If
 your database already has payments in the old category, rename it in the dashboard first.
 
-**Gift card shops** are the `Gift cards` rule in `Categories`. PerksAtWork's special handling (full
+**Gift card shops** are the `Gift cards` rule in `Categories`, on the laptop and the phone (add a shop to `GIFT_SHOPS` there too, so it can have a rule of its own). PerksAtWork's special handling (full
 price, points cards, purchase history screenshots) is in `Store.java` (`isPerks`) and `Extras.java`.
 
 ### Adding another bank

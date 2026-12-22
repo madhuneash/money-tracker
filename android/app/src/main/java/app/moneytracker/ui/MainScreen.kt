@@ -370,7 +370,12 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             items = remember(e.id, session.itemized) { session.repo?.itemsOf(e.id).orEmpty() },
             onRemoveItems = { session.repo?.editItems(e.id, emptyList()); session.reload(); open = null; toast("Items removed.") },
             onSaveItems = { list -> session.repo?.editItems(e.id, list); session.reload(); open = null; toast("Items saved.") },
-            parents = session.parents, onNewCategory = newCategory)
+            parents = session.parents, onNewCategory = newCategory,
+            onGift = { gift ->
+                runCatching { session.repo!!.markGift(e.id, gift) }
+                    .onSuccess { c -> session.reload(); open = null; toast(if (gift) "Marked as a gift card." else "Not a gift card. Saved as $c.") }
+                    .onFailure { toast(it.message ?: "Could not save.") }
+            })
     }
 
     checking?.let { bill ->

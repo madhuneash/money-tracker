@@ -1285,6 +1285,15 @@ function renderGifts(d) {
       details.append(remove);
     }
 
+    // Points cards are not payments; the others can go back to being an ordinary one.
+    if (!c.points) {
+      const normal = el('button', 'Not a gift card');
+      normal.disabled = c.uses.length > 0;
+      normal.title = c.uses.length ? 'Undo its purchases first' : 'Make it a normal payment';
+      normal.onclick = () => gift('/api/giftcard/mark', { id: c.id, gift: false });
+      details.append(normal);
+    }
+
     const uses = el('table');
     for (const u of c.uses) {
       const undo = el('button', 'Undo');
@@ -1338,8 +1347,14 @@ function renderUnlinked(d) {
     const link = el('button', 'Link to card');
     link.disabled = !fit.length;
     link.onclick = () => gift('/api/giftcard/link', { payment: p.id, card: pick.value });
+    const other = el('div', undefined, 'row');
+    for (const [name, how] of [['Paid by bank card', 'card'], ['Paid in cash', 'cash']]) {
+      const b = el('button', name);
+      b.onclick = () => gift('/api/giftcard/paid', { id: p.id, how });
+      other.append(b);
+    }
     row(table, [p.date, p.shop + ' · ' + p.category, num(money(p.value)),
-      fit.length ? pick : el('span', 'No card with ' + money(p.value) + ' left yet', 'muted'), link]);
+      fit.length ? pick : el('span', 'No card with ' + money(p.value) + ' left yet', 'muted'), link, other]);
   }
 }
 

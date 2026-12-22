@@ -333,6 +333,57 @@ class DataOnDeviceTest {
         assertEquals(0, r.pendingBills().size)
     }
 
+    /** One gift card bought from a friend must not turn the friend's tickets and dinners into gift cards. */
+    @Test fun aGiftCardFromAFriendIsOnePayment() {
+        val r = open()
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n01/11/2026,ALEX EXAMPLE card,-40.00\n02/11/2026,ALEX EXAMPLE train,-25.00\n" +
+            "03/11/2026,ALEX EXAMPLE dinner,-15.00\n04/11/2026,VOUCHERSTORE,-8.00"), "statement")
+        fun of(word: String) = r.entries().single { it.description.contains(word) }
+        // Even with "move similar payments" on, which is how it used to spread.
+        assertEquals("", r.setCategory(of("card").id, "Gift cards", similar = true).keyword)
+        assertEquals("Gift cards", of("card").category)
+        assertEquals("Uncategorised", of("train").category)
+        assertEquals("a gift card shop is still filed by itself", "Gift cards", of("VOUCHERSTORE").category)
+        // Moving the rest somewhere else leaves the marked one alone.
+        r.setCategory(of("train").id, "Transport", similar = true)
+        assertEquals(listOf("Gift cards", "Transport", "Transport"), listOf("card", "train", "dinner").map { of(it).category })
+        // A rule saved by an earlier version, here or on the laptop, is dropped and its payments go back.
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("rules", org.json.JSONArray()
+            .put(org.json.JSONObject().put("keyword", "alex example dinner").put("category", "Gift cards"))))
+        assertEquals("Transport", of("dinner").category)
+        assertTrue(r.rules().values.none { it == "Gift cards" })
+        // The switch, both ways, for one payment; each is sent to the laptop as a change of its own.
+        val sent = r.giftActions().size
+        assertEquals("Gift cards", r.markGift(of("dinner").id, true))
+        assertEquals("Transport", r.markGift(of("dinner").id, false))
+        assertEquals("Uncategorised", r.markGift(of("VOUCHERSTORE").id, false))
+        assertEquals("Uncategorised", of("VOUCHERSTORE").category)
+        assertEquals("Gift cards", of("card").category)
+        assertEquals(listOf("Gift cards", "Transport", "Uncategorised"), r.giftActions().drop(sent).map { it.label })
+        // A card with purchases on it cannot be switched off under them.
+        val used = org.json.JSONArray().put(org.json.JSONObject().put("id", of("card").id).put("date", "2026-11-01").put("description", "ALEX EXAMPLE card")
+            .put("paid", 4000L).put("face", 5000L).put("label", "").put("assumed", true).put("uses", org.json.JSONArray().put(org.json.JSONObject()
+                .put("id", "d".repeat(24)).put("date", "2026-11-05").put("shop", "Argos").put("value", 1000L).put("cost", 800L).put("unlink", false))))
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", used).put("giftActionsDone", r.giftActions().size))
+        assertTrue(runCatching { r.markGift(of("card").id, false) }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals("Gift cards", of("card").category)
+
+        // A bill misread as paid by gift card: cash is final; a bank card takes the bank's payment, here already.
+        r.saveBill(BillDraft("Iceland", "2026-11-09", 300, "gift", listOf(BillItem("Peas", 1, 300))))
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n09/11/2026,ICELAND FOODS,-3.00"), "statement")
+        r.saveBill(BillDraft("Tesco", "2026-11-10", 700, "gift", listOf(BillItem("Rice", 1, 700))))
+        r.saveBill(BillDraft("Lidl", "2026-11-11", 900, "gift", listOf(BillItem("Tea", 1, 900))))
+        r.notByGiftCard(r.entries().single { it.description == "Iceland" }.id, cash = false)
+        assertEquals("counted once", listOf(-300L), r.entries().filter { it.description.contains("iceland", true) }.map { it.pence })
+        r.notByGiftCard(r.entries().single { it.description == "Tesco" }.id, cash = true)
+        assertEquals("Cash", r.entries().single { it.description == "Tesco" }.account)
+        // Said on the laptop instead: the phone's copy follows.
+        val lidl = r.entries().single { it.description == "Lidl" }
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray())
+            .put("giftMoved", org.json.JSONObject().put(lidl.id, Repository.AWAITING)))
+        assertEquals(Repository.AWAITING, r.entries().single { it.id == lidl.id }.account)
+    }
+
     // ------------------------------------------------------------ the PIN lock
 
     @Test fun pinLock() {

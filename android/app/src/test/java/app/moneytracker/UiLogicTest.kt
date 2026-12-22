@@ -60,6 +60,10 @@ class UiLogicTest {
 
         val unlinked = GiftCards.view(linked, listOf(GiftAction("unlink", payment = "p1")), entries)
         assertEquals(1000L, unlinked[1].left)
+        // Said not to be a gift card: off the list at once, and back if you change your mind.
+        val no = GiftAction("category", card = "c2", label = "Uncategorised")
+        assertEquals(listOf("c1"), GiftCards.view(linked, listOf(no), entries).map { it.id })
+        assertEquals(listOf("c1", "c2"), GiftCards.view(linked, listOf(no, no.copy(label = "Gift cards")), entries).map { it.id })
         assertNotNull(GiftCards.nameProblem(""))
         assertNotNull(GiftCards.nameProblem("x".repeat(41)))
         assertNull(GiftCards.nameProblem("Argos card"))

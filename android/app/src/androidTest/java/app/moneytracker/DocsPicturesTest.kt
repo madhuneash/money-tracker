@@ -47,10 +47,19 @@ class DocsPicturesTest {
         compose.waitForIdle()
     }
 
-    private fun shot(name: String, top: Boolean = false) {
+    /** [having]: words on a sheet, which is a window of its own. */
+    private fun shot(name: String, top: Boolean = false, having: String? = null) {
         compose.waitForIdle()
         Thread.sleep(700)
-        val bitmap = compose.onAllNodes(isRoot()).let { if (top) it.onLast() else it.onFirst() }.captureToImage().asAndroidBitmap()
+        val bitmap = if (having == null) compose.onAllNodes(isRoot()).let { if (top) it.onLast() else it.onFirst() }.captureToImage().asAndroidBitmap()
+            else {
+                // Capturing a node photographs the main window, so a sheet's own window is drawn instead.
+                val words = compose.onAllNodesWithText(having, substring = true).onLast().fetchSemanticsNode()
+                val view = (words.root as androidx.compose.ui.node.RootForTest as androidx.compose.ui.platform.ViewRootForTest).view.rootView
+                Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { b ->
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync { view.draw(android.graphics.Canvas(b)) }
+                }
+            }
         val dir = File(context.getExternalFilesDir(null), "docs-pictures").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -77,7 +86,7 @@ class DocsPicturesTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
             scenario.recreate() // opens on the latest month with payments
 
-            tab("Stats"); see("CARRIED FORWARD")
+            tab("Stats"); see("Budget")
             if (YearMonth.now() > months.last()) { // show the last invented month
                 repeat(YearMonth.now().monthValue - months.last().monthValue + 12 * (YearMonth.now().year - months.last().year)) {
                     compose.onNodeWithTag("month swipe").performTouchInput { swipeRight() }
@@ -90,6 +99,9 @@ class DocsPicturesTest {
             compose.onNodeWithContentDescription("Show Groceries payments").performClick()
             compose.onNodeWithTag("spending list").performTouchInput { swipeUp() }
             shot("phone-breakdown")
+            compose.onNodeWithTag("spending list").performScrollToNode(androidx.compose.ui.test.hasText("CARRIED FORWARD"))
+            compose.onNodeWithTag("spending list").performTouchInput { swipeUp() }
+            shot("phone-month")
             tap("Budget"); see("OVER BUDGET") // the pace line under an over-spent budget
             shot("phone-budget")
             // Invented gift cards, as a sync would bring them, and a bill paid by gift card waiting for its card.
@@ -106,6 +118,12 @@ class DocsPicturesTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
             tap("Gift cards"); see("YOUR CARDS"); see("Morrisons card")
             shot("phone-gifts")
+            compose.onAllNodesWithText("Not a gift card").onLast().performClick()
+            shot("phone-notgift", having = "Not a gift card?")
+            tap("Cancel")
+            compose.onAllNodesWithText("Morrisons", substring = false).onFirst().performClick()
+            shot("phone-paidby", having = "Which card paid?")
+            tap("Cancel")
             tab("Transactions")
             tap("Year")
             shot("phone-year")
@@ -116,6 +134,11 @@ class DocsPicturesTest {
                 swipe(center, center + androidx.compose.ui.geometry.Offset(600f, 0f), 300) }
             compose.waitForIdle()
             shot("phone-swipe")
+            compose.onAllNodesWithText("TFL", substring = true).onFirst().performClick()
+            see("This is a gift card")
+            shot("phone-payment", having = "This is a gift card")
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
             compose.onNodeWithContentDescription("Calendar").performClick()
             shot("phone-calendar")
             compose.onNodeWithContentDescription("Calendar").performClick() // Add is hidden while it is open
@@ -133,7 +156,7 @@ class DocsPicturesTest {
             compose.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, 550f), 900) }
             shot("phone-card-open")
             tap("Set amount owed"); see("Amount owed")
-            shot("phone-card-owed", top = true)
+            shot("phone-card-owed", having = "owed")
             tap("Cancel")
             tab("Settings")
             shot("phone-settings")

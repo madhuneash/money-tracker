@@ -106,6 +106,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   shop's own card is suggested), and **Unlink** takes one off its card again. These changes are sent to
   the laptop at the next sync, which then works out what each purchase cost you from the card's price.
   New cards are added on the laptop, from its statements and gift card screenshots.
+  **Not a gift card** turns a card back into a normal payment. To mark one, open the payment and switch on
+  **This is a gift card**: only that payment changes, never others to the same person or shop. If a waiting
+  payment was not paid by gift card, tap it and choose **Paid by bank card** or **Paid in cash**.
 
 ## Syncing with the laptop
 

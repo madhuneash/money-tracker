@@ -179,6 +179,7 @@ public final class PhoneLink {
                 reply.put("giftFailed", store.applyGiftActions(giftActions));
                 reply.put("giftActionsDone", giftActions.size());
                 reply.put("giftCards", store.giftCards());
+                reply.put("giftMoved", store.giftMoved());
                 if (!giftActions.isEmpty()) reply.put("transactions", store.linesForPhone());
                 // Opening balances from statements read on either side; the earlier one wins.
                 store.mergeOpenings(body.get("openings") instanceof List<?> o ? o : none);

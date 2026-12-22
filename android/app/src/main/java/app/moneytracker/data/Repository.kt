@@ -107,7 +107,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             db.endTransaction()
         }
         // Payments filed under Bills by the built-in rules move to its new subcategories.
-        if (before in 1 until 6) transaction { refresh() }
+        // So do payments to people that a rule from an earlier version made gift cards.
+        if (before in 1 until 6 || giftRules().isNotEmpty()) transaction { refresh() }
     }
 
     private inline fun <T> transaction(work: () -> T): T {
@@ -158,6 +159,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         db.execSQL("INSERT INTO categories (name, parent) VALUES (?, ?)", arrayOf<Any?>(clean, top))
         clean
     }
+
+    /** Rules that make every payment to a person or an ordinary shop a gift card. */
+    private fun giftRules() = rules().filter { (keyword, category) -> category == Categories.GIFT_CARDS && !Categories.giftShop(keyword) }.keys
 
     fun rules(): Map<String, String> = db.rawQuery("SELECT keyword, category FROM rules ORDER BY keyword", emptyArray<String>())
         .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
@@ -651,6 +655,12 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             setSetting(GIFT_ACTIONS, org.json.JSONArray(giftActionsJson().let { a -> (done until a.length()).map { a.get(it) } }).toString())
             reply.optJSONArray("giftFailed")?.let { f -> for (i in 0 until f.length()) giftNotes += f.getString(i) }
         }
+        // Bills the laptop was told were not paid by gift card.
+        reply.optJSONObject("giftMoved")?.let { moved ->
+            for (id in moved.keys()) moved.optString(id).takeIf { it == "Cash" || it == AWAITING }?.let {
+                db.execSQL("UPDATE transactions SET account = ? WHERE id = ? AND account = ?", arrayOf<Any>(it, id, GIFT_ACCOUNT))
+            }
+        }
         refresh()
         retryBills() // the laptop may have sent the bank payment a waiting bill needs
         setSetting("laptop.lastSync", LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES).toString())
@@ -724,6 +734,43 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         queue(GiftAction("unlink", payment = paymentId))
     }
 
+    /**
+     * Says whether this one payment bought a gift card. If not, it goes back to its usual category. Other
+     * payments to the same person or shop are never touched. Returns the category it is now in.
+     */
+    fun markGift(id: String, gift: Boolean): String = transaction {
+        // A card from the laptop can be a payment this phone read from another statement, with its own id.
+        val card = syncedGiftCards().firstOrNull { it.id == id }
+        val all = entries()
+        val entry = all.firstOrNull { it.id == id }
+            ?: card?.let { c -> all.singleOrNull { it.date == c.date && it.pence == -c.paid && it.category == Categories.GIFT_CARDS } }
+        val description = entry?.description ?: card?.description ?: throw IllegalArgumentException("Unknown payment.")
+        val category = if (gift) Categories.GIFT_CARDS
+            else Categories.notGift(description, entry?.pence ?: -(card?.paid ?: 0), rules(), country)
+        // Otherwise setCategory sends it: the payment is here, under this id, and changes category.
+        if (entry?.id != id || entry.category == category) { checkNotUsed(id, category); queue(GiftAction("category", card = id, label = category)) }
+        if (entry != null) setCategory(entry.id, category, similar = false)
+        category
+    }
+
+    private fun checkNotUsed(cardId: String, category: String) {
+        if (category != Categories.GIFT_CARDS && giftCards().any { it.id == cardId && it.uses.isNotEmpty() })
+            throw IllegalArgumentException("This gift card has purchases against it. Unlink those first; ones recorded on the laptop are undone there.")
+    }
+
+    /** A bill read as paid by gift card that was not: cash is final, a bank card waits for its statement. */
+    fun notByGiftCard(paymentId: String, cash: Boolean) = transaction {
+        if (giftCards().any { c -> c.uses.any { it.paymentId == paymentId } })
+            throw IllegalArgumentException("That payment is linked to a gift card. Unlink it first.")
+        val payment = entries().firstOrNull { it.id == paymentId && it.account == GIFT_ACCOUNT }
+            ?: throw IllegalArgumentException("Unknown gift card payment.")
+        val account = if (cash) "Cash" else AWAITING
+        db.execSQL("UPDATE transactions SET account = ? WHERE id = ?", arrayOf<Any>(account, payment.id))
+        queue(GiftAction("paid", payment = payment.id, label = account))
+        retryBills() // the bank's payment may be here already
+        refresh()
+    }
+
     fun setNote(id: String, note: String) =
         db.execSQL("UPDATE transactions SET note = ? WHERE id = ?", arrayOf<Any>(mask(note).take(200), id))
 
@@ -733,16 +780,25 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     fun setCategory(id: String, category: String, similar: Boolean): Moved = transaction {
         val name = category.trim().replace(Regex("\\s+"), " ")
         require(name.length in 2..40 && name.any { it.isLetterOrDigit() }) { "A category name needs 2 to 40 letters or numbers." }
-        val description = db.rawQuery("SELECT description FROM transactions WHERE id = ?", arrayOf(id))
-            .use { if (it.moveToFirst()) it.getString(0) else null } ?: throw IllegalArgumentException("Unknown transaction.")
+        val (description, before) = db.rawQuery("SELECT description, category FROM transactions WHERE id = ?", arrayOf(id))
+            .use { if (it.moveToFirst()) it.getString(0) to it.getString(1) else null } ?: throw IllegalArgumentException("Unknown transaction.")
+        val gift = name == Categories.GIFT_CARDS
+        if (gift || before == Categories.GIFT_CARDS) {
+            checkNotUsed(id, name)
+            // Sent as a change of its own: at a sync the laptop's older choice would otherwise win.
+            if (name != before) queue(GiftAction("category", card = id, label = name))
+        }
         ensureCategory(name)
         db.execSQL("UPDATE transactions SET category = ?, manual = 1, paired = NULL WHERE id = ?", arrayOf<Any>(name, id))
-        val keyword = if (similar) Categories.keyOf(description) else ""
+        // One payment to someone buying a gift card does not make the rest gift cards.
+        val keyword = if (similar) Categories.keyOf(description).takeUnless { gift && !Categories.giftShop(it) }.orEmpty() else ""
         var others = 0
         if (keyword.isNotEmpty()) {
             db.execSQL("INSERT OR REPLACE INTO rules (keyword, category) VALUES (?, ?)", arrayOf<Any>(keyword, name))
-            // The rule is your latest word on these payments, so it also replaces earlier hand-set ones.
-            db.rawQuery("SELECT id, description FROM transactions WHERE id <> ?", arrayOf(id)).use { c ->
+            // The rule is your latest word on these payments, so it also replaces earlier hand-set ones,
+            // except those marked as gift cards one by one.
+            db.rawQuery("SELECT id, description FROM transactions WHERE id <> ? AND NOT (manual = 1 AND category = ?)",
+                arrayOf(id, Categories.GIFT_CARDS)).use { c ->
                 while (c.moveToNext()) if (c.getString(1).lowercase(Locale.UK).contains(keyword)) {
                     db.execSQL("UPDATE transactions SET manual = 0 WHERE id = ?", arrayOf<Any>(c.getString(0)))
                     others++
@@ -778,6 +834,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     /** Re-applies rules to every payment not set by hand, then pairs transfers between your accounts. */
     private fun refresh() {
+        for (keyword in giftRules()) db.execSQL("DELETE FROM rules WHERE keyword = ?", arrayOf<Any>(keyword))
         val rules = rules()
         val all = db.rawQuery("SELECT id, date, account, description, pence, category, manual FROM transactions", emptyArray<String>())
             .use { c ->

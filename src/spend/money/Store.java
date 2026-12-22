@@ -74,6 +74,8 @@ public final class Store {
         db.run("CREATE TABLE IF NOT EXISTS gift_uses (transaction_id TEXT PRIMARY KEY, card_id TEXT NOT NULL, "
                 + "value INTEGER NOT NULL, shop TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS gift_refs (ref TEXT PRIMARY KEY, transaction_id TEXT NOT NULL)");
+        // Bills read as paid by gift card that you said were not, so a phone still holding the old reading is corrected.
+        db.run("CREATE TABLE IF NOT EXISTS gift_moved (transaction_id TEXT PRIMARY KEY, account TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS done_once (name TEXT PRIMARY KEY)");
         Purchases.createTables(db);
         Extras.createTables(db);
@@ -292,13 +294,15 @@ public final class Store {
 
     /**
      * Grouping similar payments is your latest word on them: it also replaces earlier hand-set
-     * categories and narrower rules that would otherwise win. Gift cards in use are left alone.
+     * categories and narrower rules that would otherwise win. Gift cards in use, and payments marked as
+     * gift cards one by one, are left alone.
      */
     private void release(String keyword, String except) {
         List<String> matching = new ArrayList<>();
         for (var r : db.rows("SELECT id, description FROM transactions WHERE id <> ? "
                 + "AND id NOT IN (SELECT card_id FROM gift_uses) "
-                + "AND id NOT IN (SELECT transaction_id FROM gift_uses)", except)) {
+                + "AND id NOT IN (SELECT transaction_id FROM gift_uses) AND NOT (categorised_by = 'user' "
+                + "AND category_id IN (SELECT id FROM categories WHERE name = ?))", except, GIFT_CARDS)) {
             String description = ((String) r.get("description")).toLowerCase(Locale.UK);
             if (!description.contains(keyword)) continue;
             matching.add(description);
@@ -313,11 +317,13 @@ public final class Store {
 
     /**
      * Sets one payment to a category, which may be a new one. With a keyword, a rule is saved so
-     * that matching payments, now and in later imports, join the same category.
+     * that matching payments, now and in later imports, join the same category. Gift cards are the
+     * exception: a payee is not a gift card shop because one payment to them bought a card.
      */
     public synchronized Map<String, Object> setCategory(String id, String category, String keyword)
             throws IOException {
-        String k = keyword == null ? "" : keyword.trim().toLowerCase(Locale.UK);
+        String typed = keyword == null ? "" : keyword.trim().toLowerCase(Locale.UK);
+        String k = GIFT_CARDS.equalsIgnoreCase(category.trim()) && !Categories.giftShop(typed) ? "" : typed;
         if (!k.isEmpty() && k.length() < 3)
             throw new IllegalArgumentException("A rule needs at least 3 characters.");
         return change(() -> {
@@ -351,6 +357,8 @@ public final class Store {
     public synchronized void changeRule(String old, String keyword, String category) throws IOException {
         String k = keyword == null ? "" : keyword.trim().toLowerCase(Locale.UK);
         if (k.length() < 3) throw new IllegalArgumentException("A rule needs at least 3 characters.");
+        if (GIFT_CARDS.equalsIgnoreCase(category.trim()) && !Categories.giftShop(k))
+            throw new IllegalArgumentException("Mark gift cards one payment at a time.");
         change(() -> {
             if (db.run("DELETE FROM category_rules WHERE keyword = ?", old) == 0)
                 throw new IllegalArgumentException("Unknown rule.");
@@ -664,6 +672,31 @@ public final class Store {
         db.run("DELETE FROM budgets WHERE category_id IN (SELECT id FROM categories WHERE name = ?)", GIFT_CARDS);
     }
 
+    /**
+     * Removes rules that make every payment to a person or an ordinary shop a gift card (earlier versions
+     * and phones saved them). Payments marked by hand, or whose card has details, stay gift cards.
+     */
+    private void dropGiftRules() {
+        List<Object> wrong = new ArrayList<>();
+        for (var r : db.rows("SELECT r.keyword FROM category_rules r JOIN categories c ON c.id = r.category_id WHERE c.name = ?", GIFT_CARDS))
+            if (!Categories.giftShop((String) r.get("keyword"))) wrong.add(r.get("keyword"));
+        if (wrong.isEmpty()) return;
+        db.run("UPDATE transactions SET categorised_by = 'user' WHERE category_id IN (SELECT id FROM categories WHERE name = ?) "
+                + "AND (id IN (SELECT transaction_id FROM gift_cards) OR id IN (SELECT card_id FROM gift_uses))", GIFT_CARDS);
+        for (Object keyword : wrong) db.run("DELETE FROM category_rules WHERE keyword = ?", keyword);
+    }
+
+    /** Says whether this one payment bought a gift card. If not, it goes back to its usual category. */
+    public synchronized Map<String, Object> markGift(String id, boolean gift) throws IOException {
+        if (gift) return setCategory(id, GIFT_CARDS, "");
+        var t = db.rows("SELECT description, pence FROM transactions WHERE id = ?", id).stream().findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown transaction."));
+        Map<String, String> rules = new TreeMap<>();
+        for (var r : rulesForPhone()) if (!GIFT_CARDS.equals(r.get("category"))) rules.put((String) r.get("keyword"), (String) r.get("category"));
+        String usual = Categories.categorise(country, (String) t.get("description"), (Long) t.get("pence"), rules);
+        return setCategory(id, usual.equals(GIFT_CARDS) ? Categories.OTHER : usual, "");
+    }
+
     private static final Pattern PERKS = Pattern.compile("(?i)perks ?at ?wor");
 
     private static boolean isPerks(String description) {
@@ -916,9 +949,40 @@ public final class Store {
     }
 
     /**
+     * A bill read as paid by gift card that was not: paid in cash it is final, otherwise it waits for the
+     * bank's payment like any other bill (and is swapped for it at once if that is already here).
+     */
+    public synchronized void notByGiftCard(String paymentId, boolean cash) throws IOException {
+        change(() -> {
+            if (db.number("SELECT COUNT(*) FROM gift_uses WHERE transaction_id = ?", paymentId) > 0)
+                throw new IllegalArgumentException("That payment is linked to a gift card. Undo that first.");
+            String account = cash ? "Cash" : AWAITING;
+            if (db.run("UPDATE transactions SET account_id = ? WHERE id = ? AND account_id IN "
+                    + "(SELECT id FROM accounts WHERE name = ?)", account(account), paymentId, GIFT_ACCOUNT) == 0)
+                throw new IllegalArgumentException("Unknown gift card payment.");
+            db.run("INSERT OR REPLACE INTO gift_moved (transaction_id, account) VALUES (?, ?)", paymentId, account);
+            refresh();
+            return null;
+        });
+    }
+
+    /** Bills said not to be paid by gift card, for the phone: payment id to the account they moved to. */
+    public synchronized Map<String, Object> giftMoved() {
+        Map<String, Object> moved = new LinkedHashMap<>();
+        for (var r : db.rows("SELECT transaction_id, account FROM gift_moved"))
+            moved.put((String) r.get("transaction_id"), r.get("account"));
+        return moved;
+    }
+
+    public synchronized List<Map<String, Object>> rulesForPhone() {
+        return db.rows("SELECT r.keyword, c.name AS category FROM category_rules r JOIN categories c ON c.id = r.category_id");
+    }
+
+    /**
      * Changes to gift cards made on the phone, in the order they were made: "rename" (card, label),
-     * "link" (payment, card) and "unlink" (payment). One that can no longer be made is skipped, and
-     * the reason is returned for the phone to show.
+     * "link" (payment, card), "unlink" (payment), "category" (card, label: this one payment is, or is not,
+     * a gift card) and "paid" (payment, label: a bill not paid by gift card). One that can no longer be
+     * made is skipped, and the reason is returned for the phone to show.
      */
     public synchronized List<String> applyGiftActions(List<?> actions) throws IOException {
         if (actions.size() > 500) throw new IllegalArgumentException("Too much to sync at once.");
@@ -936,6 +1000,17 @@ public final class Store {
                         if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ? AND import_id IS NOT NULL", payment) == 0)
                             throw new IllegalArgumentException("A purchase recorded on the laptop is undone there.");
                         undoGiftUse(payment);
+                    }
+                    // Said by hand on the phone since the last sync, so it replaces what was chosen here before.
+                    case "category" -> {
+                        String category = a.get("label") instanceof String l ? l : "";
+                        validCategory(category);
+                        if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", card) > 0) setCategory(card, category, "");
+                    }
+                    case "paid" -> {
+                        // Already gone or moved: the bank's payment has taken its place, or it arrived corrected.
+                        if (db.number("SELECT COUNT(*) FROM spend_lines WHERE id = ? AND account = ?", payment, GIFT_ACCOUNT) > 0)
+                            notByGiftCard(payment, "Cash".equals(a.get("label")));
                     }
                     default -> throw new IllegalArgumentException("Unknown change.");
                 }
@@ -1212,6 +1287,7 @@ public final class Store {
 
     /** Applies rules to everything not set by hand, then matches transfers. Only changes are written. */
     private void refresh() {
+        dropGiftRules();
         resolveAwaiting();
         Map<String, String> rules = new TreeMap<>();
         for (var r : db.rows("SELECT r.keyword, c.name FROM category_rules r JOIN categories c ON c.id = r.category_id"))
@@ -1384,6 +1460,8 @@ public final class Store {
                 if (mine == null) {
                     boolean byHand = "manual".equals(t.get("source"));
                     if (!byHand && repeats.contains(id)) continue;
+                    if (account.equals(GIFT_ACCOUNT) && db.value("SELECT account FROM gift_moved WHERE transaction_id = ?", id)
+                            instanceof String moved) account = moved;
                     int n = insert(id, date, pence, mask(description), account(account),
                             categoryId(manual ? category : Categories.OTHER), byHand ? typedImport : statementImport,
                             manual ? "user" : "prediction");
@@ -1467,7 +1545,7 @@ public final class Store {
         });
         return map("added", counts[0], "recategorised", counts[1], "conflicts", counts[2], "removed", counts[3],
                 "transactions", linesForPhone(),
-                "rules", db.rows("SELECT r.keyword, c.name AS category FROM category_rules r JOIN categories c ON c.id = r.category_id"),
+                "rules", rulesForPhone(),
                 // Phones before 1.4 read "budgets": only the ones running this month.
                 "budgets", db.rows("SELECT c.name AS category, b.pence FROM budgets b JOIN categories c ON c.id = b.category_id "
                         + "WHERE " + Budgets.activeIn("b"), YearMonth.now().toString(), YearMonth.now().toString()),

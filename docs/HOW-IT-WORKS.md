@@ -98,7 +98,7 @@ merges them and replies with its own. Then:
   also syncs.
 - The phone can delete only payments that were typed in or created on the phone.
 - Where both sides have items for a payment, the laptop's are kept.
-- Gift cards are kept by the laptop. The phone sends the names and links set on it since the last sync, in order; the laptop makes them (reporting any it cannot), then sends back every card with its purchases, and the payments with their new costs.
+- Gift cards are kept by the laptop. The phone sends the names, links and corrections (a payment that is or is not a gift card, a bill not paid by gift card) made on it since the last sync, in order; these replace earlier choices on the laptop; the laptop makes them (reporting any it cannot), then sends back every card with its purchases, and the payments with their new costs.
 
 `ContractTest` (laptop) and `SharedFixtureTest` (phone) read the same made-up statement in
 `test/fixtures` and must give the same ids, amounts, masking and categories. If they didn't, a sync
@@ -122,7 +122,7 @@ your payments, and it does no maths, so the figures can't be invented.
 | `budgets` | Budgets, with first and last month and whether they repeat |
 | `bills`, `receipts`, `receipt_items`, `no_bill` | Bills and receipts with their items |
 | `products`, `product_names`, `product_checks`, `product_types` | Product names, lookups and the food types you set |
-| `gift_cards`, `gift_uses`, `gift_pending`, `gift_refs` | Gift cards and their use |
+| `gift_cards`, `gift_uses`, `gift_pending`, `gift_refs`, `gift_moved` | Gift cards and their use |
 | `balances`, `goals` | Net worth and savings goals you type in |
 | `openings` | Each account's balance before its earliest statement, where the statement prints it |
 | `reminders`, `done_once` | Reminders, and one-off upgrades already done |

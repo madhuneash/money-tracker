@@ -105,6 +105,15 @@ object Categories {
         india("Cash", "atm\\b|atw-|nwd-|cash wdl|cash withdrawal|cwdr")
     }
 
+    private val GIFT_SHOPS = Regex("voucherstore|perks ?at")
+
+    /** Only a gift card shop's payments are all gift cards. Anyone else's are marked one at a time. */
+    fun giftShop(keyword: String) = GIFT_SHOPS.containsMatchIn(keyword)
+
+    /** The category a payment has when it is not a gift card. */
+    fun notGift(description: String, pence: Long, userRules: Map<String, String>, country: Country): String =
+        categorise(description, pence, userRules.filterValues { it != GIFT_CARDS }, country).let { if (it == GIFT_CARDS) OTHER else it }
+
     fun categorise(description: String, pence: Long, userRules: Map<String, String>, country: Country = Country.UK): String {
         val d = description.lowercase(Locale.UK)
         // Longest of your keywords wins, so a specific rule beats a general one.

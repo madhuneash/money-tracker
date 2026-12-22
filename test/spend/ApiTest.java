@@ -199,6 +199,17 @@ public class ApiTest {
         String use = (String) list(card.get("uses")).get(0).get("id");
         web.post("/api/giftcard/undo", "{\"id\":\"" + use + "\"}");
         t.eq(5000L, find(summary(web).get("giftCards"), "id", perks).get("left"), "use undone");
+        web.post("/api/giftcard/mark", "{\"id\":\"" + perks + "\",\"gift\":false}");
+        t.eq(200, web.status, "not a gift card " + web.text);
+        t.eq(null, find(summary(web).get("giftCards"), "id", perks), "off the gift card list");
+        web.post("/api/giftcard/mark", "{\"id\":\"" + perks + "\",\"gift\":true}");
+        t.yes(find(summary(web).get("giftCards"), "id", perks) != null, "and back on");
+        web.post("/api/giftcard/mark", "{\"id\":\"" + perks + "\"}");
+        t.eq("Say whether it is a gift card.", web.error(), "yes or no is needed");
+        web.post("/api/giftcard/paid", "{\"id\":\"" + perks + "\",\"how\":\"card\"}");
+        t.eq("Unknown gift card payment.", web.error(), "only a gift card payment can be paid another way");
+        web.post("/api/giftcard/paid", "{\"id\":\"" + perks + "\",\"how\":\"magic\"}");
+        t.eq("Choose bank card or cash.", web.error(), "how it was paid is checked");
         web.post("/api/giftcard/points", "{\"date\":\"2026-11-20\",\"face\":1000,\"label\":\"Points card\",\"ref\":\"IOC-1234-123456\"}");
         t.eq(200, web.status, "points card added " + web.text);
         web.post("/api/giftcard/points", "{\"date\":\"2026-11-20\",\"face\":1000,\"label\":\"Points card\",\"ref\":\"IOC-1234-123456\"}");

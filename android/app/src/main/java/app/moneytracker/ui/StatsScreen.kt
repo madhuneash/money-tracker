@@ -79,10 +79,10 @@ fun StatsScreen(
             if (totals.saved > 0) add("Moved to savings this month" to Money.format(totals.saved))
         }
         val warnings = remember(entries, month, budgets) { BudgetCheck.warnings(Ledger.budgetUse(entries, ym, budgets, parents)) }
-        // The month's figures scroll away with the page, leaving room for what is under them.
+        // The chart comes first; how the month flows on from the last is at the end of the page.
+        val foot: @Composable () -> Unit = { MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried, details) }
         val head: @Composable () -> Unit = {
             Column {
-                MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried, details)
                 // A reminder when a category has gone over its budget this month; tap to see the budgets.
                 if (warnings.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
                     .clickable { tab = StatsTab.BUDGET }.background(Palette.Red.copy(alpha = 0.15f)).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -96,8 +96,8 @@ fun StatsScreen(
         }
         Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
             when (tab) {
-                StatsTab.STATS -> Breakdown(head, inMonth, ym, onOpen, available = brought + totals.income, parents = parents)
-                StatsTab.BUDGET -> Budgets(head, entries, ym, budgets, categories, onSetBudget, parents)
+                StatsTab.STATS -> Breakdown(head, foot, inMonth, ym, onOpen, available = brought + totals.income, parents = parents)
+                StatsTab.BUDGET -> Budgets(head, foot, entries, ym, budgets, categories, onSetBudget, parents)
                 StatsTab.GIFTS -> {}
             }
         }
@@ -105,7 +105,7 @@ fun StatsScreen(
 }
 
 @Composable
-private fun Breakdown(head: @Composable () -> Unit, inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0,
+private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit, inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0,
                       parents: Map<String, String> = emptyMap()) {
     val shares = remember(inMonth, parents) { Ledger.byCategory(inMonth, parents) }
     var ascending by rememberSaveable { mutableStateOf(false) }
@@ -176,6 +176,7 @@ private fun Breakdown(head: @Composable () -> Unit, inMonth: List<Entry>, month:
                 }
             }
         }
+        item { Spacer(Modifier.height(12.dp)); foot() }
     }
 }
 
@@ -229,7 +230,7 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, ava
 }
 
 @Composable
-private fun Budgets(head: @Composable () -> Unit, entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit,
+private fun Budgets(head: @Composable () -> Unit, foot: @Composable () -> Unit, entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit,
                     parents: Map<String, String> = emptyMap()) {
     val use = remember(entries, month, budgets, parents) { Ledger.budgetUse(entries, month, budgets, parents) }
     var editing by remember { mutableStateOf<String?>(null) }
@@ -286,6 +287,7 @@ private fun Budgets(head: @Composable () -> Unit, entries: List<Entry>, month: Y
                     leadingIcon = { Icon(Icons.Rounded.Add, null, Modifier.size(16.dp)) })
             }
         }
+        item { Spacer(Modifier.height(12.dp)); foot() }
     }
     editing?.let { name ->
         AmountDialog("Monthly budget for $name", use.firstOrNull { it.category == name }?.budget ?: 0, onDismiss = { editing = null }) { pence -> onSet(name, pence); editing = null }

@@ -86,6 +86,13 @@ public final class Categories {
         india("Cash", "atm\\b|atw-|nwd-|cash wdl|cash withdrawal|cwdr");
     }
 
+    private static final Pattern GIFT_SHOPS = Pattern.compile("voucherstore|perks ?at");
+
+    /** Only a gift card shop's payments are all gift cards. Anyone else's are marked one at a time. */
+    public static boolean giftShop(String keyword) {
+        return GIFT_SHOPS.matcher(keyword).find();
+    }
+
     public static String categorise(String description, long pence, Map<String, String> userRules) {
         return categorise(Country.UK, description, pence, userRules);
     }

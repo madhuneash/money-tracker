@@ -19,7 +19,11 @@ data class GiftCard(
 data class GiftUse(val paymentId: String, val date: LocalDate, val shop: String, val value: Long, val cost: Long?,
                    val canUnlink: Boolean, val pending: Boolean = false)
 
-/** A change made on the phone, sent to the laptop at the next sync. */
+/**
+ * A change made on the phone, sent to the laptop at the next sync. "category": the payment [card] is now in
+ * the category [label], so it is, or no longer is, a gift card. "paid": the bill [payment] was not paid by
+ * gift card but from the account [label].
+ */
 data class GiftAction(val kind: String, val card: String = "", val payment: String = "", val label: String = "")
 
 /**
@@ -42,6 +46,9 @@ object GiftCards {
                 else -> c
             }
         }
+        // Your last word on each: a payment said not to be a gift card leaves the list at once.
+        val said = actions.filter { it.kind == "category" }.associate { it.card to it.label }
+        cards = cards.filter { (said[it.id] ?: Categories.GIFT_CARDS) == Categories.GIFT_CARDS }
         return cards
     }
 

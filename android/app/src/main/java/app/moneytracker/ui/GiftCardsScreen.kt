@@ -35,6 +35,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     var busy by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<GiftCard?>(null) }
     var linking by remember { mutableStateOf<Entry?>(null) }
+    var notGift by remember { mutableStateOf<GiftCard?>(null) }
     val repo = session.repo
     val cards = remember(session.entries, version, repo) { runCatching { repo?.giftCards() }.getOrNull() ?: emptyList() }
     val waiting = remember(cards, session.entries) { GiftCards.unlinked(cards, session.entries) }
@@ -82,7 +83,27 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
             Empty(Icons.Rounded.CardGiftcard, "No gift cards here yet",
                 "Gift cards come from your laptop. Pair it under Settings → Laptop and sync.")
         }
-        items(cards, key = { "c" + it.id }) { c -> CardRow(c, onRename = { renaming = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } }) }
+        items(cards, key = { "c" + it.id }) { c -> CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } }) }
+    }
+
+    notGift?.let { c ->
+        val used = c.uses.isNotEmpty()
+        FormSheet(onDismissRequest = { notGift = null },
+            title = { Text("Not a gift card?") },
+            text = {
+                Column {
+                    Text("${c.description} · ${c.date.format(DAY)} · ${Money.format(c.paid)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(if (used) "Purchases are recorded on this card. Unlink them first; ones recorded on the laptop are undone there."
+                        else "It becomes a normal payment and counts as spending. Only this payment changes. You can switch it back from Transactions.",
+                        modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = { if (!used) PopButton(onClick = {
+                status = runCatching { val to = repo?.markGift(c.id, false); session.reload(); version++; "Now a normal payment, under $to." }
+                    .getOrElse { it.message ?: "That could not be changed." }
+                notGift = null
+            }) { Text("Make it a normal payment") } },
+            dismissButton = { TextButton(onClick = { notGift = null }) { Text(if (used) "Close" else "Cancel") } })
     }
 
     renaming?.let { c ->
@@ -120,6 +141,11 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    Text("Not paid by gift card?", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        for ((name, cash) in listOf("Paid by bank card" to false, "Paid in cash" to true))
+                            FilterChip(false, { change { repo?.notByGiftCard(p.id, cash) }; linking = null }, { Text(name) })
+                    }
                 }
             },
             confirmButton = {
@@ -132,7 +158,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
 }
 
 @Composable
-private fun CardRow(c: GiftCard, onRename: () -> Unit, onUnlink: (String) -> Unit) {
+private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, onUnlink: (String) -> Unit) {
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -147,7 +173,10 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onUnlink: (String) -> Uni
                 Text("left", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        TextLink(if (c.label.isBlank()) "Give it a name" else "Rename", onRename)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextLink(if (c.label.isBlank()) "Give it a name" else "Rename", onRename)
+            if (c.paid > 0) TextLink("Not a gift card", onNotGift, color = Palette.Muted) // points cards are not payments
+        }
         for (u in c.uses) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(u.shop, style = MaterialTheme.typography.bodyMedium)

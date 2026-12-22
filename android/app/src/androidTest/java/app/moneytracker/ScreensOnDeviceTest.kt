@@ -47,6 +47,14 @@ class ScreensOnDeviceTest {
         compose.waitUntil(timeout) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** Brought and carried forward are at the end of the page, under the chart and the categories. */
+    private fun monthFigures() {
+        compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("spending list")
+            .performScrollToNode(androidx.compose.ui.test.hasText("CARRIED FORWARD")) }.isSuccess }
+        see("CARRIED FORWARD")
+        compose.onNodeWithTag("spending list").performScrollToIndex(0)
+    }
+
     private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
 
     // Only choosing a new PIN needs Next; typing it again, and unlocking, finish on the last digit.
@@ -142,7 +150,7 @@ class ScreensOnDeviceTest {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Stats").performClick()
-        see("CARRIED FORWARD") // the credits and debits row is on Transactions now
+        monthFigures() // the credits and debits row is on Transactions now
 
         // ---- a category with two payments opens on the chart to list them
         compose.onNodeWithContentDescription("Add a payment").performClick()
@@ -153,12 +161,11 @@ class ScreensOnDeviceTest {
         compose.onAllNodesWithText("Groceries").onLast().performClick() // the add screen is drawn over the chart
         compose.onNodeWithText("e.g. Corner shop", substring = true).performTextInput("Village shop")
         tap("Save")
-        // The month's figures come first now, so the categories are further down the page.
         val groceries = androidx.compose.ui.test.hasContentDescription("Show Groceries payments")
         compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("spending list").performScrollToNode(groceries) }.isSuccess }
-        // On to the end of the page, clear of the Add button, and once the Saved message above it has gone.
+        // A little further, clear of the Add button, and once the Saved message above it has gone.
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Saved.").fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithTag("spending list").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("spending list").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, 300f), 400) }
         compose.waitForIdle()
         see("2 payments")
         compose.onNodeWithContentDescription("Show Groceries payments").performClick()
@@ -187,7 +194,7 @@ class ScreensOnDeviceTest {
         compose.onAllNodesWithText("Ask").fetchSemanticsNodes().let { assertTrue("no Ask tab", it.isEmpty()) }
         // Back to Spending, the first of the Stats tab's own tabs.
         tap("Spending")
-        see("CARRIED FORWARD")
+        monthFigures()
         compose.onNodeWithContentDescription("Accounts").performClick()
         see("Bill photos")
         compose.onNodeWithContentDescription("Settings").performClick()

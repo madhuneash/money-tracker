@@ -249,11 +249,17 @@ card, your share of the price counts as spending on that day, and the discount c
 card is assumed to have been bought at 20% off until you enter its real value (PerksAtWork cards are
 full price).
 
+**Anyone else:** a payment to a person or an ordinary shop is never filed as a gift card by itself. Set that
+one payment's category to **Gift cards** under Transactions; other payments to the same payee stay as they
+are, now and in later imports. **Not a gift card**, on the card, turns it back into a normal payment (undo
+any purchases on it first).
+
 **Bills paid by gift card:** a bill photo that shows it was paid by gift card is added to your payments
 straight away (on the laptop or the phone), at its full value. Under **Gift cards → Paid by gift card:
 choose the card**, pick the card it was paid with (the shop's own card is suggested) and press **Link to
 card**. It then counts only your share of the card's price, and comes off the card's balance. **Undo** on
-the card puts it back in that list, at its full value.
+the card puts it back in that list, at its full value. If it was not paid by gift card after all, press
+**Paid by bank card** (it then takes the bank's payment, now or when the statement arrives) or **Paid in cash**.
 
 **Screenshots:** under **Gift cards**, choose a PNG or JPEG screenshot of a card or a purchase history
 and press **Read screenshot**. Only the shop, amount, date and order number you confirm are kept. The

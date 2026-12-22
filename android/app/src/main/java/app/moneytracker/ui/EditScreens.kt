@@ -293,7 +293,8 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                onCategory: (String, Boolean) -> Unit, onNote: (String) -> Unit, onDelete: () -> Unit,
                items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {},
                onSaveItems: (List<app.moneytracker.core.BillItem>) -> Unit = {},
-               parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n }) {
+               parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n },
+               onGift: (Boolean) -> Unit = {}) {
     var similar by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf(entry.note) }
     TypingSheet(onDismiss = { if (note != entry.note) onNote(note); onDismiss() }) {
@@ -311,6 +312,18 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold, maxLines = 1)
             }
             ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence)
+            // Only this payment: others to the same person or shop stay as they are.
+            if (entry.pence < 0 && entry.account != app.moneytracker.core.GiftCards.ACCOUNT) {
+                val gift = entry.category == Categories.GIFT_CARDS
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp).clickable { onGift(!gift) }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("This is a gift card", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text("Only this payment, not others to the same payee", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(gift, { onGift(it) }, Modifier.testTag("gift switch"))
+                }
+            }
             Spacer(Modifier.height(18.dp))
             Text("Category", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(6.dp))

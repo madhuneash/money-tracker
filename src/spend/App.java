@@ -372,6 +372,17 @@ public final class App {
                 Map<?, ?> m = object(body);
                 store.linkGiftPayment(text(m, "payment"), text(m, "card"));
             }
+            case "/api/giftcard/mark" -> {
+                Map<?, ?> m = object(body);
+                if (!(m.get("gift") instanceof Boolean gift)) throw new IllegalArgumentException("Say whether it is a gift card.");
+                result = store.markGift(text(m, "id"), gift);
+            }
+            case "/api/giftcard/paid" -> {
+                Map<?, ?> m = object(body);
+                String how = text(m, "how");
+                if (!how.equals("card") && !how.equals("cash")) throw new IllegalArgumentException("Choose bank card or cash.");
+                store.notByGiftCard(text(m, "id"), how.equals("cash"));
+            }
             case "/api/giftcard/points" -> {
                 Map<?, ?> m = object(body);
                 if (!(m.get("date") instanceof String date)) throw new IllegalArgumentException("A date is needed.");

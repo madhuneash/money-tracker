@@ -28,6 +28,52 @@ public final class SpendTest {
             throw new AssertionError(what + ": expected " + expected + " but was " + actual);
     }
 
+    /** One gift card bought from a friend must not turn the friend's tickets and dinners into gift cards. */
+    private static void friendsAndGiftCards(java.nio.file.Path dir) throws Exception {
+        Store s = new Store(dir.resolve("friends.db"));
+        s.add("Monzo", Csv.parse("01/06/2025,ALEX EXAMPLE card,-40.00\n02/06/2025,ALEX EXAMPLE train,-25.00\n"
+                + "03/06/2025,ALEX EXAMPLE dinner,-15.00\n04/06/2025,VOUCHERSTORE,-8.00\n", false));
+        java.util.function.Function<String, Map<String, Object>> of = word -> s.linesForPhone().stream()
+                .filter(l -> ((String) l.get("description")).contains(word)).findFirst().orElseThrow();
+        java.util.function.Function<String, String> id = word -> (String) of.apply(word).get("id");
+        java.util.function.Supplier<String> all = () -> of.apply("card").get("category") + ", " + of.apply("train").get("category")
+                + ", " + of.apply("dinner").get("category") + ", " + of.apply("VOUCHER").get("category");
+        eq("", s.setCategory(id.apply("card"), "Gift cards", "alex example").get("keyword"), "no rule for a person");
+        eq("Gift cards, Uncategorised, Uncategorised, Gift cards", all.get(), "one payment marked; the gift card shop files itself");
+        s.setCategory(id.apply("train"), "Transport", "alex example");
+        eq("Gift cards, Transport, Transport, Gift cards", all.get(), "moving the rest leaves the marked one");
+        // A rule from an older phone is dropped, as it is when an older database is opened.
+        s.syncWithPhone(List.of(), Map.of("alex example dinner", "Gift cards"), Map.of(), List.of(), List.of(), List.of(), List.of(), Map.of());
+        eq("Gift cards, Transport, Transport, Gift cards", all.get(), "an old gift card rule does nothing");
+        eq(0L, s.rulesForPhone().stream().filter(r -> "Gift cards".equals(r.get("category"))).count(), "and is removed");
+        eq("Gift cards", s.markGift(id.apply("dinner"), true).get("category"), "switched on");
+        eq("Transport", s.markGift(id.apply("dinner"), false).get("category"), "switched off: its usual category");
+        eq("Uncategorised", s.markGift(id.apply("VOUCHER"), false).get("category"), "even from a gift card shop");
+        // Set by hand on the laptop, then changed on the phone: the phone's later word wins.
+        eq(0, s.applyGiftActions(List.of(Store.map("kind", "category", "card", id.apply("card"), "label", "Shopping"))).size(), "from the phone");
+        eq("Shopping, Transport, Transport, Uncategorised", all.get(), "changed from the phone");
+        eq(0, ((List<?>) s.summary("2025-06").get("giftCards")).size(), "no gift cards left");
+
+        // A bill misread as paid by gift card.
+        java.util.function.BiFunction<String, String, Map<String, Object>> bill = (shop, day) -> Store.map("shop", shop, "date", day,
+                "total", 300L, "tender", "gift", "items", List.of(Store.map("name", "Peas", "quantity", 1, "pence", 300L)));
+        s.saveBill(bill.apply("Iceland", "2025-06-09"));
+        s.saveBill(bill.apply("Tesco", "2025-06-10"));
+        List<Map<String, Object>> phoneCopy = s.linesForPhone().stream().filter(l -> Store.GIFT_ACCOUNT.equals(l.get("account")))
+                .map(l -> { Map<String, Object> m = new HashMap<>(l); m.put("source", "laptop"); return m; }).toList();
+        String iceland = id.apply("Iceland"), tesco = id.apply("Tesco");
+        s.notByGiftCard(iceland, false);
+        eq("Awaiting statement", of.apply("Iceland").get("account"), "waits for the bank");
+        s.add("Monzo", Csv.parse("09/06/2025,ICELAND FOODS,-3.00\n", false));
+        eq(0, s.applyGiftActions(List.of(Store.map("kind", "paid", "payment", tesco, "label", "Cash"),
+                Store.map("kind", "paid", "payment", iceland, "label", "Cash"))).size(), "one already settled is no problem");
+        eq("Cash", of.apply("Tesco").get("account"), "paid in cash");
+        eq(Map.of(iceland, "Awaiting statement", tesco, "Cash"), s.giftMoved(), "told to the phone");
+        s.syncWithPhone(phoneCopy, Map.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), Map.of());
+        eq(1L, s.linesForPhone().stream().filter(l -> ((String) l.get("description")).toLowerCase().contains("iceland")).count(),
+                "a phone still holding the old reading does not bring it back");
+    }
+
     public static void main(String[] args) throws Exception {
         // Read once by Java's HTTP client. The phone-link test pins the certificate instead of checking a name.
         System.setProperty("jdk.internal.httpclient.disableHostnameVerification", "true");
@@ -948,6 +994,7 @@ public final class SpendTest {
                 .get("pence"), "the phone is sent what it cost");
         eq(0, auto.applyGiftActions(List.of(Store.map("kind", "unlink", "payment", giftPayment))).size(), "unlinked from the phone");
         eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "waiting for a card again");
+        friendsAndGiftCards(dir);
 
         Store kept2 = new Store(dir.resolve("kept.db"));
         java.util.function.BiFunction<String, String, Map<String, Object>> made4 = (shop, day) -> Store.map(
