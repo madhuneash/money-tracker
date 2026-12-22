@@ -44,6 +44,12 @@ import kotlinx.coroutines.withContext
 /** A locked statement waiting for its password: [answer] gets the password, or null to skip the file. */
 private class PasswordAsk(val file: String, val again: Boolean, val answer: CompletableDeferred<String?> = CompletableDeferred())
 
+/** A statement that needs an answer before it is imported: [found] to be named, or balances to be typed. Null skips the file. */
+private class LayoutAsk(val file: String, val found: Importer.Learn?, val why: String = "") {
+    val answer = CompletableDeferred<Importer.Answer?>()
+    val balances = CompletableDeferred<Pair<Long, Long>?>()
+}
+
 private enum class Tab(val icon: ImageVector, val label: String, val short: String = label) {
     // Opens on the chart; the day-by-day list is next.
     STATS(Icons.Rounded.BarChart, "Stats"), HOME(Icons.Rounded.ReceiptLong, "Transactions", "Payments"),
@@ -67,6 +73,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     var busy by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Importer.Result>>(emptyList()) }
     var asking by remember { mutableStateOf<PasswordAsk?>(null) }
+    var layoutAsk by remember { mutableStateOf<LayoutAsk?>(null) }
     val importer = remember { Importer(context) }
     val billReader = remember { app.moneytracker.data.BillReader(context) }
     var bills by remember { mutableStateOf<List<BillOutcome>>(emptyList()) }
@@ -162,6 +169,23 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                     if (password == null) { r = r.copy(error = "Skipped: no password given.", needsPassword = false); break }
                     val tried = password
                     r = withContext(Dispatchers.IO) { importer.import(session, uri, csvAccount, tried) }
+                }
+                // A bank not seen before: ask for balances it does not print, then show what was read before importing it.
+                var typed: Pair<Long, Long>? = null
+                while (r.needsBalances || r.learn != null || (typed != null && r.error != null)) {
+                    mark(n, Staged(r.name, Staged.Status.QUESTION))
+                    val ask = LayoutAsk(r.name, r.learn, r.error ?: "")
+                    layoutAsk = ask
+                    val answer = if (ask.found != null) ask.answer.await() else null
+                    val balances = if (ask.found == null) ask.balances.await() else typed
+                    layoutAsk = null
+                    if (if (ask.found != null) answer == null else balances == null) {
+                        r = Importer.Result(r.name, null, 0, 0, "Skipped: nothing was imported."); break
+                    }
+                    typed = balances
+                    val opens = password
+                    r = withContext(Dispatchers.IO) { importer.import(session, uri, csvAccount, opens, balances, answer) }
+                    if (answer != null) break
                 }
                 password = null
                 done += r
@@ -335,7 +359,15 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         onTakeBill = { openCamera() },
                         onPickBills = { session.holdLock(); pickBills.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onPickBillPdfs = { session.holdLock(); pickBillPdfs.launch(arrayOf("application/pdf")) },
-                        onOpenBill = { checking = it }, queue = queue, openings = session.openings,
+                        onOpenBill = { checking = it }, queue = queue, openings = session.openings, layouts = session.layouts,
+                        onForgetLayout = { l -> session.repo?.forgetLayout(l.key); session.reload(); toast("Forgotten. The next one will ask again.") },
+                        onUndoImport = { r ->
+                            runCatching { session.withRepo(r.country!!) { it.removeImport(r.importId!!) } }
+                                .onSuccess { gone ->
+                                    results = results.filter { it !== r }; queue = queue.filter { it.name != r.name }
+                                    session.reload(); toast("Undone: $gone ${if (gone == 1) "payment" else "payments"} removed.")
+                                }.onFailure { toast(it.message ?: "Could not undo.") }
+                        },
                         onSetBalance = { a, day, held ->
                             runCatching {
                                 val o = app.moneytracker.core.Ledger.openingFor(session.entries, session.openings, a, day, held)
@@ -372,6 +404,10 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         }
     }
 
+    layoutAsk?.let { ask ->
+        if (ask.found != null) LearnSheet(ask.file, ask.found) { ask.answer.complete(it) }
+        else BalancesSheet(ask.file, ask.why) { ask.balances.complete(it) }
+    }
     asking?.let { ask ->
         var typed by remember(ask) { mutableStateOf("") }
         FormSheet(onDismissRequest = { ask.answer.complete(null) },

@@ -184,6 +184,8 @@ public final class PhoneLink {
                 // Opening balances from statements read on either side; the earlier one wins.
                 store.mergeOpenings(body.get("openings") instanceof List<?> o ? o : none);
                 reply.put("openings", store.openings());
+                store.mergeLayouts(body.get("layouts") instanceof List<?> l ? l : none);
+                reply.put("layouts", store.layoutsForPhone());
                 // Tells the phone which countries this laptop keeps apart, so it syncs each of them.
                 reply.put("countries", stores.keySet().stream().map(c -> c.code).toList());
                 send(x, 200, reply);

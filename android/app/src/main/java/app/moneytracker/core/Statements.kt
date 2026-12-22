@@ -28,6 +28,37 @@ object Statements {
     }
 }
 
+/** Which reader a statement goes to: the app's own first, then [AnyStatement]. Exactly one of the two is set. */
+class Opened(val known: Statements.Read?, val found: AnyStatement.Found?) {
+    companion object {
+        /** [words]: the page with its positions, read only when it is needed. [typed]: balances you typed, or null. */
+        fun open(text: String, withPaidIn: () -> String, words: () -> List<PdfWords.Row>, typed: Pair<Long, Long>? = null,
+                 today: LocalDate = LocalDate.now()): Opened {
+            var why: IllegalArgumentException? = null
+            try {
+                val read = Statements.read(text, withPaidIn)
+                if (!anotherBanks(read.account, text)) return Opened(read, null)
+            } catch (e: IllegalArgumentException) {
+                why = e
+            }
+            try {
+                return Opened(null, AnyStatement.read(words(), typed, today))
+            } catch (e: IllegalArgumentException) {
+                // A statement from a bank the app knows is better explained by that bank's own reader.
+                if (why != null && e !is AnyStatement.NeedsBalances && ownBank(text)) throw why
+                throw e
+            }
+        }
+
+        private fun ownBank(text: String) = Hdfc.matches(text) || HdfcYearly.matches(text) || Cub.matches(text) || Monzo.matches(text) ||
+            text.contains("hsbc", ignoreCase = true)
+
+        /** Banks of the same group print the same layout as HSBC; their accounts must not be filed as HSBC's. */
+        private fun anotherBanks(account: String, text: String) = account.startsWith("HSBC") && !text.contains("hsbc", ignoreCase = true) &&
+            AnyStatement.bank(text, "").isNotEmpty()
+    }
+}
+
 /** HSBC UK credit card statement. */
 object HsbcCard {
     private const val DATE = "\\d\\d [A-Z][a-z]{2,3} \\d\\d"

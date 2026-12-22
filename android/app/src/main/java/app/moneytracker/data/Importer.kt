@@ -4,8 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.moneytracker.Session
+import app.moneytracker.core.AnyStatement
 import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
+import app.moneytracker.core.Opened
+import app.moneytracker.core.Row
 import app.moneytracker.core.Statements
 import app.moneytracker.core.Unreadable
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -24,13 +27,26 @@ import kotlin.math.abs
 class Importer(private val context: Context) {
     /** [needsPassword]: the statement is locked (or the password given did not open it); ask and try again. */
     data class Result(val name: String, val account: String?, val read: Int, val added: Int, val error: String?,
-                      val needsPassword: Boolean = false, val country: Country? = null)
+                      val needsPassword: Boolean = false, val country: Country? = null,
+                      /** Found, but the statement prints no balances: ask for them. */
+                      val needsBalances: Boolean = false,
+                      /** The first statement of its kind: show this and ask before importing. */
+                      val learn: Learn? = null,
+                      /** What was added can be taken out again with this import's number. */
+                      val importId: Long? = null)
+
+    /** What a statement of a new kind was read as. [remember]: its layout can be known again. */
+    data class Learn(val account: String, val country: Country, val card: Boolean, val rows: List<Row>, val remember: Boolean)
+
+    /** Your answer to [Learn]. [auto]: import the next ones like it without asking. */
+    data class Answer(val account: String, val country: Country, val auto: Boolean)
 
     /**
      * A statement goes to its bank's country, whichever country is on screen; a CSV goes to the one on
      * screen. [password] opens a locked statement and is used for this read only.
      */
-    fun import(session: Session, uri: Uri, csvAccount: String?, password: String? = null): Result {
+    fun import(session: Session, uri: Uri, csvAccount: String?, password: String? = null,
+               typed: Pair<Long, Long>? = null, answer: Answer? = null): Result {
         val name = displayName(uri)
         var bytes: ByteArray? = null
         return try {
@@ -39,7 +55,8 @@ class Importer(private val context: Context) {
                 val pdf = bytes
                 val text = text(pdf, markPaidIn = false, password)
                 if (text.isBlank()) throw Unreadable("No text found. This PDF may be a scanned image.")
-                val statement = Statements.read(text) { text(pdf, markPaidIn = true, password) }
+                val opened = Opened.open(text, { text(pdf, markPaidIn = true, password) }, { PdfRows.read(context, pdf, password) }, typed)
+                val statement = opened.known ?: return learned(session, name, opened.found!!, answer)
                 val added = session.withRepo(statement.country) { r ->
                     statement.opening?.let { o -> statement.rows.minOfOrNull { it.date }?.let { r.opening(statement.account, it, o) } }
                     r.add(statement.account, statement.rows, "statement")
@@ -51,6 +68,8 @@ class Importer(private val context: Context) {
                 val rows = Csv.parse(String(bytes, Charsets.UTF_8))
                 Result(name, account, rows.size, repo.add(account, rows, "csv"), null, country = repo.country)
             }
+        } catch (e: AnyStatement.NeedsBalances) {
+            Result(name, null, e.rows, 0, e.message, needsBalances = true)
         } catch (e: Unreadable) {
             Result(name, null, 0, 0, e.message)
         } catch (e: InvalidPasswordException) {
@@ -62,6 +81,21 @@ class Importer(private val context: Context) {
             Result(name, null, 0, 0, e.message ?: "This file could not be read.")
         } finally {
             bytes?.fill(0) // the statement does not linger in memory either
+        }
+    }
+
+    /** The first statement of its kind is shown to be named; the answer comes back here with the file, read and proved again. */
+    private fun learned(session: Session, name: String, f: AnyStatement.Found, answer: Answer?): Result {
+        val known = session.countriesInUse().firstNotNullOfOrNull { c -> session.withRepo(c) { it.layout(f.key) }?.let { c to it } }
+        val account = answer?.account ?: known?.second?.account ?: f.suggestedAccount
+        val country = answer?.country ?: known?.first ?: f.country
+        if (answer == null && known?.second?.auto != true)
+            return Result(name, null, f.rows.size, 0, null, learn = Learn(account, country, f.card, f.rows, f.key.isNotEmpty()))
+        return session.withRepo(country) { r ->
+            if (answer != null) r.saveLayout(f.key, account, answer.auto)
+            f.opening?.let { o -> r.opening(account, f.rows.minOf { it.date }, o) }
+            val added = r.add(account, f.rows, "statement")
+            Result(name, account, f.rows.size, added, null, country = country, importId = if (added > 0) r.lastImport() else null)
         }
     }
 

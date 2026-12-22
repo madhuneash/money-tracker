@@ -91,9 +91,11 @@ object PdfWords {
     }
 
     /** Rows from text laid out with spaces, for the samples shared with the laptop's tests. */
-    fun laidOut(text: String): List<Row> = text.split(Regex("\\r?\\n")).mapIndexedNotNull { n, line ->
-        val words = Regex("\\S+").findAll(line).map { Word(it.range.first * 6.0, (it.range.last + 1) * 6.0, it.value) }.toList()
-        if (words.isEmpty()) null else Row(1, (n + 1) * 12.0, words)
+    fun laidOut(text: String): List<Row> = text.split('\u000c').flatMapIndexed { page, sheet ->
+        sheet.split(Regex("\\r?\\n")).mapIndexedNotNull { n, line ->
+            val words = Regex("\\S+").findAll(line).map { Word(it.range.first * 6.0, (it.range.last + 1) * 6.0, it.value) }.toList()
+            if (words.isEmpty()) null else Row(page + 1, (n + 1) * 12.0, words)
+        }
     }
 
     /** An amount with pence: "1,234.56", "£12.00", "-5.00", "(5.00)", "12.00CR", "1.234,56". */

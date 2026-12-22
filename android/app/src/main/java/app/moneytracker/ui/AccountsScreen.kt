@@ -50,6 +50,8 @@ fun AccountsScreen(
     queue: List<Staged> = emptyList(), openings: List<Opening> = emptyList(),
     /** The balance an account held at the end of a day, as its statement prints it. */
     onSetBalance: (String, LocalDate, Long) -> Unit = { _, _, _ -> },
+    layouts: List<Repository.Layout> = emptyList(), onForgetLayout: (Repository.Layout) -> Unit = {},
+    onUndoImport: (Importer.Result) -> Unit = {},
 ) {
     var balanceFor by remember { mutableStateOf<String?>(null) }
     var csvFor by remember { mutableStateOf(false) }
@@ -85,7 +87,7 @@ fun AccountsScreen(
                 Text("Bills: read on this phone and not kept (a camera photo is deleted as soon as it is read). " +
                     "A bill is saved to its payment when the shop, total and date fit.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
-                Text("HSBC credit card, HSBC current account, Monzo, HDFC and City Union Bank PDFs. A statement is imported only if its rows agree with its printed totals.",
+                Text("Statement PDFs from any bank. The first one from a new bank is shown to you before it is imported. A statement is imported only if its payments agree with its balances.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
                 if (busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp), strokeCap = androidx.compose.ui.graphics.StrokeCap.Round)
@@ -99,7 +101,8 @@ fun AccountsScreen(
                     Spacer(Modifier.width(8.dp))
                     val where = if (r.country != null && r.country != Money.country) ", ${r.country.label}" else ""
                     Text(r.error?.let { "${r.name}: $it" } ?: "${r.name} (${r.account}$where): read ${r.read}, added ${r.added} new.",
-                        style = MaterialTheme.typography.bodySmall)
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    if (r.importId != null && r.country != null) TextLink("Undo", onClick = { onUndoImport(r) })
                 }
                 BillOutcomes(bills)
             }
@@ -162,6 +165,19 @@ fun AccountsScreen(
                         Spacer(Modifier.width(12.dp))
                         Text(Money.format(e.pence, true), color = amountColour(e), maxLines = 1, style = MaterialTheme.typography.bodyMedium)
                     }
+                }
+            }
+        }
+        if (layouts.isNotEmpty()) {
+            item { SectionHead("Kinds of statement learned") }
+            items(layouts, key = { "layout " + it.key }) { l ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(l.account, style = MaterialTheme.typography.bodyMedium)
+                        Text(l.key.substringBefore('|') + if (l.auto) " · imported without asking" else " · asks each time",
+                            color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextLink("Forget", onClick = { onForgetLayout(l) })
                 }
             }
         }

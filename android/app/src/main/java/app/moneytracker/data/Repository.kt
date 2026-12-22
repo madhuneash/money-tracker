@@ -23,8 +23,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         const val GIFT_ACCOUNT = GiftCards.ACCOUNT // paid with a gift card; linked to its card
         private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
+        private const val SYNCED_IMPORT = "import.synced" // the last import the laptop has taken
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
-        private const val VERSION = 7 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card
+        private const val VERSION = 8 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -117,6 +118,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 buildSet { while (c.moveToNext()) add(c.getString(1)) }
             }
             if ("gift" !in billColumns) db.execSQL("ALTER TABLE bills ADD COLUMN gift INTEGER NOT NULL DEFAULT 0")
+            // 8: kinds of statement learned: whose account each is, and nothing about its contents. One forgotten
+            // stays without an account, so a sync does not bring it back; the newer change wins.
+            db.execSQL("CREATE TABLE IF NOT EXISTS layouts (key TEXT PRIMARY KEY, account TEXT NOT NULL, auto INTEGER NOT NULL, changed TEXT NOT NULL)")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -226,6 +230,50 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         db.rawQuery("SELECT account, date, pence FROM openings ORDER BY account", emptyArray<String>()).use { c ->
             buildList { while (c.moveToNext()) add(app.moneytracker.core.Opening(c.getString(0), LocalDate.parse(c.getString(1)), c.getLong(2))) }
         }.filter(Ledger::counts)
+
+    /** A kind of statement learned. [auto]: the next one is imported without asking. */
+    data class Layout(val key: String, val account: String, val auto: Boolean)
+
+    fun layouts(): List<Layout> = db.rawQuery("SELECT key, account, auto FROM layouts WHERE account <> '' ORDER BY account, key", emptyArray<String>())
+        .use { c -> buildList { while (c.moveToNext()) add(Layout(c.getString(0), c.getString(1), c.getInt(2) == 1)) } }
+
+    fun layout(key: String): Layout? = if (key.isEmpty()) null else layouts().firstOrNull { it.key == key }
+
+    fun saveLayout(key: String, account: String, auto: Boolean) {
+        if (key.isNotEmpty()) putLayout(key, accountName(account), auto, java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString())
+    }
+
+    private fun accountName(name: String): String = mask(name).also { require(it.length in 1..40) { "Give the account a name of up to 40 characters." } }
+
+    fun forgetLayout(key: String) = putLayout(key, "", false, java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString())
+
+    private fun putLayout(key: String, account: String, auto: Boolean, changed: String) =
+        db.execSQL("INSERT INTO layouts (key, account, auto, changed) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET " +
+            "account = excluded.account, auto = excluded.auto, changed = excluded.changed WHERE excluded.changed > layouts.changed",
+            arrayOf<Any>(key, account, if (auto) 1 else 0, changed))
+
+    private fun layoutsJson() = org.json.JSONArray().also { list ->
+        db.rawQuery("SELECT key, account, auto, changed FROM layouts", emptyArray<String>()).use { c ->
+            while (c.moveToNext()) list.put(org.json.JSONObject().put("key", c.getString(0)).put("account", c.getString(1))
+                .put("auto", c.getInt(2)).put("changed", c.getString(3)))
+        }
+    }
+
+    fun lastImport(): Long = db.rawQuery("SELECT COALESCE(MAX(id), 0) FROM imports", emptyArray<String>()).use { it.moveToFirst(); it.getLong(0) }
+
+    /** Takes out everything one file added. Once the laptop has the payments too, it would only send them back. */
+    fun removeImport(id: Long): Int = transaction {
+        require(id > (setting(SYNCED_IMPORT)?.toLongOrNull() ?: 0)) { "Your laptop already has these payments, so they can't be undone here." }
+        val account = db.rawQuery("SELECT account FROM imports WHERE id = ?", arrayOf(id.toString())).use { if (it.moveToFirst()) it.getString(0) else null }
+        requireNotNull(account) { "That import has already been undone." }
+        db.execSQL("DELETE FROM items WHERE transaction_id IN (SELECT id FROM transactions WHERE import_id = ?)", arrayOf<Any>(id))
+        val gone = db.delete("transactions", "import_id = ?", arrayOf(id.toString()))
+        db.execSQL("DELETE FROM imports WHERE id = ?", arrayOf<Any>(id))
+        // With none of its payments left, the account's starting balance must not count as money either.
+        db.execSQL("DELETE FROM openings WHERE account = ? AND NOT EXISTS (SELECT 1 FROM transactions WHERE account = ?)", arrayOf<Any>(account, account))
+        refresh()
+        gone
+    }
 
     fun setting(key: String): String? = db.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key))
         .use { c -> if (c.moveToFirst()) c.getString(0) else null }
@@ -561,7 +609,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
-            }))
+            })).put("layouts", layoutsJson())
     }
 
     /** [giftNotes]: changes to gift cards made here that the laptop could not make, with why. */
@@ -642,6 +690,15 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 runCatching { opening(it.getString("account"), LocalDate.parse(it.getString("date")), it.getLong("pence")) }
             }
         }
+        // Kinds of statement learned on either side, so each bank is asked about only once.
+        reply.optJSONArray("layouts")?.let { list ->
+            for (i in 0 until list.length()) list.optJSONObject(i)?.let {
+                val key = it.optString("key")
+                val changedAt = it.optString("changed")
+                if (key.length in 1..400 && Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt)) putLayout(key, it.optString("account").take(40), it.optInt("auto") == 1, changedAt)
+            }
+        }
+        setSetting(SYNCED_IMPORT, lastImport().toString())
         // Subcategories as the laptop now has them (it has taken any made here).
         reply.optJSONObject("categoryParents")?.let { map ->
             db.execSQL("UPDATE categories SET parent = NULL")

@@ -143,7 +143,7 @@ fun SettingsPage(session: Session, laptop: @Composable () -> Unit, toast: (Strin
 
 /** One statement in the import queue, as it is read. */
 data class Staged(val name: String, val status: Status, val detail: String = "") {
-    enum class Status(val label: String) { WAITING("WAITING"), READING("READING"), PASSWORD("NEEDS PASSWORD"), DONE("DONE"), FAILED("FAILED") }
+    enum class Status(val label: String) { WAITING("WAITING"), READING("READING"), PASSWORD("NEEDS PASSWORD"), QUESTION("QUESTION"), DONE("DONE"), FAILED("FAILED") }
 }
 
 /** The import queue: each file with its state, so a long batch shows where it is. */
@@ -161,7 +161,7 @@ fun ImportQueue(queue: List<Staged>) {
             }
             val tint = when (s.status) {
                 Staged.Status.DONE -> Palette.Green; Staged.Status.FAILED -> Palette.Red
-                Staged.Status.PASSWORD -> Palette.Amber; Staged.Status.READING -> Palette.Steel; Staged.Status.WAITING -> Palette.Muted
+                Staged.Status.PASSWORD, Staged.Status.QUESTION -> Palette.Amber; Staged.Status.READING -> Palette.Steel; Staged.Status.WAITING -> Palette.Muted
             }
             StatusPill(s.status.label, tint)
         }

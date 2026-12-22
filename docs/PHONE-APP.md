@@ -104,6 +104,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 ## Adding data on the phone
 
 - **Statements:** Accounts → import a statement PDF or bank CSV. It is read in memory and never saved.
+  Any bank's PDF works: the first from a new bank is shown to you to be named, and after that it is known
+  ([how it is checked](USING.md#statement-pdfs-any-bank)). **Undo** beside the result takes out what the file added,
+  until the next sync with your laptop. **Forget** under *Kinds of statement learned* makes it ask again.
 - **Cash payments:** press **+**, type the amount on the keypad and choose a category.
 - **Bills:** Accounts → **Take photo** opens your camera app, or **Bill photos** picks up to 10 photos you
   already have. They are read on the phone with ML Kit (no internet) and never kept. Matching works as
@@ -157,7 +160,7 @@ When Windows asks whether Java may use the network, allow **private networks onl
 | Colours and fonts | `ui/Theme.kt` |
 | Logo | `android/icon/money-tracker-logo.jpg`, then make the launcher sizes into `res/drawable-*dpi/ic_launcher_foreground.png` (108 dp; only the middle 72 dp shows, so keep the face and ledger there) |
 | Built-in categories and keyword rules | `core/Categories.kt`. Keep it the same as the laptop's `Categories.java` ([why](CONFIGURATION.md#categories-and-keyword-rules)) |
-| Statement layouts | `core/Statements.kt`, `core/Csv.kt` |
+| Statement layouts | `core/Statements.kt`, `core/Csv.kt`; any other bank: `core/AnyStatement.kt`, kept the same as the laptop's `AnyStatement.java` |
 | Bill reading and matching | `core/Bills.kt`, `data/BillReader.kt`, `data/Repository.kt` |
 | Screens | `ui/` |
 | App name and version | `app/build.gradle.kts` (`versionCode` must go up for each update) and `res/values` |

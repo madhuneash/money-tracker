@@ -69,6 +69,9 @@ public final class Store {
                 + "date TEXT NOT NULL, pence INTEGER NOT NULL)");
         // Statement layouts learned from files: which account each belongs to, and nothing about its contents.
         db.run("CREATE TABLE IF NOT EXISTS layouts (key TEXT PRIMARY KEY, account TEXT NOT NULL, auto INTEGER NOT NULL, added TEXT NOT NULL)");
+        // When it last changed, so the newer of the phone's and laptop's copies wins. One forgotten stays without an account.
+        if (db.rows("PRAGMA table_info(layouts)").stream().noneMatch(c -> "changed".equals(c.get("name"))))
+            db.run("ALTER TABLE layouts ADD COLUMN changed TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'");
         db.run("CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY COLLATE NOCASE, "
                 + "target INTEGER NOT NULL, saved INTEGER NOT NULL, due TEXT)");
         db.run("CREATE TABLE IF NOT EXISTS gift_cards (transaction_id TEXT PRIMARY KEY, "
@@ -209,22 +212,45 @@ public final class Store {
 
     /** Statement layouts learned so far. auto: the next statement like it is imported without asking. */
     public synchronized List<Map<String, Object>> layouts() {
-        return db.rows("SELECT key, account, auto, added FROM layouts ORDER BY account, key");
+        return db.rows("SELECT key, account, auto, added FROM layouts WHERE account <> '' ORDER BY account, key");
     }
 
     public synchronized Optional<Map<String, Object>> layout(String key) {
-        return key.isEmpty() ? Optional.empty() : db.rows("SELECT key, account, auto, added FROM layouts WHERE key = ?", key).stream().findFirst();
+        return key.isEmpty() ? Optional.empty() : db.rows("SELECT key, account, auto, added FROM layouts WHERE key = ? AND account <> ''", key).stream().findFirst();
     }
 
     public synchronized void saveLayout(String key, String account, boolean auto) throws IOException {
         if (key.isEmpty()) return;
-        String a = label(account);
-        change(() -> db.run("INSERT INTO layouts (key, account, auto, added) VALUES (?, ?, ?, ?) ON CONFLICT (key) "
-                + "DO UPDATE SET account = excluded.account, auto = excluded.auto", key, a, auto ? 1 : 0, LocalDate.now().toString()));
+        putLayout(key, label(account), auto, now());
+    }
+
+    private static String now() {
+        return java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString();
+    }
+
+    private void putLayout(String key, String account, boolean auto, String changed) throws IOException {
+        change(() -> db.run("INSERT INTO layouts (key, account, auto, added, changed) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET "
+                + "account = excluded.account, auto = excluded.auto, changed = excluded.changed WHERE excluded.changed > layouts.changed",
+                key, account, auto ? 1 : 0, LocalDate.now().toString(), changed));
+    }
+
+    /** Every kind of statement learned, forgotten ones too, for the phone. */
+    public synchronized List<Map<String, Object>> layoutsForPhone() {
+        return db.rows("SELECT key, account, auto, changed FROM layouts");
+    }
+
+    /** Takes the phone's; the newer change to each wins. */
+    public synchronized void mergeLayouts(List<?> list) throws IOException {
+        if (list.size() > 200) throw new IllegalArgumentException("Too much to sync at once.");
+        for (Object o : list)
+            if (o instanceof Map<?, ?> m && m.get("key") instanceof String key && !key.isEmpty() && key.length() <= 400
+                    && m.get("account") instanceof String a && a.length() <= 40 && m.get("changed") instanceof String changed
+                    && changed.matches("20\\d\\d-[0-9T:.Z-]{6,30}"))
+                putLayout(key, mask(a), m.get("auto") instanceof Number n && n.intValue() == 1, changed);
     }
 
     public synchronized void forgetLayout(String key) throws IOException {
-        change(() -> db.run("DELETE FROM layouts WHERE key = ?", key));
+        putLayout(key, "", false, now());
     }
 
     public synchronized long lastImport() {
@@ -236,9 +262,13 @@ public final class Store {
         change(() -> {
             if (db.number("SELECT COUNT(*) FROM imports WHERE id = ?", id) == 0)
                 throw new IllegalArgumentException("Unknown import.");
+            Object account = db.rows("SELECT account_id FROM imports WHERE id = ?", id).getFirst().get("account_id");
             db.run("DELETE FROM transactions WHERE import_id = ?", id);
             db.run("DELETE FROM receipts WHERE import_id = ?", id);
             db.run("DELETE FROM imports WHERE id = ?", id);
+            // With none of its payments left, the account's starting balance must not count as money either.
+            if (account != null) db.run("DELETE FROM openings WHERE account = (SELECT name FROM accounts WHERE id = ?1) "
+                    + "AND NOT EXISTS (SELECT 1 FROM transactions WHERE account_id = ?1)", account);
             refresh();
             return null;
         });

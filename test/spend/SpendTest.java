@@ -2002,6 +2002,21 @@ public final class SpendTest {
         eq(List.of(Map.of("account", "HDFC savings", "date", "2026-09-01", "pence", 50000L)),
                 s.openings(), "an earlier opening from the phone wins; odd ones are skipped");
 
+        // Kinds of statement learned on the phone or here: the newer change wins, and a forgotten one stays forgotten.
+        s.saveLayout("examplebank|date,details,amount", "Example savings", true);
+        s.mergeLayouts(List.of(Map.of("key", "examplebank|date,details,amount", "account", "Older name", "auto", 1, "changed", "2026-02-01T10:00:00Z"),
+                Map.of("key", "otherbank|date,details,amount", "account", "Other current", "auto", 0, "changed", "2026-02-01T10:00:00Z"),
+                Map.of("key", "bad", "account", "Bad", "auto", 1, "changed", "soon"), "odd"));
+        eq("[Example savings 1, Other current 0]", s.layouts().stream().map(l -> l.get("account") + " " + l.get("auto")).toList().toString(), "layouts from both");
+        s.forgetLayout("otherbank|date,details,amount");
+        s.mergeLayouts(List.of(Map.of("key", "otherbank|date,details,amount", "account", "Other current", "auto", 0, "changed", "2026-02-01T10:00:00Z")));
+        eq(1, s.layouts().size(), "forgotten here, so the phone's older copy does not bring it back");
+        eq(2, s.layoutsForPhone().size(), "and the phone is told");
+        s.opening("Example savings", LocalDate.of(2026, 11, 1), 5000);
+        s.add("Example savings", Csv.parse("05/11/2026,A SHOP,-3.00\n", false));
+        s.removeImport(s.lastImport());
+        eq(1, s.openings().size(), "an undone import takes its account's starting balance with it");
+
         // A credit card starts with a debt or nothing; its limit is never money.
         Path file = dir.resolve("card-limit.db");
         Store card = new Store(file);

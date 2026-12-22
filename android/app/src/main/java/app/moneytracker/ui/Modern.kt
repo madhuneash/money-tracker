@@ -153,8 +153,10 @@ fun FormSheet(
             }
             text?.let { ProvideTextStyle(MaterialTheme.typography.bodyLarge) { it() } }
             Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                dismissButton?.let { it(); Spacer(Modifier.width(8.dp)) }
+            // With large text the two may not fit side by side: then one goes below the other, never onto two lines.
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                dismissButton?.invoke()
                 confirmButton()
             }
         }

@@ -8,6 +8,7 @@ import app.moneytracker.core.BillItem
 import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
 import app.moneytracker.core.GiftCards
+import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
 import app.moneytracker.security.KeyStoreProblem
 import app.moneytracker.security.Vault
@@ -44,6 +45,70 @@ class DataOnDeviceTest {
         12/11/2026,MYSTERY PAYEE,-7.00
     """.trimIndent()
 
+    /** A bank the app has no reader for, as a real PDF: asked about once, then known; undone; forgotten; shared with the laptop. */
+    @Test fun anyBanksStatement() {
+        val page = """
+            Madeup Building Society                      www.madeupsociety.co.uk
+            Date         Description                     Money out    Money in     Balance
+            1 Nov 2026   Opening balance                                            100.00
+            2 Nov 2026   CORNER SHOP                         12.50                   87.50
+            3 Nov 2026   SALARY EXAMPLE LTD                             1,000.00   1,087.50
+            30 Nov 2026  Closing balance                                          1,087.50
+        """.trimIndent()
+        val session = app.session
+        session.open(vault.create("246824".toCharArray()))
+        val importer = Importer(context)
+        fun import(text: String, typed: Pair<Long, Long>? = null, answer: Importer.Answer? = null) =
+            importer.import(session, pdf(text), null, null, typed, answer)
+
+        val shown = import(page)
+        assertEquals("Madeupsociety 2 true", "${shown.learn?.account} ${shown.learn?.rows?.size} ${shown.learn?.remember}")
+        assertEquals("nothing is kept until you say so", 0, session.repo!!.entries().size)
+        val answer = Importer.Answer("Example savings", Country.UK, true)
+        val done = import(page, answer = answer)
+        assertEquals("2 Example savings", "${done.added} ${done.account}")
+        assertEquals(listOf(-1250L, 100000L), session.repo!!.entries().map { it.pence }.sorted())
+        assertEquals(10000L, session.repo!!.openings().single().pence)
+        val again = import(page)
+        assertEquals("known now, and nothing twice", "0 Example savings null", "${again.added} ${again.account} ${again.learn}")
+
+        session.repo!!.removeImport(done.importId!!)
+        assertEquals("undone, with its starting balance", 0, session.repo!!.entries().size + session.repo!!.openings().size)
+        assertTrue(import(page.replace("12.50 ", "13.50 ")).error!!.startsWith("The payments read do not add up"))
+
+        // No balances printed: asked for, and checked.
+        val bare = page.lines().filterNot { "balance " in it }.joinToString("\n")
+        assertTrue(import(bare).needsBalances)
+        assertTrue(import(bare, 10000L to 5L).error!!.startsWith("The payments read do not add up"))
+        assertEquals(2, import(bare, 10000L to 108750L).added)
+
+        val r = session.repo!!
+        val key = r.layouts().single().key
+        val sent = r.syncPayload().getJSONArray("layouts").getJSONObject(0)
+        assertEquals("Example savings", sent.getString("account"))
+        val last = r.lastImport()
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("layouts", JSONArray()
+            .put(JSONObject().put("key", key).put("account", "Older").put("auto", 1).put("changed", "2026-01-01T00:00:00.000Z"))
+            .put(JSONObject().put("key", "other|date,details,amount").put("account", "Other").put("auto", 0).put("changed", "2026-01-02T00:00:00.000Z"))))
+        assertEquals(listOf("Example savings", "Other"), r.layouts().map { it.account })
+        assertThrows("the laptop has them now", IllegalArgumentException::class.java) { r.removeImport(last) }
+        r.forgetLayout(key)
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("layouts", JSONArray().put(sent)))
+        assertEquals("forgotten stays forgotten", listOf("Other"), r.layouts().map { it.account })
+    }
+
+    private fun pdf(text: String): android.net.Uri {
+        val paint = android.graphics.Paint().apply { typeface = android.graphics.Typeface.MONOSPACE; textSize = 10f }
+        val document = android.graphics.pdf.PdfDocument()
+        val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(700, 400, 1).create())
+        text.lines().forEachIndexed { n, line -> page.canvas.drawText(line, 24f, 40f + n * 14f, paint) }
+        document.finishPage(page)
+        val file = File(context.cacheDir, "statement-test.pdf")
+        file.outputStream().use(document::writeTo)
+        document.close()
+        return android.net.Uri.fromFile(file)
+    }
+
     @Before fun clean() = reset()
     @After fun tidy() = reset()
 
@@ -54,6 +119,7 @@ class DataOnDeviceTest {
         Repository.delete(context)
         vault.destroy()
         File(context.filesDir, "test-fail-keys").delete()
+        File(context.cacheDir, "statement-test.pdf").delete()
     }
 
     private fun open(): Repository = Repository.open(context, ByteArray(32) { it.toByte() }).also { repo = it }

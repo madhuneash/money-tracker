@@ -40,7 +40,7 @@ income in the India view; the two are not matched.
 ### Statement PDFs (any bank)
 
 HSBC (credit card and current account), Monzo, HDFC and City Union Bank have readers of their own. For any other
-bank the laptop app works out the layout itself:
+bank the app works out the layout itself, on the laptop and on the phone:
 
 1. The first time, it shows a few of the payments it read and the totals. Give the account a name and press **Import**.
 2. The next statement of that kind is imported without asking. If you have two accounts with the bank, untick
@@ -50,8 +50,8 @@ bank the laptop app works out the layout itself:
 It accepts a statement only when every balance follows from the one before and the payments lead from the opening to
 the closing balance, or add up to the printed totals. Letters, invoices, scans and altered statements are refused.
 **Undo** beside the result removes what the file added, and **Forget** under *Kinds of statement learned* removes what
-was remembered: the bank's web address, its column headings and your account name, nothing else. The phone app
-reads the banks with their own readers; statements from other banks go in on the laptop and reach the phone by sync.
+was remembered: the bank's web address, its column headings and your account name, nothing else. A sync shares what
+was learned, so each kind of statement is asked about once, on whichever device sees it first.
 
 ### HSBC, Monzo, HDFC and City Union Bank
 

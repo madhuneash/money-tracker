@@ -1,0 +1,139 @@
+== Money out, money in and balance, over two pages
+madeupsociety|date,description,money out,money in,balance | Madeupsociety | uk | 10000 to 29275 | 2026-11-02 CORNER SHOP LONDON -1250; 2026-11-03 SALARY EXAMPLE LTD 100000; 2026-11-09 REFUND FROM www.someshop.com 525; 2026-11-30 RENT -80000
+Madeup Building Society                      www.madeupsociety.co.uk
+A PERSON                                     Statement period 1 November 2026 to 30 November 2026
+Date         Description                     Money out    Money in     Balance
+1 Nov 2026   Opening balance                                            100.00
+2 Nov 2026   CORNER SHOP                         12.50                   87.50
+             LONDON
+3 Nov 2026   SALARY EXAMPLE LTD                             1,000.00   1,087.50
+Madeup Building Society                      www.madeupsociety.co.uk
+Date         Description                     Money out    Money in     Balance
+9 Nov 2026   REFUND FROM www.someshop.com                       5.25   1,092.75
+30 Nov 2026  RENT                               800.00                  292.75
+30 Nov 2026  Closing balance                                            292.75
+== Newest first, with minus signs
+starlingbank|date,transaction amount,balance | Starling | uk | 10000 to 11900 | 2026-11-02 TEA -1100; 2026-11-04 FROM A FRIEND 5000; 2026-11-05 BOOKS -2000
+Starling Bank                                 starlingbank.com
+Money in      £50.00
+Money out     £31.00
+Date         Transaction            Amount      Balance
+05/11/2026   BOOKS                  -£20.00     £119.00
+04/11/2026   FROM A FRIEND          +£50.00     £139.00
+02/11/2026   TEA                    -£11.00      £89.00
+== A credit card without years
+ |  | uk | -20000 to -8049 | 2025-12-28 TRAIN TICKETS -4550; 2026-01-02 PAYMENT THANK YOU 20000; 2026-01-09 GROCER -3499
+Example Card Company                    Statement date 15 January 2026
+Credit limit £3,000.00                  Minimum payment £25.00
+Previous balance        £200.00
+New balance             £80.49
+Transaction date   Details                      Amount
+28 Dec             TRAIN TICKETS                 45.50
+2 Jan              PAYMENT THANK YOU            200.00 CR
+9 Jan              GROCER                        34.99
+== No signs, several payments under one date
+state bank of india|txn date,narration,amount,balance | State Bank of India | in | 100000 to 265000 | 2026-11-01 UPI-EXAMPLE STORE -10000; 2026-11-01 UPI-EXAMPLE CAFE -25000; 2026-11-04 NEFT EXAMPLE EMPLOYER 200000
+State Bank of India            IFSC SBIN0000000
+Opening Balance   Total Debits   Total Credits   Closing Balance
+      1,000.00         350.00        2,000.00          2,650.00
+Txn Date      Narration                  Amount        Balance
+01-Nov-26     UPI/EXAMPLE STORE          100.00         900.00
+              UPI/EXAMPLE CAFE           250.00         650.00
+04-Nov-26     NEFT EXAMPLE EMPLOYER    2,000.00       2,650.00
+== A layout with its own reader: HDFC
+hdfcbank|date,narration,chq /ref no,value dt,withdrawal amt,deposit amt,closing balance | HDFC | uk | 100000 to 5076200 | 2026-11-01 NEFT CR-MADE0000001-MADEUP EMPL LTD-SALARY NOV 5000000; 2026-11-03 UPI-EXAMPLE FOOD-ORDER -45000; 2026-11-30 INTEREST PAID TILL STATEMENT SUMMARY :- 21200
+Page No .: 1                                                HDFC Bank      www.hdfcbank.com
+From : 01/11/2026     To : 30/11/2026                       Statement of account
+Date       Narration                          Chq./Ref.No.       Value Dt    Withdrawal Amt.  Deposit Amt.  Closing Balance
+01/11/26   NEFT CR-MADE0000001-MADEUP EMPL    MADE260000000001   01/11/26                        50,000.00        51,000.00
+           LTD-SALARY NOV
+03/11/26   UPI-EXAMPLE FOOD-ORDER             0000000000000001   03/11/26             450.00                      50,550.00
+30/11/26   INTEREST PAID TILL 30-NOV-2026     0000000000000005   30/11/26                           212.00        50,762.00
+STATEMENT SUMMARY :-
+Opening Balance   Dr Count   Cr Count        Debits       Credits   Closing Bal
+       1,000.00          1          2        450.00     50,212.00     50,762.00
+== A layout with its own reader: Monzo
+monzo|date,description,amount,balance | Monzo | uk | 10000 to 12500 | 2026-11-02 EXAMPLE BUS -1000; 2026-11-05 A Friend 4000; 2026-11-06 EXAMPLE BAKERY -500
+Monzo current account                          monzo.com
+Total outgoings   -£15.00      Total deposits   +£40.00
+Date         Description                      (GBP) Amount   (GBP) Balance
+06/11/2026   EXAMPLE BAKERY                          -5.00          125.00
+05/11/2026   A Friend                                40.00          130.00
+02/11/2026   EXAMPLE BUS                            -10.00           90.00
+== A layout with its own reader: HSBC card
+hsbc|received by us,transaction date,details,amount|card | HSBC credit card | uk | -5000 to -6230 | 2026-11-02 EXAMPLE SHOP -6230; 2026-11-10 PAYMENT THANK YOU 5000
+HSBC UK credit card            Credit limit £1,000.00
+Previous Balance      £50.00
+New Balance           £62.30
+Received by us   Transaction date   Details                       Amount
+03 Nov 26        02 Nov 26          EXAMPLE SHOP                   62.30
+10 Nov 26        10 Nov 26          PAYMENT - THANK YOU            50.00CR
+== A changed payment
+refused: The payments read do not add up to the balances on this statement, so nothing was imported.
+Madeup Building Society                      www.madeupsociety.co.uk
+A PERSON                                     Statement period 1 November 2026 to 30 November 2026
+Date         Description                     Money out    Money in     Balance
+1 Nov 2026   Opening balance                                            100.00
+2 Nov 2026   CORNER SHOP                         12.50                   87.50
+             LONDON
+3 Nov 2026   SALARY EXAMPLE LTD                             1,000.00   1,087.50
+Madeup Building Society                      www.madeupsociety.co.uk
+Date         Description                     Money out    Money in     Balance
+9 Nov 2026   REFUND FROM www.someshop.com                       5.25   1,092.75
+30 Nov 2026  RENT                               801.00                  292.75
+30 Nov 2026  Closing balance                                            292.75
+== A changed balance
+refused: The payments read do not add up to the balances on this statement, so nothing was imported.
+Madeup Building Society                      www.madeupsociety.co.uk
+A PERSON                                     Statement period 1 November 2026 to 30 November 2026
+Date         Description                     Money out    Money in     Balance
+1 Nov 2026   Opening balance                                            100.00
+2 Nov 2026   CORNER SHOP                         12.50                   87.50
+             LONDON
+3 Nov 2026   SALARY EXAMPLE LTD                             1,000.00   1,087.51
+Madeup Building Society                      www.madeupsociety.co.uk
+Date         Description                     Money out    Money in     Balance
+9 Nov 2026   REFUND FROM www.someshop.com                       5.25   1,092.75
+30 Nov 2026  RENT                               800.00                  292.75
+30 Nov 2026  Closing balance                                            292.75
+== A changed card payment
+refused: The payments read do not add up to the balances on this statement, so nothing was imported.
+Example Card Company                    Statement date 15 January 2026
+Credit limit £3,000.00                  Minimum payment £25.00
+Previous balance        £200.00
+New balance             £80.49
+Transaction date   Details                      Amount
+28 Dec             TRAIN TICKETS                 45.50
+2 Jan              PAYMENT THANK YOU            200.00 CR
+9 Jan              GROCER                        43.99
+== No balances or totals printed
+refused: Found 3 payments, but not the statement's opening and closing balance. Type them as printed, so the payments can be checked.
+Starling Bank                                 starlingbank.com
+Date         Transaction            Amount      Balance
+05/11/2026   BOOKS                  -£20.00     £119.00
+04/11/2026   FROM A FRIEND          +£50.00     £139.00
+02/11/2026   TEA                    -£11.00      £89.00
+== An invoice
+refused: This does not look like a bank statement: no table of dates and amounts was found.
+Example Traders Ltd            Invoice
+Invoice date 3 November 2026
+Description            Qty     Price     Amount
+Desk lamp               1      20.00      20.00
+Total                                     20.00
+== A payslip
+refused: Found 2 payments, but not the statement's opening and closing balance. Type them as printed, so the payments can be checked.
+Example Employer          Payslip
+Pay date      Details             Amount
+30/11/2026    Basic pay         2,000.00
+30/11/2026    Income tax          300.00
+Net pay                         1,700.00
+== American dates written out, and a description on three lines
+examplebank|date,details,debit,credit,balance | Examplebank | uk | 1000 to 3550 | 2026-11-03 COFFEE HIGH STREET EXAMPLETOWN -450; 2026-11-09 GIFT 3000
+Example Bank                 www.examplebank.net
+Starting balance   £10.00
+Ending balance   £35.50
+Date             Details                   Debit      Credit     Balance
+Nov 3, 2026      COFFEE                     4.50                    5.50
+                 HIGH STREET
+                 EXAMPLETOWN
+Nov 9, 2026      GIFT                                   30.00      35.50

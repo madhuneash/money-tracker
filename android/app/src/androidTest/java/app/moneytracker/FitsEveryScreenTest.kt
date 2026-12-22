@@ -2,6 +2,7 @@ package app.moneytracker
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,8 +17,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
+import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
+import app.moneytracker.core.Row
+import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
+import app.moneytracker.ui.BalancesSheet
+import app.moneytracker.ui.LearnSheet
+import app.moneytracker.ui.MoneyTheme
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -169,6 +176,36 @@ class FitsEveryScreenTest {
         } catch (t: Throwable) {
             at("stopped here")
             throw AssertionError("On ${s.name}: ${t.message}\nFound so far:\n" + problems.distinct().joinToString("\n"), t)
+        } finally { scenario.close() }
+        statements(s)
+    }
+
+    /** What is asked about a statement from a new bank; Android's file picker cannot be driven here, so it is shown by itself. */
+    private fun statements(s: Shape) {
+        val rows = listOf(Row(java.time.LocalDate.of(2026, 11, 2), "A SHOP WITH QUITE A LONG NAME IN A LONG STREET", -123456789),
+            Row(java.time.LocalDate.of(2026, 11, 30), "SALARY", 987654321))
+        val found = Importer.Learn("Madeup Building Society", Country.UK, true, rows, true)
+        var learned: Importer.Answer? = null
+        var typed: Pair<Long, Long>? = null
+        val asking = androidx.compose.runtime.mutableStateOf(true)
+        val scenario = ActivityScenario.launch(androidx.activity.ComponentActivity::class.java)
+        try {
+            scenario.onActivity { a -> a.setContent { MoneyTheme {
+                if (asking.value) LearnSheet("statement_november.pdf", found) { learned = it; asking.value = false }
+                else BalancesSheet("statement_november.pdf", "Found 3 payments, but not its balances.") { typed = it }
+            } } }
+            see("New kind of statement"); see("Keep \"credit card\""); Thread.sleep(500); check("${s.name} new statement")
+            compose.onNodeWithTag("account name").performScrollTo().performTextReplacement("Madeup credit card")
+            Thread.sleep(800) // the keyboard slides up and moves the sheet: a tap before it settles lands beside the button
+            compose.onNodeWithText("Import").performScrollTo(); Thread.sleep(300); check("${s.name} new statement button")
+            compose.onNodeWithText("Import").performClick()
+            see("Check this statement"); assertTrue("$learned", learned?.account == "Madeup credit card" && learned!!.auto)
+            compose.onNodeWithTag("Opening balance").performScrollTo().performTextReplacement("-12.50")
+            compose.onNodeWithTag("Closing balance").performScrollTo().performTextReplacement("100")
+            Thread.sleep(800); check("${s.name} balances")
+            compose.onNodeWithText("Check").performScrollTo(); Thread.sleep(300); check("${s.name} balances button")
+            compose.onNodeWithText("Check").performClick(); compose.waitForIdle()
+            assertTrue("$typed", typed == -1250L to 10000L)
         } finally { scenario.close() }
     }
 }

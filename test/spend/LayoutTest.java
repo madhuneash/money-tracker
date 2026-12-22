@@ -26,6 +26,16 @@ public final class LayoutTest {
         return String.join("; ", f.rows().stream().map(r -> r.date() + " " + r.description() + " " + r.pence()).toList());
     }
 
+    /** One line saying all that was read, or why nothing was; the phone's AnyStatementTest writes the same. */
+    static String answer(String text) {
+        try {
+            AnyStatement.Found f = read(text);
+            return f.key() + " | " + f.suggestedAccount() + " | " + f.country().code + " | " + f.opening() + " to " + f.closing() + " | " + rows(f);
+        } catch (IllegalArgumentException e) {
+            return "refused: " + e.getMessage();
+        }
+    }
+
     private static String bill(Map<String, Object> b) {
         StringBuilder s = new StringBuilder("shop " + b.get("shop") + " | date " + b.get("date") + " | total " + b.get("total"));
         for (Object o : (List<?>) b.get("items")) {
@@ -224,6 +234,12 @@ public final class LayoutTest {
         for (var e : own.entrySet())
             eq(e.getValue().apply(e.getKey().replaceAll(" {2,}", " ")).stream().map(r -> r.date() + " " + r.pence()).sorted().toList(),
                     read(e.getKey()).rows().stream().map(r -> r.date() + " " + r.pence()).sorted().toList(), "agrees with " + e.getKey().lines().findFirst().orElse(""));
+        // The phone reads the same file to the same answers.
+        for (String part : Files.readString(Path.of("test/fixtures/any-statements.txt")).split("(?m)^== ")) {
+            if (part.isBlank()) continue;
+            String[] lines = part.split("\\r?\\n", 3);
+            eq(lines[1], answer(lines[2]), lines[0]);
+        }
         // Bills in PDF form; the phone reads the same file to the same answers.
         for (String part : Files.readString(Path.of("test/fixtures/pdf-bills.txt")).split("(?m)^== ")) {
             if (part.isBlank()) continue;

@@ -43,6 +43,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
     var rules by mutableStateOf<Map<String, String>>(emptyMap())
         private set
     var imports by mutableStateOf<List<Repository.Import>>(emptyList())
+    var layouts by mutableStateOf<List<Repository.Layout>>(emptyList())
         private set
     /** Each account's balance before its earliest statement that prints one. */
     var openings by mutableStateOf<List<app.moneytracker.core.Opening>>(emptyList())
@@ -115,6 +116,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         budgets = r.budgetList()
         rules = r.rules()
         imports = r.imports()
+        layouts = r.layouts()
         openings = r.openings()
         pendingBills = r.pendingBills()
         itemized = r.withItems()
@@ -127,6 +129,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         main = null
         key?.fill(0)
         key = null
+        layouts = emptyList()
         entries = emptyList(); categories = emptyList(); parents = emptyMap(); budgets = emptyList(); rules = emptyMap(); imports = emptyList(); pendingBills = emptyList(); itemized = emptySet()
     }
 
