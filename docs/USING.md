@@ -309,8 +309,11 @@ statement** and are saved by themselves when the payment is imported.
 
 - **Current savings** is what is in savings now: payments in the **Savings** category, put in less taken out.
   They are neither spending nor income, so they have their own dark yellow colour and their own **SAVINGS** filter
-  in Transactions. On the phone, see **Stats → Savings**; on the laptop, Overview and **Goals & net worth**. Interest,
-  and money saved before your first statement, are not included.
+  in Transactions. On the phone, see **Stats → Savings**; on the laptop, Overview and **Goals & net worth**. Interest
+  is not included.
+- **Starting amount** (optional): if you already had savings before your first statement, add them with **Add a starting
+  amount** on the phone's Savings tab, or under the Savings table on the laptop. Without it, savings come only from your
+  statements. It can be changed or removed at any time, and syncs both ways.
 - **Left over so far** (Overview) is income less UK spending, money sent abroad and unused gift card
   money, up to the latest day every account in use is imported to. Hover over it to see the sum. It is
   not a bank balance.

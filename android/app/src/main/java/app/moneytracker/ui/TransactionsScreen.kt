@@ -41,7 +41,7 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                        openings: List<app.moneytracker.core.Opening> = emptyList(),
                        onDelete: (List<String>) -> Unit = {}, onShare: (List<String>) -> Unit = {}, onAdd: () -> Unit = {},
                        onDuplicate: (Entry) -> Unit = {}, onCategory: (Entry) -> Unit = {}, onRefresh: suspend () -> Unit = {},
-                       accounts: List<Entry> = entries) {
+                       accounts: List<Entry> = entries, savingsStart: Long = 0) {
     var period by rememberSaveable(saver = PeriodSaver) { mutableStateOf(Period(Mode.DAY, Ledger.lastActiveDay(entries, LocalDate.now()))) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -106,9 +106,9 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
             // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
             val balanceDay = minOf(period.to, maxOf(LocalDate.now(), entries.maxOfOrNull { it.date } ?: LocalDate.now()))
             val balance = remember(accounts, openings, balanceDay) { Ledger.balanceAt(accounts, balanceDay, openings) }
-            val pot = remember(accounts, balanceDay) { Ledger.savings(accounts, balanceDay) }
+            val pot = remember(accounts, balanceDay, savingsStart) { Ledger.savings(accounts, balanceDay, savingsStart) }
             val saves = remember(accounts) { accounts.any(Ledger::isSaving) }
-            SummaryStrip(Ledger.totals(inPeriod), balance, if (saves) pot.held else null)
+            SummaryStrip(Ledger.totals(inPeriod), balance, if (saves || savingsStart > 0) pot.held else null)
         }
         FilterRow(filter) { filter = it }
     }

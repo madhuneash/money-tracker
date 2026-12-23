@@ -1834,6 +1834,19 @@ public final class SpendTest {
         eq("38000 50000 12000", pot.get("held") + " " + pot.get("putIn") + " " + pot.get("takenOut"), "current savings: put in less taken out");
         eq("[2026-11 38000, 2026-10 50000]", ((List<?>) pot.get("months")).stream().map(o -> (Map<?, ?>) o)
                 .map(m -> m.get("month") + " " + m.get("held")).toList().toString(), "savings at the end of each month, newest first");
+        eq(0L, pot.get("start"), "no starting amount unless one is added");
+        eq(null, flow.savingsStartForPhone(), "and none is sent to the phone");
+        flow.setSavingsStart(100000);
+        eq("138000 [138000, 150000]", flow.savingsPot().get("held") + " " + ((List<?>) flow.savingsPot().get("months")).stream()
+                .map(o -> ((Map<?, ?>) o).get("held")).toList(), "savings from before the first statement count in every month");
+        eq(-12000L, flow.summary("2026-11").get("saved"), "but are not a payment in any of them");
+        flow.mergeSavingsStart(Map.of("pence", 5L, "changed", "2026-01-01T00:00:00Z"));
+        eq(100000L, flow.savingsPot().get("start"), "an older change from the phone does not win");
+        for (Object odd : new Object[] { "x", Map.of("pence", -5L, "changed", "2099-01-01T00:00:00Z"), Map.of("pence", 5L, "changed", "later") })
+            flow.mergeSavingsStart(odd);
+        eq(100000L, flow.savingsPot().get("start"), "odd ones are skipped");
+        flow.mergeSavingsStart(Map.of("pence", 0L, "changed", "2098-01-01T00:00:00Z"));
+        eq("38000 0", flow.savingsPot().get("held") + " " + flow.savingsStartForPhone().get("pence"), "removed on the phone, so removed here");
         eq(-12000L, flow.summary("2026-11").get("saved"), "a month that took savings out");
         eq(8000L, flow.summary("2026-11").get("income"), "money back from savings is not income");
         eq(false, flow.categoryList().stream().anyMatch(c -> "Savings".equals(c.get("name")) && "spend".equals(c.get("kind"))),

@@ -165,6 +165,14 @@ public class ApiTest {
         t.eq("Enter an amount.", web.error(), "amount as text");
         web.post("/api/balance/delete", "{\"name\":\"Car loan\"}");
         t.eq(1, list(summary(web).get("balances")).size(), "balance removed");
+        web.post("/api/savings/start", "{\"pence\":25000}");
+        t.eq(25000L, map(summary(web).get("savingsPot")).get("start"), "savings from before the first statement");
+        web.post("/api/savings/start", "{\"pence\":-1}");
+        t.eq(400, web.status, "never below zero");
+        web.post("/api/savings/start", "{}");
+        t.eq(400, web.status, "or missing");
+        web.post("/api/savings/start", "{\"pence\":0}");
+        t.eq(0L, map(summary(web).get("savingsPot")).get("start"), "and removed again");
         web.post("/api/goal", "{\"name\":\"Holiday\",\"target\":150000,\"saved\":20000,\"due\":\"2027-06-01\"}");
         t.eq(200, web.status, "goal set " + web.text);
         t.eq("2027-06-01", find(summary(web).get("goals"), "name", "Holiday").get("due"), "goal shown");

@@ -45,6 +45,7 @@ fun StatsScreen(
     entries: List<Entry>, budgets: List<Budget>, categories: List<String>,
     onSetBudget: (String, Long) -> Unit, gifts: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
     openings: List<app.moneytracker.core.Opening> = emptyList(), parents: Map<String, String> = emptyMap(), shown: List<Entry> = entries,
+    savingsStart: Long = 0, onSavingsStart: (Long) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
     var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
@@ -64,7 +65,7 @@ fun StatsScreen(
         }
         }
         if (tab == StatsTab.GIFTS) { gifts(); return@Column }
-        if (tab == StatsTab.SAVINGS) { SavingsPage(entries, onOpen); return@Column }
+        if (tab == StatsTab.SAVINGS) { SavingsPage(entries, savingsStart, onSavingsStart, onOpen); return@Column }
         PeriodHeader(Period(Mode.CALENDAR, ym.atDay(1)), step)
         val totals = Ledger.totals(inMonth)
         // Money left at the end of each month carries on, until it is spent, saved or sent to India. It
@@ -363,22 +364,50 @@ private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, saved: Long, carr
 
 /** What is in savings now, what went in and came out, and every payment behind it, month by month. */
 @Composable
-private fun SavingsPage(entries: List<Entry>, onOpen: (Entry) -> Unit) {
-    val pot = remember(entries) { Ledger.savings(entries) }
+private fun StartingSavings(start: Long, onClose: () -> Unit, onStart: (Long) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    FormSheet(onDismissRequest = onClose, title = { Text("Starting amount") },
+        text = {
+            Column {
+                Text("Optional. Only for savings you already had before your first statement here. Everything since is added up from your statements.",
+                    style = MaterialTheme.typography.bodyMedium)
+                InputField(text, { text = Money.typed(text, it, 12) }, singleLine = true, label = { Text("Savings you already had") }, prefix = { Text(Money.symbol) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("Starting amount"),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                if (start > 0) EdgeRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text("Now " + Money.format(start), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    TextLink("Remove it", onClick = { onStart(0); onClose() })
+                } else Text("Leave this out if your statements cover all your savings.", color = Palette.Muted,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            }
+        },
+        confirmButton = { PopButton(onClick = { onStart(Money.pence(text)); onClose() }, enabled = text.any { it in '1'..'9' }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
+}
+
+@Composable
+private fun SavingsPage(entries: List<Entry>, start: Long, onStart: (Long) -> Unit, onOpen: (Entry) -> Unit) {
+    val pot = remember(entries, start) { Ledger.savings(entries, start = start) }
+    var asking by remember { mutableStateOf(false) }
+    if (asking) StartingSavings(start, { asking = false }, onStart)
     val months = remember(pot) { pot.payments.groupBy { YearMonth.from(it.date) }.toList() }
     LazyColumn(Modifier.testTag("savings list"), contentPadding = PaddingValues(bottom = 96.dp)) {
-        if (pot.payments.isEmpty()) item {
+        if (pot.payments.isEmpty() && start == 0L) item {
             Empty(Icons.Rounded.Savings, "No savings yet", "Open a payment to your savings account and choose the Savings category. It is then added up here.")
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Alignment.Center) { TextLink("I already have savings", onClick = { asking = true }) }
         } else item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).moneyCard().padding(16.dp)) {
                 MicroHeader("Current savings", color = Palette.Savings)
                 Spacer(Modifier.height(4.dp))
                 FitText(Money.format(pot.held), Money.format(pot.held), color = Palette.Savings, style = MaterialTheme.typography.displaySmall)
                 Spacer(Modifier.height(8.dp))
+                if (start > 0) LedgerLine("Already had", Money.format(start), Palette.Savings)
                 LedgerLine("Put in", Money.format(pot.putIn, sign = true), Palette.Savings)
                 LedgerLine("Taken out", Money.format(-pot.takenOut), Palette.Text)
-                Text("Added up from payments in the Savings category. Interest, and money saved before your first statement, are not included.",
+                Text("Added up from the payments in your statements that are in the Savings category" +
+                    (if (start > 0) ", and the starting amount you added." else ".") + " Interest is not included.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                TextLink(if (start > 0) "Change starting amount" else "Add a starting amount (optional)", onClick = { asking = true }, modifier = Modifier.padding(top = 4.dp))
             }
         }
         for ((month, payments) in months) {

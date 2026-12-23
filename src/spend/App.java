@@ -407,6 +407,7 @@ public final class App {
                 Map<?, ?> m = object(body);
                 store.setBalance(text(m, "name"), text(m, "kind"), whole(m, "pence"));
             }
+            case "/api/savings/start" -> store.setSavingsStart(whole(object(body), "pence"));
             case "/api/layout/delete" -> store.forgetLayout(text(object(body), "key"));
             case "/api/import/undo" -> store.removeImport(whole(object(body), "id"));
             case "/api/balance/delete" -> store.removeBalance(text(object(body), "name"));

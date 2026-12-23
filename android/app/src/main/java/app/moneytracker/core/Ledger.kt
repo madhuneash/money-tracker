@@ -76,9 +76,12 @@ data class CategoryShare(val name: String, val pence: Long, val share: Double, v
 /** A run of days inside a month, as the monthly view shows them. */
 data class Stretch(val number: Int, val from: LocalDate, val to: LocalDate, val count: Int, val income: Long, val outcome: Long, val saved: Long = 0)
 
-/** Money put into savings and taken back out, up to a day. [held] is what should be there now, before any interest. */
-data class SavingsPot(val putIn: Long, val takenOut: Long, val payments: List<Entry>) {
-    val held: Long get() = putIn - takenOut
+/**
+ * Money put into savings and taken back out, up to a day. [start] is what was there before the first statement, if you
+ * said so (0: not used). [held] is what should be there now, before any interest.
+ */
+data class SavingsPot(val putIn: Long, val takenOut: Long, val payments: List<Entry>, val start: Long = 0) {
+    val held: Long get() = start + putIn - takenOut
 }
 
 data class MonthBlock(val month: YearMonth, val totals: Totals, val stretches: List<Stretch>)
@@ -100,9 +103,9 @@ object Ledger {
     fun isSaving(e: Entry) = e.category == Categories.SAVINGS
 
     /** Every payment in the Savings category up to the end of [day], newest first, and what they add up to. */
-    fun savings(entries: List<Entry>, day: LocalDate = LocalDate.MAX): SavingsPot {
+    fun savings(entries: List<Entry>, day: LocalDate = LocalDate.MAX, start: Long = 0): SavingsPot {
         val mine = entries.filter { isSaving(it) && !it.date.isAfter(day) }.sortedWith(compareByDescending<Entry> { it.date }.thenBy { it.pence })
-        return SavingsPot(-mine.filter { it.pence < 0 }.sumOf { it.pence }, mine.filter { it.pence > 0 }.sumOf { it.pence }, mine)
+        return SavingsPot(-mine.filter { it.pence < 0 }.sumOf { it.pence }, mine.filter { it.pence > 0 }.sumOf { it.pence }, mine, start)
     }
 
     /** The day to open on: today if it has payments, else the latest day that has any (never a future one). */

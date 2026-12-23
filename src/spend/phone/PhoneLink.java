@@ -187,6 +187,8 @@ public final class PhoneLink {
                 // Opening balances from statements read on either side; the earlier one wins.
                 store.mergeOpenings(body.get("openings") instanceof List<?> o ? o : none);
                 reply.put("openings", store.openings());
+                store.mergeSavingsStart(body.get("savingsStart"));
+                reply.put("savingsStart", store.savingsStartForPhone());
                 reply.put("orders", store.ordersForPhone());
                 reply.put("dates", store.datesForPhone());
                 store.mergeLayouts(body.get("layouts") instanceof List<?> l ? l : none);

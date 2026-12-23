@@ -25,6 +25,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val SYNCED_IMPORT = "import.synced" // the last import the laptop has taken
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
+        private const val SAVINGS_START = "savings.start" // savings from before the first statement: "pence changed"; optional
         private const val VERSION = 10 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
@@ -334,6 +335,20 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     fun setSetting(key: String, value: String?) {
         if (value == null) db.execSQL("DELETE FROM settings WHERE key = ?", arrayOf<Any>(key))
         else db.execSQL("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", arrayOf<Any>(key, value))
+    }
+
+    /** Savings you already had before your first statement; 0 when you have not said, which is the usual case. */
+    fun savingsStart(): Long = savingsStartParts()?.first ?: 0
+
+    private fun savingsStartParts(): Pair<Long, String>? = setting(SAVINGS_START)?.split(' ')
+        ?.let { p -> p.getOrNull(0)?.toLongOrNull()?.let { it to p.getOrElse(1) { "" } } }
+
+    /** 0 takes it away again. It is kept as 0, with when, so a sync does not bring the old one back. */
+    fun setSavingsStart(pence: Long) = putSavingsStart(pence, java.time.Instant.now().toString())
+
+    private fun putSavingsStart(pence: Long, changed: String) {
+        require(pence in 0..100_000_000_000L) { "Enter an amount of zero or more." }
+        if (changed > (savingsStartParts()?.second ?: "")) setSetting(SAVINGS_START, "$pence $changed")
     }
 
     // ------------------------------------------------------------ changing
@@ -813,6 +828,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
             })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson())
+            .also { sent -> savingsStartParts()?.let { (pence, changed) -> sent.put("savingsStart", org.json.JSONObject().put("pence", pence).put("changed", changed)) } }
     }
 
     /** [giftNotes]: changes to gift cards made here that the laptop could not make, with why. */
@@ -892,6 +908,11 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             for (i in 0 until list.length()) list.getJSONObject(i).let {
                 runCatching { opening(it.getString("account"), LocalDate.parse(it.getString("date")), it.getLong("pence")) }
             }
+        }
+        // Savings from before the first statement, if either side was told: the newer change wins.
+        reply.optJSONObject("savingsStart")?.let {
+            val changedAt = it.optString("changed")
+            if (Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt)) runCatching { putSavingsStart(it.getLong("pence"), changedAt) }
         }
         // Kinds of statement learned on either side, so each bank is asked about only once.
         reply.optJSONArray("layouts")?.let { list ->

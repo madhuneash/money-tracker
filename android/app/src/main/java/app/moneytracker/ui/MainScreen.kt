@@ -423,10 +423,14 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 when (Tab.entries[page]) {
                     Tab.HOME -> TransactionsScreen(session.shown, accounts = session.entries, onOpen = { open = it }, onImport = { go(Tab.ACCOUNTS) }, itemized = session.itemized,
                         openings = session.openings, onDelete = { askDelete = it }, onShare = sharePayments, onAdd = { adding = true },
-                        onDuplicate = { askCopy = it }, onCategory = { swapping = it }, onRefresh = refresh)
+                        onDuplicate = { askCopy = it }, onCategory = { swapping = it }, onRefresh = refresh, savingsStart = session.savingsStart)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
-                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, shown = session.shown)
+                        gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, shown = session.shown,
+                        savingsStart = session.savingsStart, onSavingsStart = { p ->
+                            runCatching { session.repo!!.setSavingsStart(p); session.reload() }
+                                .onSuccess { toast(if (p == 0L) "Starting amount removed." else "Starting amount saved.") }.onFailure { toast(it.message ?: "Could not save.") }
+                        })
                     Tab.ACCOUNTS -> AccountsScreen(session.entries, session.imports, results, busy,
                         onPickStatements = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },

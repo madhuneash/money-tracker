@@ -75,6 +75,8 @@ class CarryForwardTest {
         assertEquals("newest first", listOf(-20000L, 12000L, -50000L), pot.payments.map { it.pence })
         assertEquals(38000L, Ledger.savings(list, LocalDate.of(2026, 11, 3)).held)
         assertEquals(0L, Ledger.savings(emptyList()).held)
+        assertEquals("savings from before the first statement, if you added them", 158000L, Ledger.savings(list, start = 100000).held)
+        assertEquals("even with no payments yet", 100000L, Ledger.savings(emptyList(), start = 100000).held)
         val nov = Ledger.totals(Ledger.within(list, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
         assertEquals("neither income nor spending", listOf(300000L, 9900L, 8000L), listOf(nov.income, nov.outcome, nov.saved))
     }

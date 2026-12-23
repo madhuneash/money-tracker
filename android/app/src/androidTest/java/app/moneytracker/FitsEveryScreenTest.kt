@@ -157,6 +157,15 @@ class FitsEveryScreenTest {
             compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle(); at("gifts")
             compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle(); at("gifts lower")
             compose.onAllNodes(hasText("Savings") or hasContentDescription("Savings")).onFirst().performClick(); see("CURRENT SAVINGS"); at("savings")
+            fun link(text: String) = compose.onAllNodesWithText(text).onFirst().performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            link("Add a starting amount (optional)"); see("Savings you already had"); at("starting amount")
+            compose.onNodeWithTag("Starting amount").performTextInput("12345.67")
+            compose.onAllNodesWithText("Save").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            see("ALREADY HAD"); at("savings started")
+            link("Change starting amount"); see("Remove it"); at("change starting amount")
+            link("Remove it"); see("Add a starting amount (optional)")
+            // The short message covers the rows tapped next on a small screen.
+            see("Starting amount removed"); compose.waitUntil(15_000) { !has("Starting amount removed") }
             compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle()
             compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle()
             compose.onAllNodes(hasScrollAction()).onLast().swipeTo("Not a gift card"); compose.onAllNodesWithText("Not a gift card").onFirst().performClick(); see("Not a gift card?"); at("not a gift")

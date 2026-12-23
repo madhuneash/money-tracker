@@ -76,6 +76,9 @@ public final class Store {
         // When it last changed, so the newer of the phone's and laptop's copies wins. One forgotten stays without an account.
         if (db.rows("PRAGMA table_info(layouts)").stream().noneMatch(c -> "changed".equals(c.get("name"))))
             db.run("ALTER TABLE layouts ADD COLUMN changed TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'");
+        // Savings from before the first statement: optional, so usually empty. One taken away stays as 0, so a sync
+        // does not bring it back; the newer of the phone's and laptop's changes wins.
+        db.run("CREATE TABLE IF NOT EXISTS savings_start (id INTEGER PRIMARY KEY CHECK (id = 1), pence INTEGER NOT NULL, changed TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY COLLATE NOCASE, "
                 + "target INTEGER NOT NULL, saved INTEGER NOT NULL, due TEXT)");
         db.run("CREATE TABLE IF NOT EXISTS gift_cards (transaction_id TEXT PRIMARY KEY, "
@@ -2279,20 +2282,45 @@ public final class Store {
 
     /**
      * What is in savings now: every payment in the Savings category, put in less taken out, newest month
-     * first with what was held at its end. The phone's Savings tab works it out the same way.
+     * first with what was held at its end. It starts from what you said you already had, if you did.
+     * The phone's Savings tab works it out the same way.
      */
     public synchronized Map<String, Object> savingsPot() {
-        long in = 0, out = 0;
+        long in = 0, out = 0, start = db.number("SELECT COALESCE(SUM(pence), 0) FROM savings_start");
         List<Object> months = new ArrayList<>();
         for (var r : db.rows("SELECT month, SUM(CASE WHEN pence < 0 THEN -pence ELSE 0 END) AS putIn, "
                 + "SUM(CASE WHEN pence > 0 THEN pence ELSE 0 END) AS takenOut FROM spend_lines WHERE category = ? "
                 + "GROUP BY month ORDER BY month", SAVINGS)) {
             in += (Long) r.get("putIn");
             out += (Long) r.get("takenOut");
-            r.put("held", in - out);
+            r.put("held", start + in - out);
             months.add(0, r);
         }
-        return map("held", in - out, "putIn", in, "takenOut", out, "months", months);
+        return map("held", start + in - out, "start", start, "putIn", in, "takenOut", out, "months", months);
+    }
+
+    /** Savings you already had before your first statement; 0 takes it away again. */
+    public synchronized void setSavingsStart(long pence) throws IOException {
+        putSavingsStart(pence, now());
+    }
+
+    private void putSavingsStart(long pence, String changed) throws IOException {
+        if (pence < 0 || pence > LARGEST) throw new IllegalArgumentException("Enter an amount of zero or more.");
+        change(() -> db.run("INSERT INTO savings_start (id, pence, changed) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET "
+                + "pence = excluded.pence, changed = excluded.changed WHERE excluded.changed > savings_start.changed", pence, changed));
+    }
+
+    /** The phone's starting amount, if it has one. An odd one is skipped. */
+    public synchronized void mergeSavingsStart(Object sent) throws IOException {
+        if (sent instanceof Map<?, ?> m && m.get("pence") instanceof Long p && p >= 0 && p <= LARGEST
+                && m.get("changed") instanceof String changed && changed.matches("20\\d\\d-[0-9T:.Z-]{6,30}"))
+            putSavingsStart(p, changed);
+    }
+
+    /** For the phone: the starting amount and when it changed, or null when never set. */
+    public synchronized Map<String, Object> savingsStartForPhone() {
+        var rows = db.rows("SELECT pence, changed FROM savings_start");
+        return rows.isEmpty() ? null : rows.getFirst();
     }
 
     /**

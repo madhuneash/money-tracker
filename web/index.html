@@ -542,8 +542,17 @@
         </div>
         <section>
           <div class="card-head"><h2>Savings</h2><span class="saving" id="potNow"></span></div>
-          <p class="hint">Payments in the Savings category, month by month. Interest, and money saved before your first statement, are not included.</p>
+          <p class="hint">Payments in the Savings category, month by month, from your statements. Interest is not included.</p>
           <div class="scroll"><table id="pot"></table></div>
+          <details id="potMore" style="margin-top:12px"><summary>Already had savings before your first statement? (optional)</summary>
+            <p class="hint" id="potStart"></p>
+            <form id="potForm" class="row">
+              <input id="potAmount" type="number" min="0.01" step="0.01" required placeholder="£ already saved" aria-label="Savings you already had" style="width:160px">
+              <button>Save</button>
+              <button type="button" id="potRemove" hidden>Remove</button>
+            </form>
+            <p id="potStatus" class="over" role="status"></p>
+          </details>
         </section>
         <section>
           <h2>Tax years</h2>
@@ -1105,6 +1114,9 @@ function renderWorth(d) {
   if (!d.goals.length) $('savings').append(el('p', 'No goals yet.', 'muted'));
   const pot = d.savingsPot;
   $('potNow').textContent = money(pot.held) + ' now';
+  $('potStart').textContent = pot.start ? 'Starting amount: ' + money(pot.start) + '. It is included in every figure above.'
+    : 'Leave this out if your statements cover all your savings.';
+  $('potRemove').hidden = !pot.start;
   $('pot').replaceChildren();
   header($('pot'), ['Month', 'Put in', 'Taken out', 'In savings']);
   for (const m of pot.months)
@@ -1125,6 +1137,11 @@ async function save(event, url, body, status) {
 }
 $('balanceForm').onsubmit = e => save(e, '/api/balance',
   { name: $('balanceName').value, kind: $('balanceKind').value, pence: pence('balanceAmount') }, 'balanceStatus');
+$('potForm').onsubmit = e => save(e, '/api/savings/start', { pence: pence('potAmount') }, 'potStatus');
+$('potRemove').onclick = async () => {
+  try { await post('/api/savings/start', { pence: 0 }); $('potStatus').textContent = ''; await load(); }
+  catch (e) { $('potStatus').textContent = e.message; }
+};
 $('goalForm').onsubmit = e => save(e, '/api/goal',
   { name: $('goalName').value, target: pence('goalTarget'), saved: pence('goalSaved'), due: $('goalDue').value }, 'goalStatus');
 
@@ -1476,7 +1493,7 @@ function renderHistory(d) {
     kpi('💰', 'Total income', money(income), months.length + ' months', 'var(--green)'),
     kpi('🧾', 'Total ' + expense, money(total), uk ? 'without money sent to India' : 'all accounts', 'var(--red)'),
     uk && kpi('✈', 'Total sent to India', money(india), 'category "Sent to India"', 'var(--amber)'),
-    kpi('🐷', 'Current savings', money(d.savingsPot.held), 'put in ' + money(d.savingsPot.putIn) + ', taken out ' + money(d.savingsPot.takenOut), 'var(--savings)'),
+    kpi('🐷', 'Current savings', money(d.savingsPot.held), (d.savingsPot.start ? 'already had ' + money(d.savingsPot.start) + ', ' : '') + 'put in ' + money(d.savingsPot.putIn) + ', taken out ' + money(d.savingsPot.takenOut), 'var(--savings)'),
     kpi('🏦', 'Left over so far', money(s.total), savingsNote, 'var(--blue)')].filter(Boolean));
   $('historyTotals').lastChild.title = `Income ${money(s.income)} − ${expense} ${money(s.spent)}` + (uk ? ` − sent to India ${money(s.india)}` : '')
     + (s.onCards ? ` − gift card money not yet used ${money(s.onCards)}` : '')

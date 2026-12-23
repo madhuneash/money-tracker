@@ -192,6 +192,26 @@ class DataOnDeviceTest {
         assertEquals(BillDraft("Boots", "", 700, "gift", listOf(BillItem("Soap", 1, 700))), bill)
     }
 
+    @Test fun startingSavingsAreOptionalAndSync() {
+        val r = open()
+        val laptop = { pence: Long, changed: String -> JSONObject().put("transactions", JSONArray())
+            .put("savingsStart", JSONObject().put("pence", pence).put("changed", changed)) }
+        assertEquals("not used unless added", 0L, r.savingsStart())
+        assertFalse("and not sent", r.syncPayload().has("savingsStart"))
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("savingsStart", JSONObject.NULL))
+        assertEquals("nor on the laptop", 0L, r.savingsStart())
+        r.setSavingsStart(250000)
+        assertEquals(250000L, r.syncPayload().getJSONObject("savingsStart").getLong("pence"))
+        r.mergeFromLaptop(laptop(100, "2026-01-01T00:00:00Z"))
+        assertEquals("an older change does not win", 250000L, r.savingsStart())
+        r.mergeFromLaptop(laptop(-5, "2098-01-01T00:00:00Z"))
+        assertEquals("nor an odd one", 250000L, r.savingsStart())
+        r.mergeFromLaptop(laptop(300000, "2097-01-01T00:00:00Z"))
+        assertEquals("a newer one does", 300000L, r.savingsStart())
+        r.mergeFromLaptop(laptop(0, "2098-01-01T00:00:00Z"))
+        assertEquals("removed on the laptop", 0L, r.savingsStart())
+    }
+
     @Test fun creditLimitIsNeverAnOpeningBalance() {
         val r = open()
         val card = "HSBC Rewards credit card"

@@ -271,6 +271,13 @@ public class WebTest {
         page.eval("$('layoutAccount').value = 'Example savings'; $('layoutOk').click()");
         page.waitFor("$('statementResults').innerText.includes('added 4 new')");
         page.waitFor("$('layouts').innerText.includes('Example savings')");
+        t.eq("false true", page.eval("$('potMore').open + ' ' + $('potRemove').hidden"), "a starting amount for savings is optional and out of the way");
+        page.eval("$('potAmount').value = '1234.50'; $('potForm').requestSubmit()");
+        page.waitFor("$('potStart').textContent.includes('1,234.50')");
+        t.yes(page.eval("$('potNow').textContent").toString().contains("1,234.50"), "it counts in what is saved now");
+        page.eval("$('potRemove').click()");
+        page.waitFor("$('potRemove').hidden");
+        t.eq(0L, page.eval("latest.savingsPot.start"), "and can be removed");
         page.eval("window.confirm = () => true; [...$('statementResults').querySelectorAll('button')].find(b => b.textContent === 'Undo').click()");
         page.waitFor("$('statementResults').innerText.includes('UNDONE')");
         page.waitFor("!$('statements').files.length && !$('importStatements').disabled");
