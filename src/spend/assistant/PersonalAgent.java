@@ -320,7 +320,8 @@ public final class PersonalAgent {
                             "sort", Store.map("type", "string", "enum", List.of("largest", "newest"), "description", "Default largest."))),
             tool("list_bill_items", "What was bought, line by line, from the owner's bills and receipts: item name, quantity, "
                             + "price paid, price each and money off, with the shop and date (newest first), and each item's food types. "
-                            + "Covers every kind of shop, not only food. "
+                            + "Covers every kind of shop, not only food. date is when the bank took the money; ordered, when given, is "
+                            + "when it was bought, and the from and to days find either. "
                             + "Use for questions such as \"what did I purchase from Amazon in February\" (shops [\"amazon\"], from and to that month), "
                             + "\"what chocolate did I buy at Lidl today\" or \"how much milk this month\". "
                             + "For a kind of food use types, not items: \"how much protein did I buy last month\" is types [\"protein\"] "

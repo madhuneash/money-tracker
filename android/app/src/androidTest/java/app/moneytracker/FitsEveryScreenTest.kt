@@ -143,6 +143,7 @@ class FitsEveryScreenTest {
             repo.setBudget("Groceries", 30000); repo.setBudget("Bills", 500000)
             repo.saveBill(BillDraft("Morrisons", m.toString(), 1840, "gift", listOf(BillItem("Groceries", 1, 1840))))
             repo.saveBill(BillDraft("Bookshop", m.toString(), 134599, "", listOf(BillItem("Encyclopedia", 1, 134599)), 2500)) // part by gift card
+            repo.saveBill(BillDraft("Netflix", m.minusDays(1).toString(), 1099, "", listOf(BillItem("A month", 1, 1099)))) // ordered the day before
             repo.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", org.json.JSONArray().put(
                 org.json.JSONObject().put("id", "a".repeat(24)).put("date", m.toString()).put("description", "VOUCHERSTORE").put("paid", 4000L)
                     .put("face", 5000L).put("label", "").put("assumed", false).put("uses", org.json.JSONArray()))))

@@ -187,7 +187,10 @@ can show any product month by month.
 2. The text reader built into Windows reads them on this computer. The photo is deleted straight away.
 3. What happens next:
    - **A bank payment fits** (same shop and amount, from a day before to four days after): the items are
-     added to that payment.
+     added to that payment. It stays on the bank's date and says when you ordered, if that was another day.
+     Searching for the order date finds it, and the month you ordered in points to it.
+   - **The shop charged several bills as one:** waiting bills from one shop that add up exactly to one bank
+     payment go to it together, with all their items. If more than one payment or mix of bills fits, they wait.
    - **No bank payment yet** (the statement isn't out): the bill is added to your payments at once as
      **"Awaiting statement"**, so the spend is counted. When you import the statement later, it is swapped
      for the bank's payment, which takes the items. Nothing is counted twice.

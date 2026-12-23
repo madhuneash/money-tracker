@@ -85,7 +85,9 @@ To add a bank, see [CONTRIBUTING-BANKS.md](CONTRIBUTING-BANKS.md).
 4. **No payment yet:** the bill becomes a payment on the account **"Awaiting statement"**, so it is
    counted at once. After each statement import or sync, the waiting payment is swapped for the bank's
    payment: the items move across, a category you set by hand moves too, and the waiting payment is
-   removed.
+   removed. The bill's own date is kept beside the payment when the bank's differs. Several waiting bills
+   from one shop that add up exactly to one of its payments (same days, no items yet, and nothing else
+   fitting) are swapped for it together.
 
 ## Phone and laptop sync
 

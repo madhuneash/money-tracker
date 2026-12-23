@@ -181,6 +181,7 @@ class DataOnDeviceTest {
         val old = net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(file.path, ByteArray(32) { it.toByte() }, null,
             net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null, null)
         old.execSQL("ALTER TABLE bills DROP COLUMN gift")
+        old.execSQL("DROP TABLE bill_orders")
         old.version = 6
         old.close()
         val after = open()
@@ -346,6 +347,38 @@ class DataOnDeviceTest {
         assertEquals(listOf(BillItem("Milk", 2, 250)), r.itemsOf(tesco.id))
         assertEquals("merging twice changes nothing", 0, r.mergeFromLaptop(reply).added)
         assertNotNull(r.setting("laptop.lastSync"))
+    }
+
+    @Test fun ordersKeepTheirDateAndMayBePaidTogether() {
+        val r = open()
+        fun csv(rows: String) = r.add("Monzo", Csv.parse("Date,Description,Amount\n" + rows), "statement")
+        fun bill(date: String, pence: Long) = BillDraft("Amazon", date, pence, "", listOf(BillItem("Thing $pence", 1, pence)))
+        fun waiting() = r.entries().filter { it.account == Repository.AWAITING }.map { it.pence }.sorted()
+        csv("02/08/2026,AMAZON* AB1,-41.00")
+        assertTrue(r.saveBill(bill("2026-07-31", 4100)).note.endsWith("marked as ordered on 2026-07-31."))
+        assertEquals(listOf(LocalDate.of(2026, 7, 31)), r.entries().single().ordered)
+        r.saveBill(bill("2026-08-09", 4200)); r.saveBill(bill("2026-08-10", 3500))
+        assertEquals(listOf(-4200L, -3500L), waiting())
+        val held = r.entries().filter { it.account == Repository.AWAITING }.map { it.id }.toSet()
+        csv("11/08/2026,AMAZON* CD2,-77.00")
+        assertEquals("one payment for both", emptyList<Long>(), waiting())
+        val paid = r.entries().single { it.pence == -7700L }
+        assertEquals(listOf(LocalDate.of(2026, 8, 9), LocalDate.of(2026, 8, 10)), paid.ordered)
+        assertEquals(7700L, r.itemsOf(paid.id).sumOf { it.pence })
+        assertEquals("not counted again", "already", r.saveBill(bill("2026-08-09", 4200)).status)
+        val sent = r.syncPayload()
+        assertEquals(2, sent.getJSONArray("orders").length())
+        assertEquals("the laptop drops its copies", held, sent.getJSONArray("deleted").let { d -> (0 until d.length()).map { d.getString(it) }.toSet() })
+        // The payment is there already when the second bill is read.
+        csv("14/08/2026,AMZN MKTP,-14.00")
+        r.saveBill(bill("2026-08-13", 900))
+        assertTrue(r.saveBill(bill("2026-08-13", 500)).note.startsWith("Matched, with your other Amazon bills, to the Monzo payment on 2026-08-14"))
+        assertEquals(emptyList<Long>(), waiting())
+        // The laptop's newer note wins.
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("orders", org.json.JSONArray()
+            .put(org.json.JSONObject().put("transaction_id", paid.id).put("dates", "2026-08-08").put("bills", 1).put("changed", "2099-01-01T00:00:00Z"))
+            .put(org.json.JSONObject().put("transaction_id", paid.id).put("dates", "soon").put("bills", 1).put("changed", "2099-02-01T00:00:00Z"))))
+        assertEquals(listOf(LocalDate.of(2026, 8, 8)), r.entries().single { it.id == paid.id }.ordered)
     }
 
     @Test fun billsFindTheirPayment() {

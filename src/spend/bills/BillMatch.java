@@ -42,10 +42,13 @@ public final class BillMatch {
             String tender = (String) bill.getOrDefault("tender", "");
             String date = (String) bill.get("date"), shop = (String) bill.get("shop");
             long total = (Long) bill.get("total"), gift = gift(bill);
+            String awaiting = "";
             if (tender.equals("gift")) store.addGiftPayment(date, shop, total, lines(bill));
-            else store.addAwaiting(date, shop, total - gift, lines(bill), tender.equals("cash"));
+            else awaiting = store.addAwaiting(date, shop, total - gift, lines(bill), tender.equals("cash"));
             purchases.drop(id);
-            Map<String, Object> added = saved(switch (tender) {
+            // With other waiting bills it may add up to a payment the bank already has.
+            var joined = store.swappedFor(awaiting);
+            Map<String, Object> added = saved(joined.isPresent() ? "Matched, with your other " + shop + " bills, to the " + joined.get() + "." : switch (tender) {
                 case "cash" -> "Added to your payments as cash.";
                 case "gift" -> "Added to your payments as paid by \"" + Store.GIFT_ACCOUNT
                         + "\". Link it to its card under Gift cards when the card is recorded.";
@@ -163,6 +166,9 @@ public final class BillMatch {
                 word, date, total, lines.size()) > 0)
             return Store.map("status", "already", "note", "This bill is already saved.");
 
+        if (store.joinedWith(word, date, lines).isPresent())
+            return Store.map("status", "already", "note", "This bill is already saved, with others paid together.");
+
         if (!tender.equals("gift")) {
             List<Map<String, Object>> paid = db.rows("SELECT s.id, s.date, s.description, s.account, "
                     + "abs(julianday(s.date) - julianday(?)) AS gap FROM spend_lines s "
@@ -178,8 +184,9 @@ public final class BillMatch {
                 return review("More than one payment of " + store.money(due) + " fits.");
             if (!paid.isEmpty()) {
                 var p = paid.get(0);
-                store.attachBill((String) p.get("id"), lines);
+                store.attachBill((String) p.get("id"), lines, date);
                 return saved("Matched to the " + p.get("account") + " payment on " + p.get("date") + "."
+                        + (date.equals(p.get("date")) ? "" : " It is listed on that date, marked as ordered on " + date + ".")
                         + (addsUp ? "" : " Check the items: they add up to " + store.money(sum) + ", not "
                         + store.money(total) + "."));
             }

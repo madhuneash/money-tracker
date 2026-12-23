@@ -1875,6 +1875,7 @@ public final class SpendTest {
         halves.setCategory(bankPart, "Shopping", "");
         eq(List.of("Shopping", "Shopping"), halves.linesForPhone().stream().map(l -> l.get("category")).toList(), "with one category");
         joinedGiftCards();
+        ordersAndDates();
         // Waiting without a date: the payment you choose takes the items, and the gift card part follows.
         halves.add("HSBC debit", Csv.parse("20/10/2026,BOOTS,-7.00\n", false));
         halves.saveBill(Store.map("shop", "Boots", "date", "", "total", 1250L, "tender", "card", "gift", 550L, "items",
@@ -1934,6 +1935,54 @@ public final class SpendTest {
                 List.of(Store.map("transaction_id", main, "name", "Lamp", "quantity", 1L, "pence", 4000L, "saved", 0L)));
         eq("a".repeat(24), synced.giftParts().get(main).get("id"), "an earlier split bill is one payment");
         eq("[Amazon card 2026-09-02]", used.apply(synced), "on its card");
+    }
+
+    /** Bills keep their order date, and several charged as one go to that payment. */
+    private static void ordersAndDates() throws Exception {
+        java.util.function.BiFunction<String, Long, Map<String, Object>> bill = (date, pence) -> new java.util.HashMap<>(Store.map(
+                "shop", "Amazon", "date", date, "total", pence, "tender", "", "items", List.of(Store.map("name", "Thing " + pence, "quantity", 1, "pence", pence))));
+        Store s = new Store(Files.createTempDirectory("spend-orders").resolve("spend.db"));
+        s.add("HSBC debit", Csv.parse("02/08/2026,AMAZON* AB1,-41.00\n04/08/2026,TESCO,-5.00\n", false));
+        var one = s.saveBill(bill.apply("2026-07-31", 4100L));
+        eq("Matched to the HSBC debit payment on 2026-08-02. It is listed on that date, marked as ordered on 2026-07-31.", one.get("note"), "says where it is listed");
+        eq("[[2026-07-31]]", ((Map<?, ?>) s.summary("2026-08").get("orders")).values().toString(), "order date kept");
+        eq(1, ((List<?>) s.summary("2026-07").get("orderedIn")).size(), "July points to it");
+        eq(0, ((List<?>) s.summary("2026-08").get("orderedIn")).size(), "August lists it already");
+        for (String[] range : new String[][] {{"2026-07-31", "2026-07-31", "1"}, {"2026-08-02", "2026-08-02", "1"}, {"2026-07-01", "2026-07-30", "0"}})
+            eq(range[2], s.billLines(java.time.LocalDate.parse(range[0]), java.time.LocalDate.parse(range[1]), List.of("amazon"), List.of(), 9).get("lines_found").toString(), "found from " + range[0]);
+        // Two waiting bills, then the one payment for both.
+        s.saveBill(bill.apply("2026-08-09", 4200L));
+        s.saveBill(bill.apply("2026-08-10", 3500L));
+        s.saveBill(bill.apply("2026-08-10", 900L));
+        String before = s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).map(l -> l.get("pence")).sorted().toList().toString();
+        eq("[-4200, -3500, -900]", before, "all waiting");
+        var phoneCopy = s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).map(l -> {
+            Map<String, Object> m = new java.util.HashMap<>(l);
+            m.put("source", "manual");
+            return m;
+        }).toList();
+        var phoneItems = (List<?>) s.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of()).get("items");
+        s.add("HSBC debit", Csv.parse("11/08/2026,AMAZON* CD2,-77.00\n", false));
+        java.util.function.Supplier<String> waiting = () -> s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).map(l -> l.get("pence")).toList().toString();
+        eq("[-900]", waiting.get(), "the two that add up are swapped, the third still waits");
+        String paid = (String) s.linesForPhone().stream().filter(l -> "AMAZON* CD2".equals(l.get("description"))).findFirst().orElseThrow().get("id");
+        eq("[2026-08-09, 2026-08-10]", ((Map<?, ?>) s.summary("2026-08").get("orders")).get(paid).toString(), "both order dates");
+        eq("already", s.saveBill(bill.apply("2026-08-09", 4200L)).get("status"), "one of them uploaded again");
+        s.syncWithPhone(phoneCopy, Map.of(), Map.of(), List.of(), phoneItems);
+        eq("[-900]", waiting.get(), "or sent again by the phone");
+        // The payment is already there when the second bill is added.
+        s.add("HSBC debit", Csv.parse("14/08/2026,AMZN MKTP,-14.00\n", false));
+        eq("saved", s.saveBill(bill.apply("2026-08-13", 500L)).get("status"), "the second of a pair");
+        eq("[]", waiting.get(), "joined at once");
+        // Two payments of the same amount: left waiting rather than guessed.
+        s.add("HSBC debit", Csv.parse("21/08/2026,AMAZON* E,-30.00\n22/08/2026,AMAZON* F,-30.00\n", false));
+        s.saveBill(bill.apply("2026-08-20", 1000L));
+        s.saveBill(bill.apply("2026-08-20", 2000L));
+        eq("[-1000, -2000]", s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).map(l -> (Long) l.get("pence")).sorted(java.util.Comparator.reverseOrder()).toList().toString(), "two fit: left waiting");
+        // The phone's newer note of a date wins; nonsense is ignored.
+        s.mergeOrders(List.of(Store.map("transaction_id", paid, "dates", "2026-08-08", "bills", 1L, "changed", "2099-01-01T00:00:00Z"),
+                Store.map("transaction_id", paid, "dates", "soon", "bills", 1L, "changed", "2099-02-01T00:00:00Z")));
+        eq("[2026-08-08]", ((Map<?, ?>) s.summary("2026-08").get("orders")).get(paid).toString(), "the phone's date");
     }
 
     private interface Callable {

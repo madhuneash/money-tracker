@@ -83,6 +83,9 @@ public final class Store {
         db.run("CREATE TABLE IF NOT EXISTS gift_moved (transaction_id TEXT PRIMARY KEY, account TEXT NOT NULL)");
         // Payments taken off their card by hand: never put on one again by themselves.
         db.run("CREATE TABLE IF NOT EXISTS gift_kept (transaction_id TEXT PRIMARY KEY)");
+        // When the bills on a payment were ordered, where that is not the bank's date, and how many bills it paid.
+        db.run("CREATE TABLE IF NOT EXISTS bill_orders (transaction_id TEXT PRIMARY KEY, dates TEXT NOT NULL, "
+                + "bills INTEGER NOT NULL, changed TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS done_once (name TEXT PRIMARY KEY)");
         Purchases.createTables(db);
         Extras.createTables(db);
@@ -1295,27 +1298,170 @@ public final class Store {
                 continue; // two payments fit equally: left waiting rather than guessed
             String real = (String) best.get("id");
             if ((Long) best.get("listed") == 0) {
-                List<Receipts.Line> lines = new ArrayList<>();
-                for (var i : db.rows("SELECT pr.name, i.quantity, i.pence, i.saved FROM receipt_items i JOIN receipts r ON r.id = i.receipt_id "
-                        + "JOIN products pr ON pr.id = i.product_id WHERE r.transaction_id = ? ORDER BY i.rowid", p.get("id")))
-                    lines.add(new Receipts.Line(LocalDate.now(), "", (String) i.get("name"), (int) (long) (Long) i.get("quantity"),
-                            (Long) i.get("pence"), "", (Long) i.get("saved")));
+                List<Receipts.Line> lines = billOf((String) p.get("id"));
                 if (!lines.isEmpty()) extras.setItems(real, lines, false, true);
+                putOrder(real, List.of((String) p.get("date")), 1);
             }
             if ("user".equals(p.get("categorised_by")) && !"user".equals(best.get("categorised_by")))
                 db.run("UPDATE transactions SET category_id = ?, categorised_by = 'user' WHERE id = ?", p.get("category_id"), real);
-            db.run("DELETE FROM receipts WHERE transaction_id = ?", p.get("id"));
-            db.run("DELETE FROM transactions WHERE id = ?", p.get("id"));
+            dropWaiting((String) p.get("id"), real);
         }
+        joinWaiting();
+    }
+
+    private List<Receipts.Line> billOf(String payment) {
+        List<Receipts.Line> lines = new ArrayList<>();
+        for (var i : db.rows("SELECT pr.name, i.quantity, i.pence, i.saved FROM receipt_items i JOIN receipts r ON r.id = i.receipt_id "
+                + "JOIN products pr ON pr.id = i.product_id WHERE r.transaction_id = ? ORDER BY i.rowid", payment))
+            lines.add(new Receipts.Line(LocalDate.now(), "", (String) i.get("name"), (int) (long) (Long) i.get("quantity"),
+                    (Long) i.get("pence"), "", (Long) i.get("saved")));
+        return lines;
+    }
+
+    private void dropWaiting(String id, String real) {
+        db.run("DELETE FROM receipts WHERE transaction_id = ?", id);
+        db.run("DELETE FROM transactions WHERE id = ?", id);
+        swapped.put(id, real);
+    }
+
+    /** Waiting bills swapped for a bank payment since the program started, for telling you which. */
+    private final Map<String, String> swapped = new HashMap<>();
+
+    /** "HSBC debit payment on 2026-08-11", if this waiting bill has just been swapped for it. */
+    public synchronized Optional<String> swappedFor(String waiting) {
+        return db.rows("SELECT account, date FROM spend_lines WHERE id = ?", swapped.getOrDefault(waiting, "")).stream().findFirst()
+                .map(r -> r.get("account") + " payment on " + r.get("date"));
+    }
+
+    /**
+     * Several waiting bills the shop charged as one: they add up exactly to one of its bank payments that has no
+     * items, each paid from a day before to four days after. Only where nothing else fits any of them. One sent
+     * again by the phone after it was joined is dropped.
+     */
+    private void joinWaiting() {
+        Map<String, List<Map<String, Object>>> shops = new LinkedHashMap<>();
+        for (var p : db.rows("SELECT t.id, t.date, t.pence, t.description, t.categorised_by, t.category_id FROM transactions t "
+                + "JOIN accounts a ON a.id = t.account_id WHERE a.name = ? ORDER BY t.date, t.id", AWAITING)) {
+            String word = shopWord((String) p.get("description"));
+            var in = joinedWith(word, (String) p.get("date"), billOf((String) p.get("id")));
+            if (in.isPresent()) dropWaiting((String) p.get("id"), in.get());
+            else shops.computeIfAbsent(word, k -> new ArrayList<>()).add(p);
+        }
+        for (var shop : shops.entrySet()) {
+            if (shop.getValue().size() < 2) continue;
+            List<Map.Entry<Map<String, Object>, List<Map<String, Object>>>> fits = new ArrayList<>();
+            for (var pay : db.rows("SELECT t.id, t.date, t.pence, t.categorised_by FROM transactions t JOIN accounts a ON a.id = t.account_id "
+                    + "WHERE a.name NOT IN (?, ?, ?, 'Cash') AND t.pence < 0 AND instr(" + shopText("t.description") + ", ?) > 0 "
+                    + "AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = t.id)",
+                    AWAITING, GIFT_ACCOUNT, POINTS_ACCOUNT, shop.getKey())) {
+                LocalDate day = LocalDate.parse((String) pay.get("date"));
+                var near = shop.getValue().stream().filter(b -> {
+                    long gap = ChronoUnit.DAYS.between(LocalDate.parse((String) b.get("date")), day);
+                    return gap >= -1 && gap <= 4;
+                }).toList();
+                if (near.size() > 12) continue; // too many ways to add up: left waiting
+                for (int mask = 3; mask < 1 << near.size(); mask++) {
+                    if (Integer.bitCount(mask) < 2) continue;
+                    List<Map<String, Object>> some = new ArrayList<>();
+                    long sum = 0;
+                    for (int i = 0; i < near.size(); i++)
+                        if ((mask >> i & 1) == 1) {
+                            some.add(near.get(i));
+                            sum += (Long) near.get(i).get("pence");
+                        }
+                    if (sum == (Long) pay.get("pence")) fits.add(Map.entry(pay, some));
+                }
+            }
+            for (var fit : fits) {
+                if (fits.stream().anyMatch(o -> o != fit && (o.getKey() == fit.getKey()
+                        || o.getValue().stream().anyMatch(fit.getValue()::contains)))) continue;
+                String real = (String) fit.getKey().get("id");
+                List<Receipts.Line> lines = new ArrayList<>();
+                for (var b : fit.getValue()) lines.addAll(billOf((String) b.get("id")));
+                if (!lines.isEmpty()) extras.setItems(real, lines, false, true);
+                putOrder(real, fit.getValue().stream().map(b -> (String) b.get("date")).toList(), fit.getValue().size());
+                var chosen = fit.getValue().stream().filter(b -> "user".equals(b.get("categorised_by"))).map(b -> b.get("category_id")).distinct().toList();
+                if (chosen.size() == 1 && !"user".equals(fit.getKey().get("categorised_by")))
+                    db.run("UPDATE transactions SET category_id = ?, categorised_by = 'user' WHERE id = ?", chosen.getFirst(), real);
+                for (var b : fit.getValue()) dropWaiting((String) b.get("id"), real);
+            }
+        }
+    }
+
+    /** The payment for several bills that this one is already part of. */
+    public synchronized Optional<String> joinedWith(String word, String date, List<Receipts.Line> lines) {
+        if (lines.isEmpty()) return Optional.empty();
+        for (var p : db.rows("SELECT t.id FROM bill_orders o JOIN transactions t ON t.id = o.transaction_id "
+                + "WHERE o.bills > 1 AND instr(o.dates, ?) > 0 AND instr(" + shopText("t.description") + ", ?) > 0", date, word)) {
+            List<String> there = new ArrayList<>(billOf((String) p.get("id")).stream().map(l -> l.pence() + "|" + l.name().toLowerCase(Locale.UK)).toList());
+            if (lines.stream().allMatch(l -> there.remove(l.pence() + "|" + mask(l.name()).toLowerCase(Locale.UK)))) return Optional.of((String) p.get("id"));
+        }
+        return Optional.empty();
+    }
+
+    // ---------------------------------------------------------------- when the bills on a payment were ordered
+
+    private static final Pattern ORDER_DATES = Pattern.compile("(20\\d\\d-\\d\\d-\\d\\d(,20\\d\\d-\\d\\d-\\d\\d){0,30})?");
+
+    /** One bill ordered on the bank's own date needs no note of it. */
+    private void putOrder(String payment, List<String> dates, int bills) {
+        String all = String.join(",", new TreeSet<>(dates));
+        if (bills == 1 && all.equals(db.value("SELECT date FROM transactions WHERE id = ?", payment))) {
+            if (db.number("SELECT COUNT(*) FROM bill_orders WHERE transaction_id = ?", payment) == 0) return;
+            all = "";
+        }
+        putOrder(payment, all, bills, now());
+    }
+
+    private void putOrder(String payment, String dates, long bills, String changed) {
+        db.run("INSERT INTO bill_orders (transaction_id, dates, bills, changed) VALUES (?, ?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET "
+                + "dates = excluded.dates, bills = excluded.bills, changed = excluded.changed WHERE excluded.changed > bill_orders.changed",
+                payment, dates, bills, changed);
+    }
+
+    public synchronized List<Map<String, Object>> ordersForPhone() {
+        return db.rows("SELECT transaction_id, dates, bills, changed FROM bill_orders");
+    }
+
+    /** Takes the phone's; the newer change to each payment wins. */
+    public synchronized void mergeOrders(List<?> list) throws IOException {
+        if (list.size() > 20_000) throw new IllegalArgumentException("Too much to sync at once.");
+        change(() -> {
+            for (Object o : list)
+                if (o instanceof Map<?, ?> m && m.get("transaction_id") instanceof String id && SYNC_ID.matcher(id).matches()
+                        && m.get("dates") instanceof String dates && ORDER_DATES.matcher(dates).matches()
+                        && m.get("bills") instanceof Long bills && bills >= 1 && bills <= 99
+                        && m.get("changed") instanceof String changed && changed.matches("20\\d\\d-[0-9T:.Z-]{6,30}"))
+                    putOrder(id, dates, bills, changed);
+            return null;
+        });
+    }
+
+    private static final String ORDERED = "FROM bill_orders o JOIN spend_lines s ON s.id = o.transaction_id "
+            + "WHERE o.dates <> '' AND EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = s.id)";
+
+    /** Payment id to the days its bills were ordered. */
+    private Map<String, Object> orders() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (var r : db.rows("SELECT s.id, o.dates " + ORDERED)) out.put((String) r.get("id"), List.of(((String) r.get("dates")).split(",")));
+        return out;
+    }
+
+    /** Ordered in [month] but paid in another, so not among its payments. */
+    private List<Map<String, Object>> orderedIn(String month) {
+        return db.rows("SELECT s.id, s.date, s.month, s.description, s.pence, o.dates " + ORDERED
+                + " AND instr(o.dates, ?) > 0 AND s.month <> ? ORDER BY s.date", month + "-", month);
     }
 
     public synchronized Map<String, Object> saveBill(Map<String, Object> bill) throws IOException {
         return new BillMatch(this, db).save(bill, purchases);
     }
 
-    public synchronized void attachBill(String id, List<Receipts.Line> lines) throws IOException {
+    /** [ordered]: the bill's own date, or "" if it has none. */
+    public synchronized void attachBill(String id, List<Receipts.Line> lines, String ordered) throws IOException {
         change(() -> {
             extras.setItems(id, lines, false, true);
+            if (!ordered.isEmpty()) putOrder(id, List.of(ordered), 1);
             return null;
         });
     }
@@ -1328,8 +1474,12 @@ public final class Store {
         // The payment you chose covers the whole bill after all, or is the gift card's own.
         if (gift > 0 && !chosen.isEmpty() && (-(Long) chosen.getFirst().get("pence") >= (Long) waiting.get("total")
                 || GIFT_ACCOUNT.equals(chosen.getFirst().get("account")))) gift = 0;
-        if (gift > 0) attachBill(payment, lines);
-        else setItems(payment, lines, false);
+        String ordered = (String) waiting.getOrDefault("date", "");
+        if (gift > 0) attachBill(payment, lines, ordered);
+        else {
+            setItems(payment, lines, false);
+            if (!ordered.isEmpty()) attachBill(payment, lines, ordered);
+        }
         if (gift > 0) {
             String shop = (String) waiting.get("shop"), date = (String) waiting.get("date");
             new BillMatch(this, db).giftPart(date.isEmpty() ? (String) chosen.getFirst().get("date") : date,
@@ -1510,6 +1660,7 @@ public final class Store {
         String total = "SELECT -SUM(pence) FROM spend_lines WHERE kind = 'spend' AND month = ?";
         return map("month", month, "months", months, "overview", overview(), "savings", savings(LocalDate.now()),
                 "suspects", suspects(), "giftCards", giftCards(), "giftUnlinked", unlinkedGiftPayments(), "giftParts", giftParts(),
+                "orders", orders(), "orderedIn", orderedIn(month),
                 "pendingCards", extras.pending(), "unmatchedBills", purchases.unmatched(), "toConfirm", purchases.toConfirm(), "autoNamed", purchases.autoNamed(), "reminders", extras.reminders(LocalDate.now()),
                 "groceries", extras.groceries(month),
                 "balances", db.rows("SELECT name, kind, pence, updated FROM balances ORDER BY kind, pence DESC"),

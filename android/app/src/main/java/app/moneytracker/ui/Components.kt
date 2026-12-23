@@ -153,7 +153,7 @@ fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false, onBadge: (() -> U
             Text(e.note.ifBlank { e.description }.ifBlank { e.category }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (hasItems) Icon(Icons.AutoMirrored.Rounded.ReceiptLong, "Has items", tint = Palette.AccentLight, modifier = Modifier.padding(end = 4.dp).size(13.dp))
-                Text("${e.category} · ${e.paidWith}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(e.category + (if (e.ordered.isEmpty()) "" else " · " + app.moneytracker.core.Orders.short(e.ordered)) + " · " + e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.width(12.dp))

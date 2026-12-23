@@ -25,7 +25,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val SYNCED_IMPORT = "import.synced" // the last import the laptop has taken
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
-        private const val VERSION = 8 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts
+        private const val VERSION = 9 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -121,6 +121,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             // 8: kinds of statement learned: whose account each is, and nothing about its contents. One forgotten
             // stays without an account, so a sync does not bring it back; the newer change wins.
             db.execSQL("CREATE TABLE IF NOT EXISTS layouts (key TEXT PRIMARY KEY, account TEXT NOT NULL, auto INTEGER NOT NULL, changed TEXT NOT NULL)")
+            // 9: when the bills on a payment were ordered, if not on the bank's date, and how many bills it paid.
+            db.execSQL("CREATE TABLE IF NOT EXISTS bill_orders (transaction_id TEXT PRIMARY KEY, dates TEXT NOT NULL, bills INTEGER NOT NULL, changed TEXT NOT NULL)")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -143,13 +145,47 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     // ------------------------------------------------------------ reading
 
     fun entries(): List<Entry> = db.rawQuery(
-        "SELECT id, date, account, description, pence, category, note, manual, paired, source FROM transactions ORDER BY date DESC, id",
+        """SELECT id, date, account, description, pence, category, note, manual, paired, source,
+            (SELECT dates FROM bill_orders o WHERE o.transaction_id = t.id AND EXISTS (SELECT 1 FROM items i WHERE i.transaction_id = t.id))
+            FROM transactions t ORDER BY date DESC, id""",
         emptyArray<String>()).use { c ->
         buildList {
             while (c.moveToNext()) add(Entry(c.getString(0), LocalDate.parse(c.getString(1)), c.getString(2), c.getString(3),
-                c.getLong(4), c.getString(5), c.getString(6), c.getInt(7) == 1, !c.isNull(8), c.getString(9) == "manual"))
+                c.getLong(4), c.getString(5), c.getString(6), c.getInt(7) == 1, !c.isNull(8), c.getString(9) == "manual",
+                ordered = c.getString(10).orEmpty().split(",").filter { it.isNotEmpty() }.map(LocalDate::parse)))
         }
     }
+
+    /** One bill ordered on the bank's own date needs no note of it. */
+    private fun putOrder(payment: String, dates: List<String>, bills: Int) {
+        val paid = db.rawQuery("SELECT date FROM transactions WHERE id = ?", arrayOf(payment)).use { if (it.moveToFirst()) it.getString(0) else "" }
+        var all = dates.toSortedSet().joinToString(",")
+        if (bills == 1 && all == paid) {
+            val noted = db.rawQuery("SELECT 1 FROM bill_orders WHERE transaction_id = ?", arrayOf(payment)).use { it.moveToFirst() }
+            if (!noted) return
+            all = ""
+        }
+        putOrder(payment, all, bills, java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString())
+    }
+
+    private fun putOrder(payment: String, dates: String, bills: Int, changed: String) =
+        db.execSQL("INSERT INTO bill_orders (transaction_id, dates, bills, changed) VALUES (?, ?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET " +
+            "dates = excluded.dates, bills = excluded.bills, changed = excluded.changed WHERE excluded.changed > bill_orders.changed",
+            arrayOf<Any>(payment, dates, bills, changed))
+
+    private fun ordersJson() = org.json.JSONArray().also { list ->
+        db.rawQuery("SELECT transaction_id, dates, bills, changed FROM bill_orders", emptyArray<String>()).use { c ->
+            while (c.moveToNext()) list.put(org.json.JSONObject().put("transaction_id", c.getString(0)).put("dates", c.getString(1))
+                .put("bills", c.getInt(2)).put("changed", c.getString(3)))
+        }
+    }
+
+    /** The payment for several bills that this one is already part of. */
+    private fun joinedWith(shop: String, date: String, items: List<BillItem>): String? =
+        db.rawQuery("""SELECT t.id FROM bill_orders o JOIN transactions t ON t.id = o.transaction_id
+            WHERE o.bills > 1 AND instr(o.dates, ?) > 0 AND instr(replace(lower(t.description), 'amzn', 'amazon'), ?) > 0""",
+            arrayOf(date, GiftCards.shopWord(shop))).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            .firstOrNull { Orders.holds(itemsOf(it), items.map { i -> i.copy(name = mask(i.name).take(60)) }) }
 
     fun categories(): List<String> {
         val own = db.rawQuery("SELECT name FROM categories ORDER BY name", emptyArray<String>()).use { c ->
@@ -407,10 +443,15 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             result.status == "saved" -> result.copy(note = result.note + giftPart(draft))
             result.status != "review" -> result
             awaitable(draft, result.note) -> {
-                addAwaiting(draft)
-                BillResult("saved", when (draft.tender) {
-                    "cash" -> "Added to your payments as cash."
-                    "gift" -> "Added to your payments as paid by \"$GIFT_ACCOUNT\". Link it to its card on the laptop, under Gift cards."
+                val id = addAwaiting(draft)
+                // With other waiting bills it may add up to a payment the bank already has.
+                val joined = if (draft.tender in listOf("cash", "gift")) null else joinWaiting()[id]
+                if (joined != null) refresh()
+                val to = joined?.let { real -> entries().firstOrNull { it.id == real } }
+                BillResult("saved", when {
+                    to != null -> "Matched, with your other ${draft.shop} bills, to the ${to.account} payment on ${to.date}."
+                    draft.tender == "cash" -> "Added to your payments as cash."
+                    draft.tender == "gift" -> "Added to your payments as paid by \"$GIFT_ACCOUNT\". Link it to its card on the laptop, under Gift cards."
                     else -> "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported."
                 } + giftPart(draft))
             }
@@ -454,7 +495,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
      * card it is a "Gift card" payment at its full value, until the laptop links it to its card. Otherwise
      * it is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
      */
-    private fun addAwaiting(b: BillDraft) {
+    private fun addAwaiting(b: BillDraft): String {
         val id = sha("bill-payment|${b.shop}|${b.date}|${b.total}|${b.items.size}")
         val values = ContentValues().apply {
             put("id", id); put("date", LocalDate.parse(b.date).toString())
@@ -466,6 +507,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         db.execSQL("DELETE FROM deleted WHERE id = ?", arrayOf<Any>(id))
         if (b.items.isNotEmpty()) replaceItems(id, b.items)
         refresh()
+        return id
     }
 
     /**
@@ -494,14 +536,47 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             if (found.size > 1 && found[1][2] == best[2] && found[1][3] == best[3]) continue // two fit: left waiting
             val real = best[0] as String
             val id = p[0] as String
-            if (best[3] == 0) itemsOf(id).takeIf { it.isNotEmpty() }?.let { replaceItems(real, it) }
+            if (best[3] == 0) {
+                itemsOf(id).takeIf { it.isNotEmpty() }?.let { replaceItems(real, it) }
+                putOrder(real, listOf(p[1] as String), 1)
+            }
             if (p[5] == 1 && best[1] == 0)
                 db.execSQL("UPDATE transactions SET category = ?, manual = 1 WHERE id = ?", arrayOf<Any>(p[4] as String, real))
-            db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
-            db.execSQL("DELETE FROM transactions WHERE id = ?", arrayOf<Any>(id))
-            if (p[6] == "manual") db.execSQL("INSERT OR IGNORE INTO deleted (id) VALUES (?)", arrayOf<Any>(id))
+            dropWaiting(id, p[6] == "manual")
             swapped++
         }
+        return swapped + joinWaiting().size
+    }
+
+    private fun dropWaiting(id: String, manual: Boolean) {
+        db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
+        db.execSQL("DELETE FROM transactions WHERE id = ?", arrayOf<Any>(id))
+        if (manual) db.execSQL("INSERT OR IGNORE INTO deleted (id) VALUES (?)", arrayOf<Any>(id))
+    }
+
+    /**
+     * Several waiting bills the shop charged as one ([Orders.joined]) go together to the bank's payment, if it has no
+     * items; one that is already part of such a payment is dropped. Returns what each waiting bill was swapped for.
+     */
+    private fun joinWaiting(): Map<String, String> {
+        val swapped = mutableMapOf<String, String>()
+        val held = entries().filter { it.account == AWAITING }
+        for (e in held) joinedWith(e.description, e.date.toString(), itemsOf(e.id))?.let { dropWaiting(e.id, e.typedIn); swapped[e.id] = it }
+        fun paid(e: Entry) = Orders.Paid(e.id, e.date, e.pence)
+        val shops = held.filter { it.id !in swapped }.groupBy { GiftCards.shopWord(it.description) }.filter { it.value.size > 1 }
+        if (shops.isEmpty()) return swapped
+        val listed = withItems()
+        val bank = entries().filter { it.pence < 0 && it.id !in listed && it.account !in listOf(AWAITING, GIFT_ACCOUNT, "Cash") }
+        for ((word, bills) in shops)
+            for ((payment, some) in Orders.joined(bills.map(::paid), bank.filter { word in GiftCards.shopText(it.description) }.map(::paid))) {
+                val own = some.map { s -> bills.first { it.id == s.id } }
+                own.flatMap { itemsOf(it.id) }.takeIf { it.isNotEmpty() }?.let { replaceItems(payment.id, it) }
+                putOrder(payment.id, own.map { it.date.toString() }, own.size)
+                val chosen = own.filter { it.manual }.map { it.category }.distinct().singleOrNull()
+                if (chosen != null && !bank.first { it.id == payment.id }.manual)
+                    db.execSQL("UPDATE transactions SET category = ?, manual = 1 WHERE id = ?", arrayOf<Any>(chosen, payment.id))
+                for (b in own) { dropWaiting(b.id, b.typedIn); swapped[b.id] = payment.id }
+            }
         return swapped
     }
 
@@ -511,6 +586,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         if (b.items.isEmpty() || b.total <= 0) return BillResult("review", "No total could be read.")
         val shop = b.shop.lowercase(Locale.UK)
         val word = shop.split(Regex("[ '&-]")).first().takeIf { it.length > 2 } ?: shop
+        if (joinedWith(b.shop, b.date, b.items) != null) return BillResult("already", "This bill is already saved, with others paid together.")
         val notSpending = Categories.NOT_SPENDING.joinToString(",") { "'" + it.replace("'", "''") + "'" }
         val found = db.rawQuery("""SELECT id, date, account, abs(julianday(date) - julianday(?)) AS gap,
                 (SELECT COALESCE(SUM(pence), -1) FROM items WHERE transaction_id = t.id) AS listed
@@ -526,7 +602,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         if (open.isNotEmpty()) {
             val p = open[0]
             replaceItems(p[0] as String, b.items)
+            putOrder(p[0] as String, listOf(b.date), 1)
             return BillResult("saved", "Matched to the ${p[2]} payment on ${p[1]}." +
+                (if (b.date == p[1]) "" else " It is listed on that date, marked as ordered on ${b.date}.") +
                 if (b.sum == b.total) "" else " Check the items: they add up to ${Money.format(b.sum)}, not ${Money.format(b.total)}.")
         }
         if (b.tender == "gift") return BillResult("review", "Paid with a gift card.")
@@ -582,6 +660,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     fun attachBill(billId: String, transactionId: String, items: List<BillItem>) = transaction {
         replaceItems(transactionId, items)
         val bill = pendingBills().firstOrNull { it.id == billId }?.draft
+        if (!bill?.date.isNullOrEmpty()) putOrder(transactionId, listOf(bill!!.date), 1)
         val paid = entries().firstOrNull { it.id == transactionId }
         // A part paid by gift card is a payment of its own, unless the one you chose covers the whole bill.
         if (bill != null && bill.gift > 0 && paid != null && -paid.pence < bill.total && paid.account != GIFT_ACCOUNT)
@@ -625,7 +704,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
-            })).put("layouts", layoutsJson())
+            })).put("layouts", layoutsJson()).put("orders", ordersJson())
     }
 
     /** [giftNotes]: changes to gift cards made here that the laptop could not make, with why. */
@@ -712,6 +791,16 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 val key = it.optString("key")
                 val changedAt = it.optString("changed")
                 if (key.length in 1..400 && Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt)) putLayout(key, it.optString("account").take(40), it.optInt("auto") == 1, changedAt)
+            }
+        }
+        // When bills were ordered, and which were paid together: before waiting bills are tried again below.
+        reply.optJSONArray("orders")?.let { list ->
+            for (i in 0 until list.length()) list.optJSONObject(i)?.let {
+                val dates = it.optString("dates")
+                val changedAt = it.optString("changed")
+                if (Regex("[0-9a-f]{24}").matches(it.optString("transaction_id")) && Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt) &&
+                    dates.length <= 400 && dates.split(",").all { d -> d.isEmpty() || runCatching { LocalDate.parse(d) }.isSuccess })
+                    putOrder(it.optString("transaction_id"), dates, it.optInt("bills", 1).coerceIn(1, 99), changedAt)
             }
         }
         setSetting(SYNCED_IMPORT, lastImport().toString())

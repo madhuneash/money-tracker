@@ -20,6 +20,8 @@ data class Entry(
     val typedIn: Boolean = false,
     /** The part of the same bill paid by gift card, counted in [pence]. Only on the payments the screens list. */
     val gift: GiftPart? = null,
+    /** The days its bills were ordered, where that is not the bank's date. */
+    val ordered: List<LocalDate> = emptyList(),
 ) {
     val paidWith: String get() = if (gift == null) account else "${GiftCards.ACCOUNT} + $account"
 }

@@ -164,6 +164,8 @@ public final class PhoneLink {
                 Store store = stores.get(Country.of(body.get("country") instanceof String c ? c : null));
                 if (store == null) throw new IllegalArgumentException("Syncing is not available.");
                 List<?> none = List.of();
+                // Before the payments: it says which waiting bills were already paid together.
+                store.mergeOrders(body.get("orders") instanceof List<?> o ? o : none);
                 Map<String, Object> reply = new LinkedHashMap<>(store.syncWithPhone(
                         body.get("transactions") instanceof List<?> t ? t : none,
                         body.get("rules") instanceof Map<?, ?> r ? r : Map.of(),
@@ -184,6 +186,7 @@ public final class PhoneLink {
                 // Opening balances from statements read on either side; the earlier one wins.
                 store.mergeOpenings(body.get("openings") instanceof List<?> o ? o : none);
                 reply.put("openings", store.openings());
+                reply.put("orders", store.ordersForPhone());
                 store.mergeLayouts(body.get("layouts") instanceof List<?> l ? l : none);
                 reply.put("layouts", store.layoutsForPhone());
                 // Tells the phone which countries this laptop keeps apart, so it syncs each of them.

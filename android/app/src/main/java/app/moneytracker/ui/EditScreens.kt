@@ -320,6 +320,9 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 Spacer(Modifier.width(12.dp))
                 Text(Money.format(entry.pence, true), color = amountColour(entry), fontWeight = FontWeight.Bold, maxLines = 1)
             }
+            if (entry.ordered.isNotEmpty())
+                Text(app.moneytracker.core.Orders.long(entry.ordered) + ". Listed on the day the bank took the money.",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             entry.gift?.let { g ->
                 Text("${Money.format(g.value)} by gift card + ${Money.format(-entry.pence - g.cost)} ${if (entry.account == app.moneytracker.data.Repository.AWAITING) "awaiting its statement" else "by ${entry.account}"}",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))

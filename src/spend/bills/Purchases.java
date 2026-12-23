@@ -201,13 +201,18 @@ public final class Purchases {
         int matched = 0;
         Set<String> bills = new HashSet<>();
         Map<String, long[]> byType = new LinkedHashMap<>(); // lines, quantity, pence
+        String first = from == null ? "0000-01-01" : from.toString(), last = to == null ? "9999-12-31" : to.toString();
         for (var r : db.rows("SELECT r.id, r.date, m.name AS shop, p.name, i.quantity, i.pence, i.saved, "
-                + "t.description AS payment, a.name AS account FROM receipt_items i "
+                + "t.description AS payment, a.name AS account, o.dates AS ordered FROM receipt_items i "
                 + "JOIN receipts r ON r.id = i.receipt_id JOIN products p ON p.id = i.product_id "
                 + "JOIN merchants m ON m.id = r.merchant_id LEFT JOIN transactions t ON t.id = r.transaction_id "
                 + "LEFT JOIN accounts a ON a.id = t.account_id "
-                + "WHERE r.date >= ? AND r.date <= ? ORDER BY r.date DESC, r.id, i.id",
-                from == null ? "0000-01-01" : from.toString(), to == null ? "9999-12-31" : to.toString())) {
+                + "LEFT JOIN bill_orders o ON o.transaction_id = r.transaction_id AND o.dates <> '' "
+                + "WHERE (r.date >= ? AND r.date <= ?) OR o.dates IS NOT NULL ORDER BY r.date DESC, r.id, i.id", first, last)) {
+            // Something ordered on 31 July and paid on 2 August is found by either date.
+            List<String> days = new ArrayList<>(List.of((String) r.get("date")));
+            if (r.get("ordered") instanceof String ordered) days.addAll(List.of(ordered.split(",")));
+            if (days.stream().noneMatch(d -> d.compareTo(first) >= 0 && d.compareTo(last) <= 0)) continue;
             String shop = (String) r.get("shop"), raw = (String) r.get("name"), tidied = tidy(raw);
             String name = renamed.getOrDefault(plain(tidied), renamed.getOrDefault(plain(raw), tidied));
             if (!shopsWanted.isEmpty() && shopsWanted.stream().noneMatch(plain(shop)::contains)) continue;
@@ -230,6 +235,7 @@ public final class Purchases {
             if (lines.size() >= limit) continue;
             Map<String, Object> line = new LinkedHashMap<>();
             line.put("date", r.get("date"));
+            if (r.get("ordered") instanceof String ordered) line.put("ordered", ordered.replace(",", ", "));
             line.put("shop", shop);
             line.put("item", name);
             if (!plain(raw).equals(plain(name))) line.put("as_printed", raw);

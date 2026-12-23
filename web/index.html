@@ -121,6 +121,7 @@
   details[open] > summary { margin-bottom:8px; }
   section > details > summary { font-size:15px; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  button.link { background:none; border:0; box-shadow:none; padding:4px 0; color:var(--accent); text-align:left; white-space:normal; text-decoration:underline; }
   .chips button { border-radius:16px; font-size:13px; padding:4px 12px; }
   .types { color:var(--muted); font-size:13px; }
   .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
@@ -1890,6 +1891,7 @@ function joinParts(d) {
 async function load(month = $('month').value) {
   const d = await call('/api/summary?month=' + encodeURIComponent(month || ''));
   joinParts(d);
+  for (const t of d.transactions) t.ordered = d.orders?.[t.id] || [];
   const monthName = m => new Date(m + '-01T12:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   $('month').replaceChildren(...(d.months.length ? d.months : [d.month])
     .map(m => new Option(monthName(m), m, false, m === d.month)));
@@ -2093,13 +2095,16 @@ async function load(month = $('month').value) {
 }
 
 let latest; // the summary as last loaded
+const longDay = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const shortDay = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 function renderTransactions() {
   const d = latest;
   if (!d) return;
   const words = $('txnSearch').value.trim().toLowerCase(), category = $('txnCategory').value, account = $('txnAccount').value;
   const list = d.transactions.filter(t => (!category || t.category === category) && (!account || t.account === account || (t.gift && account === 'Gift card'))
     && ofKind(t)
-    && (!words || (t.description + ' ' + t.account + ' ' + t.category + (t.gift ? ' gift card' : '')).toLowerCase().includes(words)));
+    && (!words || (t.description + ' ' + t.account + ' ' + t.category + (t.gift ? ' gift card' : '')
+      + t.ordered.map(o => ' ' + o + ' ' + longDay(o) + ' ' + shortDay(o)).join('')).toLowerCase().includes(words)));
   const out = list.filter(t => t.pence < 0).reduce((s, t) => s - t.pence, 0), into = list.filter(t => t.pence > 0).reduce((s, t) => s + t.pence, 0);
   $('txnSummary').textContent = `${list.length} of ${d.transactions.length} payments · ${money(out)} out · ${money(into)} in`;
   $('transactions').replaceChildren();
@@ -2141,6 +2146,7 @@ function renderTransactions() {
     const what = el('div', t.description);
     const how = t.manual ? 'set by you' : t.matched ? 'matched transfer' : 'predicted';
     what.append(el('div', t.date + ' · ' + t.account + ' · ' + how, 'muted'));
+    if (t.ordered.length) what.append(el('div', 'Ordered ' + t.ordered.map(longDay).join(' and '), 'muted'));
     if (t.gift) what.append(el('div', money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
       + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement' : ' by ' + t.account), 'muted'));
     const tick = el('input');
@@ -2156,6 +2162,19 @@ function renderTransactions() {
   }
   if (!d.transactions.length) row($('transactions'), ['Nothing imported for this month. Use the Import page to add a statement.']);
   else if (!list.length) row($('transactions'), ['No payments match the search.']);
+  // Ordered this month and paid in another: listed there, on the bank's date.
+  if (d.orderedIn?.length && !category && !account) {
+    const note = el('div', 'Ordered this month, listed on the day the bank took the money:', 'muted');
+    for (const o of d.orderedIn) {
+      const b = el('button', o.description + ' ' + money(-o.pence) + ', ordered ' + o.dates.split(',').map(shortDay).join(' and ') + ', paid ' + shortDay(o.date));
+      b.type = 'button';
+      b.className = 'link';
+      b.onclick = () => { $('month').value = o.month; $('month').onchange(); };
+      note.append(el('div'));
+      note.lastChild.append(b);
+    }
+    row($('transactions'), [note]);
+  }
   showPicked();
 }
 $('txnSearch').oninput = renderTransactions;

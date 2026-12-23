@@ -52,6 +52,7 @@ public class WebTest {
                 .redirectErrorStream(true).redirectOutput(dir.resolve("edge.log").toFile()).start();
         try (Cdp page = Cdp.open(dir.resolve("profile"))) {
             run(t, page, base);
+            orderDates(t, page, base, store);
         } catch (Exception e) {
             e.printStackTrace();
             t.eq("no exception", e.toString(), "suite ran to the end");
@@ -61,6 +62,29 @@ public class WebTest {
             server.stop(0);
         }
         System.exit(t.finish());
+    }
+
+    /** Ordered on 31 August and paid on 2 September: listed in September with its order date, and pointed to from August. */
+    static void orderDates(TestKit t, Cdp page, String base, Store store) throws Exception {
+        store.add("Monzo", Csv.parse("02/09/2026,AMAZON* AB1,-41.00\n05/09/2026,CORNER SHOP,-3.00\n20/08/2026,CORNER SHOP,-2.00\n", false));
+        store.saveBill(new java.util.HashMap<>(Store.map("shop", "Amazon", "date", "2026-08-31", "total", 4100L, "tender", "", "items",
+                List.of(Store.map("name", "Lamp", "quantity", 1, "pence", 4100L)))));
+        page.go(base);
+        page.waitFor("[...$('month').options].some(o => o.value === '2026-08')");
+        page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click(); $('month').value = '2026-08'; $('month').onchange()");
+        page.waitFor("$('transactions').innerText.includes('ordered 31 Aug 2026')");
+        if (System.getProperty("dialog.picture") != null)
+            Files.write(java.nio.file.Path.of(System.getProperty("dialog.picture") + ".orders.png"),
+                    java.util.Base64.getDecoder().decode((String) page.call("Page.captureScreenshot", java.util.Map.of("format", "png")).get("data")));
+        page.eval("$('transactions').querySelector('button.link').click()");
+        page.waitFor("$('month').value === '2026-09' && $('transactions').innerText.includes('Ordered 31 August 2026')");
+        page.eval("$('txnSearch').value = '31 aug'; $('txnSearch').oninput()");
+        t.yes(page.eval("$('transactions').innerText").toString().contains("AMAZON") && !page.eval("$('transactions').innerText").toString().contains("CORNER"),
+                "found by the day it was ordered");
+        page.eval("$('txnSearch').value = ''; $('txnSearch').oninput()");
+        if (System.getProperty("dialog.picture") != null)
+            Files.write(java.nio.file.Path.of(System.getProperty("dialog.picture") + ".paid.png"),
+                    java.util.Base64.getDecoder().decode((String) page.call("Page.captureScreenshot", java.util.Map.of("format", "png")).get("data")));
     }
 
     static final List<String> TABS = List.of("overview", "spending", "transactions", "groceries", "gifts", "goals",
