@@ -198,13 +198,13 @@ can show any product month by month.
    - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
      Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
      waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
-   - **Paid part by gift card, part by bank card or cash:** one row, at what the bank card or cash paid, noting
-     how much gift cards paid. The gift card part is taken from the card of exactly that value: the shop's own, or one with no
+   - **Paid part by gift card, part by bank card or cash:** one row, at the bill's full value. Opening it
+     shows how much each paid. The gift card part is taken from the card of exactly that value: the shop's own, or one with no
      shop's name. If there is none, it comes off the shop's card with enough left, or off cards for many
      shops (one4all, Love2shop): as many as it takes, from that month and, for more than £100, the month before.
      Otherwise it is only counted in the **Gift cards** total.
      If the bill's gift card line cannot be read, it is worked out: the shop took one smaller payment in those days, a
-     whole number of pounds short, and later payments on that account are already imported. Spending counts it at what those cards cost you. Underneath, the two amounts stay separate, because your bank's statement has only its part.
+     whole number of pounds short, and later payments on that account are already imported. Underneath, the two amounts stay separate, because your bank's statement has only its part.
    - **Several bills in one PDF:** each is read. Invoices paid together (the same payment reference or order) are
      saved as one bill, because your bank shows one payment. A second copy of a bill is left out.
    - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
@@ -271,8 +271,8 @@ asks you, and your answer is remembered. Set `lookup=off` in your settings to se
 ## 5. Gift cards
 
 Payments to gift card shops (built-in: VoucherStoreUK and PerksAtWork) go to the **Gift cards** page
-instead of spending, because buying a card is not spending. When you record a purchase made with a
-card, your share of the price counts as spending on that day, and the discount counts as saving. A
+instead of the transaction list and spending, because buying a card is not spending. When you record a purchase made with a
+card, its full value counts as spending on that day, and what you saved on the card is shown beside it. A
 card is assumed to have been bought at 20% off until you enter its real value (PerksAtWork cards are
 full price).
 
@@ -284,11 +284,16 @@ any purchases on it first).
 **The total:** at the top, everything your gift cards are worth, less everything paid by gift card, is what is left.
 Bills count there whether or not it is known which card paid them, so choosing a card is optional.
 
+**Groceries and shopping apart:** cards are listed in two groups, each with what is left. A card belongs where the shop
+in its name does (Tesco, Waitrose: groceries; Amazon, one4all: shopping & electronics), else where it was used; a
+PerksAtWork card that says neither is for groceries, any other for shopping. **Save card** (**Edit card** on the phone)
+moves one to the other group.
+
 **Bills paid by gift card:** a bill photo that shows it was paid by gift card is added to your payments
 straight away (on the laptop or the phone), at its full value. To say which card, under **Gift cards → Card not known
 (optional)**, pick the card it was paid with (the shop's own card is suggested) and press **Link to
-card**. It then counts only your share of the card's price, and comes off the card's balance. **Undo** on
-the card puts it back in that list, at its full value. If it was not paid by gift card after all, press
+card**. It then comes off the card's balance. **Undo** on
+the card puts it back in that list. If it was not paid by gift card after all, press
 **Paid by bank card** (it then takes the bank's payment, now or when the statement arrives) or **Paid in cash**.
 
 **Screenshots:** under **Gift cards**, choose a PNG or JPEG screenshot of a card or a purchase history

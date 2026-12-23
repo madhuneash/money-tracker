@@ -324,11 +324,11 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 Text(app.moneytracker.core.Orders.long(entry.ordered) + ". Listed on the day the bank took the money.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             entry.gift?.let { g ->
-                Text("Bill of ${Money.format(g.value - entry.pence)}: ${Money.format(g.value)} by gift card" +
-                    (if (g.cost < g.value) " (cost you ${Money.format(g.cost)})" else "") + " + ${Money.format(-entry.pence)} ${if (entry.account == app.moneytracker.data.Repository.AWAITING) "awaiting its statement" else "by ${entry.account}"}",
+                Text("${Money.format(g.value)} by gift card" +
+                    (if (g.cost < g.value) " (cost you ${Money.format(g.cost)})" else "") + " + ${Money.format(-entry.paid)} ${if (entry.account == app.moneytracker.data.Repository.AWAITING) "awaiting its statement" else "by ${entry.account}"}",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
-            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence + (entry.gift?.value ?: 0))
+            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence)
             // Only this payment: others to the same person or shop stay as they are.
             if (entry.pence < 0 && entry.gift == null && entry.account != app.moneytracker.core.GiftCards.ACCOUNT) {
                 val gift = entry.category == Categories.GIFT_CARDS

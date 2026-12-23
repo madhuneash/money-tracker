@@ -482,7 +482,7 @@
         <div class="tiles" id="giftTotals" style="margin-bottom:16px"></div>
         <section>
           <h2>Add cards from screenshots</h2>
-          <p class="hint">Buying a card is not counted as spending; what you paid counts when you use it. Card numbers and PINs are never stored.</p>
+          <p class="hint">Buying a card is not counted as spending; what you buy with it is, at its full value. Card numbers and PINs are never stored.</p>
           <div class="row">
             <input type="file" id="shot" accept="image/png,image/jpeg" multiple aria-label="Gift card screenshots">
             <button id="readShot" class="primary">Read screenshots</button>
@@ -493,7 +493,7 @@
         <section id="giftUnlinkedBox" hidden>
           <h2>Card not known (optional)</h2>
           <p class="hint">These bills are already in the totals above. Choose the card each was paid with if
-            you want to, and it counts only what that part of the card cost you.</p>
+            you want to, and it comes off that card's balance.</p>
           <table id="giftUnlinked"></table>
         </section>
         <section>
@@ -1318,6 +1318,8 @@ $('usePerks').onclick = async () => {
   await load().catch(fail);
 };
 
+const CARD_GROUPS = [['groceries', 'Groceries'], ['shopping', 'Shopping & electronics']];
+
 function renderGifts(d) {
   cards = d.giftCards;
   renderStores(d.giftCards);
@@ -1331,7 +1333,7 @@ function renderGifts(d) {
     kpi('％', 'Saved', money(total('saved')), 'discount on what you have used', 'var(--green)'));
 
   const categories = d.spendCategories.map(c => c.name);
-  $('giftCards').replaceChildren(...d.giftCards.map(c => {
+  const one = c => {
     const box = el('details');
     box.style.marginTop = '10px';
     box.open = c.left > 0 && d.giftCards.length <= 3;
@@ -1339,10 +1341,15 @@ function renderGifts(d) {
       + (c.assumed ? ' (value is a guess)' : '')));
 
     const details = el('div', undefined, 'row');
-    const face = field('number', 'Value on card ' + sym(), (c.face / 100).toFixed(2)), label = field('text', 'Name, e.g. Argos card', c.label);
+    const face = field('number', 'Value on card ' + sym(), (c.face / 100).toFixed(2)), label = field('text', 'Name, e.g. Argos card', c.label),
+      group = el('select');
+    group.setAttribute('aria-label', 'What the card is for');
+    for (const [value, name] of CARD_GROUPS) { const o = el('option', name); o.value = value; group.append(o); }
+    group.value = c.group;
     const keep = el('button', 'Save card');
-    keep.onclick = () => gift('/api/giftcard', { id: c.id, face: Math.round(face.value * 100), label: label.value });
-    details.append(el('span', (c.points ? 'WOW points' : 'You paid ' + money(c.paid)) + ' · it is worth'), face, label, keep);
+    keep.onclick = () => gift('/api/giftcard', { id: c.id, face: Math.round(face.value * 100), label: label.value,
+      ...(group.value !== c.group ? { kind: group.value } : {}) });
+    details.append(el('span', (c.points ? 'WOW points' : 'You paid ' + money(c.paid)) + ' · it is worth'), face, label, group, keep);
     if (c.points && !c.uses.length) {
       const remove = el('button', 'Remove card');
       remove.onclick = () => gift('/api/giftcard/points/delete', { id: c.id });
@@ -1385,6 +1392,17 @@ function renderGifts(d) {
       box.append(use);
     }
     return box;
+  };
+  // Grocery cards and shopping cards apart, each with what is left of it.
+  $('giftCards').replaceChildren(...CARD_GROUPS.flatMap(([group, name]) => {
+    const mine = d.giftCards.filter(c => c.group === group), paid = d.giftUnlinked.filter(p => p.group === group);
+    if (!mine.length && !paid.length) return [];
+    const sum = (list, key) => list.reduce((s, c) => s + c[key], 0);
+    const worth = sum(mine, 'face'), used = sum(mine, 'used') + sum(paid, 'value');
+    const head = el('h3', name);
+    head.style.margin = '18px 0 2px';
+    return [head, el('p', `${mine.length} card${mine.length === 1 ? '' : 's'} worth ${money(worth)} · ${money(used)} spent · `
+      + (used > worth ? money(used - worth) + ' beyond the cards here' : money(worth - used) + ' left'), 'muted'), ...mine.map(one)];
   }));
   if (!d.giftCards.length) $('giftCards').append(el('p', 'No gift cards yet. Mark a payment as "Gift card" to add one.', 'muted'));
   renderUnlinked(d);
@@ -1448,7 +1466,8 @@ function renderHistory(d) {
     uk && kpi('✈', 'Total sent to India', money(india), 'category "Sent to India"', 'var(--amber)'),
     kpi('🏦', 'Current savings', money(s.total), savingsNote, 'var(--blue)')].filter(Boolean));
   $('historyTotals').lastChild.title = `Income ${money(s.income)} − ${expense} ${money(s.spent)}` + (uk ? ` − sent to India ${money(s.india)}` : '')
-    + (s.onCards ? ` − gift card money not yet used ${money(s.onCards)}` : '') + ` = ${money(s.total)}`;
+    + (s.onCards ? ` − gift card money not yet used ${money(s.onCards)}` : '')
+    + (s.discount ? ` + saved by buying gift cards for less ${money(s.discount)}` : '') + ` = ${money(s.total)}`;
   $('historyNote').textContent = 'Monthly average ' + expense + ' ' + money(average) + ' (this month not counted)'
     + (highest ? ' · highest ' + money(highest.spent) + ' in ' + name(highest.month, { month: 'long', year: 'numeric' }) : '');
 
@@ -1878,13 +1897,14 @@ function renderUnmatched(bills) {
   }));
 }
 
-// A bill paid part by gift card is one row, at what the bank took; its gift card part is noted on it.
+// A bill paid part by gift card is one row, at its full value; its gift card part goes into it.
 function joinParts(d) {
   const byId = new Map(d.transactions.map(t => [t.id, t])), gone = new Set();
   for (const [id, part] of Object.entries(d.giftParts || {})) {
     const main = byId.get(id);
     if (!main || !byId.has(part.id)) continue;
-    main.gift = part;
+    main.gift = { ...part, rest: main.pence };
+    main.pence -= part.value;
     gone.add(part.id);
   }
   d.transactions = d.transactions.filter(t => !gone.has(t.id));
@@ -2103,12 +2123,15 @@ function renderTransactions() {
   const d = latest;
   if (!d) return;
   const words = $('txnSearch').value.trim().toLowerCase(), category = $('txnCategory').value, account = $('txnAccount').value;
-  const list = d.transactions.filter(t => (!category || t.category === category) && (!account || t.account === account || (t.gift && account === 'Gift card'))
+  // Payments that bought a gift card are listed with the cards, or by choosing that category.
+  const list = d.transactions.filter(t => (category === 'Gift cards' || t.category !== 'Gift cards' || t.pence > 0) && (!category || t.category === category) && (!account || t.account === account || (t.gift && account === 'Gift card'))
     && ofKind(t)
     && (!words || (t.description + ' ' + t.account + ' ' + t.category + (t.gift ? ' gift card' : '')
       + t.ordered.map(o => ' ' + o + ' ' + longDay(o) + ' ' + shortDay(o)).join('')).toLowerCase().includes(words)));
-  const out = list.filter(t => t.pence < 0).reduce((s, t) => s - t.pence + (t.gift ? t.gift.cost : 0), 0), into = list.filter(t => t.pence > 0).reduce((s, t) => s + t.pence, 0);
-  $('txnSummary').textContent = `${list.length} of ${d.transactions.length} payments · ${money(out)} out · ${money(into)} in`;
+  const out = list.filter(t => t.pence < 0).reduce((s, t) => s - t.pence, 0), into = list.filter(t => t.pence > 0).reduce((s, t) => s + t.pence, 0);
+  const cards = d.transactions.filter(t => t.category === 'Gift cards' && t.pence < 0).length;
+  $('txnSummary').textContent = `${list.length} of ${d.transactions.length - (category === 'Gift cards' ? 0 : cards)} payments · ${money(out)} out · ${money(into)} in`
+    + (cards && category !== 'Gift cards' ? ` · ${cards} gift card${cards === 1 ? '' : 's'} bought, under Gift cards` : '');
   $('transactions').replaceChildren();
   if (list.length) {
     header($('transactions'), ['', 'Payment', 'Category', 'Amount']);
@@ -2149,8 +2172,8 @@ function renderTransactions() {
     const how = t.manual ? 'set by you' : t.matched ? 'matched transfer' : 'predicted';
     what.append(el('div', t.date + ' · ' + t.account + ' · ' + how, 'muted'));
     if (t.ordered.length) what.append(el('div', 'Ordered ' + t.ordered.map(longDay).join(' and '), 'muted'));
-    if (t.gift) what.append(el('div', 'Bill of ' + money(t.gift.value - t.pence) + ': ' + money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
-      + ' + ' + money(-t.pence) + (t.account === 'Awaiting statement' ? ' awaiting its statement' : ' by ' + t.account), 'muted'));
+    if (t.gift) what.append(el('div', money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
+      + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement' : ' by ' + t.account), 'muted'));
     const tick = el('input');
     tick.type = 'checkbox';
     tick.setAttribute('aria-label', 'Pick ' + t.description + ', ' + t.date);

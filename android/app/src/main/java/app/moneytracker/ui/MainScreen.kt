@@ -529,8 +529,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             onGift = { gift ->
                 runCatching { session.repo!!.markGift(e.id, gift) }
                     // Kept open when switched on, to say what the card is worth.
-                    .onSuccess { c -> session.reload(); open = if (gift) session.shown.firstOrNull { it.id == e.id } else null
-                        toast(if (gift) "Marked as a gift card." else "Not a gift card. Saved as $c.") }
+                    .onSuccess { c -> session.reload(); open = if (gift) session.entries.firstOrNull { it.id == e.id } else null
+                        toast(if (gift) "Now under Stats, Gift cards." else "Not a gift card. Saved as $c.") }
                     .onFailure { toast(it.message ?: "Could not save.") }
             },
             giftValue = remember(e) { session.repo?.takeIf { e.category == app.moneytracker.core.Categories.GIFT_CARDS }?.giftValue(e.id) },

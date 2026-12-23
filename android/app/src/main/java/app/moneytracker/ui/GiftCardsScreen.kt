@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.moneytracker.Session
+import app.moneytracker.core.CardKind
 import app.moneytracker.core.Entry
 import app.moneytracker.core.GiftCard
 import app.moneytracker.core.GiftCards
@@ -50,11 +51,14 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
         // All cards against everything paid with them: which card paid what makes no difference here.
         if (cards.isNotEmpty() || waiting.isNotEmpty()) item {
             val t = remember(cards, session.entries) { GiftCards.tally(cards, session.entries) }
+            val left = remember(t) { CardKind.entries.associateWith { k -> GiftCards.tally(cards.filter { it.group == k }, waiting.filter { GiftCards.kindOf(it) == k }) } }
             SectionCard {
                 TallyRow(if (t.count == 1) "1 gift card bought, worth" else "${t.count} gift cards bought, worth", Money.format(t.worth))
                 TallyRow("Paid by gift card", "-" + Money.format(t.spent))
                 HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Palette.Line)
                 TallyRow(if (t.left < 0) "Spent beyond the cards here" else "Left on your cards", Money.format(kotlin.math.abs(t.left)), bold = true)
+                for ((k, own) in left) if (own.count > 0 || own.spent > 0)
+                    TallyRow(k.words[0] + if (own.left < 0) ", overspent" else "", Money.format(kotlin.math.abs(own.left)))
                 Text("The cards cost you ${Money.format(t.paid)}.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -91,12 +95,16 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                 }
             }
         }
-        item { SectionHead("Your cards") }
         if (cards.isEmpty()) item {
             Empty(Icons.Rounded.CardGiftcard, "No gift cards here yet",
                 "Gift cards come from your laptop. Pair it in Settings, under Laptop, then sync.")
         }
-        items(cards, key = { "c" + it.id }) { c -> CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } }) }
+        for (kind in CardKind.entries) {
+            val mine = cards.filter { it.group == kind }
+            if (mine.isEmpty()) continue
+            item(key = kind.key) { SectionHead("Your cards: ${kind.words[0]}") }
+            items(mine, key = { "c" + it.id }) { c -> CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } }) }
+        }
     }
 
     notGift?.let { c ->
@@ -121,6 +129,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
 
     renaming?.let { c ->
         var name by remember(c) { mutableStateOf(c.label) }
+        var kind by remember(c) { mutableStateOf(c.group) }
         var worth by remember(c) { mutableStateOf(Money.plain(c.face)) }
         val face = runCatching { Money.pence(worth) }.getOrDefault(0)
         val problem = GiftCards.valueProblem(c, face)
@@ -132,12 +141,15 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                     InputField(name, { name = it.take(40) }, singleLine = true, label = { Text("Name") }, placeholder = { Text("e.g. Argos card") },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                     CardValueField(c.paid, worth, { worth = it })
+                    Text("What it is for", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                    ChoiceChips(CardKind.entries, kind, listOf({ it.words[0] }, { it.words.last() }), { kind = it })
                     if (problem != null) Text(problem, color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(enabled = problem == null, onClick = {
                 change {
                     if (name.trim() != c.label) repo?.renameGiftCard(c.id, name)
+                    if (kind != c.group) repo?.setCardKind(c.id, kind)
                     if (face != c.face || c.assumed) repo?.setGiftValue(c.id, face)
                 }
                 renaming = null

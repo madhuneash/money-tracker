@@ -92,6 +92,8 @@ public final class Store {
             });
         }
         db.run("CREATE TABLE IF NOT EXISTS gift_refs (ref TEXT PRIMARY KEY, transaction_id TEXT NOT NULL)");
+        // Cards you moved by hand to the grocery cards or the shopping ones.
+        db.run("CREATE TABLE IF NOT EXISTS gift_kinds (transaction_id TEXT PRIMARY KEY, kind TEXT NOT NULL)");
         // Bills read as paid by gift card that you said were not, so a phone still holding the old reading is corrected.
         db.run("CREATE TABLE IF NOT EXISTS gift_moved (transaction_id TEXT PRIMARY KEY, account TEXT NOT NULL)");
         // Payments taken off their card by hand: never put on one again by themselves.
@@ -108,6 +110,9 @@ public final class Store {
         extras = new Extras(this, db);
         purchases = new Purchases(this, db);
         if (db.version() == Database.VERSION) {
+            // Something bought with a card counts at its full value; earlier versions kept what it cost you instead.
+            db.run("UPDATE transactions SET pence = -(SELECT SUM(value) FROM gift_uses WHERE transaction_id = transactions.id) "
+                    + "WHERE id IN (SELECT transaction_id FROM gift_uses GROUP BY transaction_id HAVING SUM(value) > 0)");
             separateCategories();
             if (country == Country.UK) mergeIndiaNames();
             splitBills();
@@ -659,8 +664,8 @@ public final class Store {
     private static final double USUAL_DISCOUNT = 0.20;
 
     /*
-     * Buying a card is money moved into a balance, not spending. The share of it you paid counts as
-     * spending later, when the card is used.
+     * Buying a card is money moved into a balance, not spending. What you buy with it counts as
+     * spending later, at its full value.
      */
     /** Other ways of naming the same thing, which would otherwise split the India total. */
     private static final Pattern INDIA_NAMES = Pattern.compile(
@@ -778,9 +783,43 @@ public final class Store {
         return PERKS.matcher(description).find();
     }
 
+    /** The two kinds of gift card, told apart on the Gift cards page. */
+    public static final String GROCERY_CARDS = "groceries", SHOPPING_CARDS = "shopping";
+    private static final Pattern GROCERS = Pattern.compile("tesco|lidl|waitrose|iceland|sainsbury|asda|aldi|morrisons|co-?op\\b|m&s food|ocado|farmfoods|costco|\\bspar\\b|budgens|booths|grocer|supermarket");
+    private static final Pattern OTHER_SHOPS = Pattern.compile("amazon|argos|currys|one ?4 ?all|oneforall|love ?2 ?shop|john lewis|ikea|apple|ebay|boots|primark|asos|h&m|b&q|screwfix|halfords|decathlon|tk ?maxx|sports direct|electronic|shopping");
+
+    /**
+     * What a card is for. Your own choice first, then the shop in its name, then where it was used; a PerksAtWork
+     * card that says nothing else is for groceries, and any other for shopping. The phone has the same rule.
+     */
+    private static String cardGroup(String chosen, String label, boolean perks, List<Map<String, Object>> uses) {
+        if (!chosen.isEmpty()) return chosen;
+        String name = label.toLowerCase(Locale.UK);
+        if (GROCERS.matcher(name).find()) return GROCERY_CARDS;
+        if (OTHER_SHOPS.matcher(name).find()) return SHOPPING_CARDS;
+        for (var u : uses) {
+            String shop = ((String) u.get("shop")).toLowerCase(Locale.UK);
+            if (GROCERS.matcher(shop).find()) return GROCERY_CARDS;
+            if (OTHER_SHOPS.matcher(shop).find()) return SHOPPING_CARDS;
+        }
+        return perks ? GROCERY_CARDS : SHOPPING_CARDS;
+    }
+
+    /** Moves a card to the grocery cards or the shopping ones; empty goes back to working it out. */
+    public synchronized void setCardKind(String id, String kind) throws IOException {
+        if (!List.of("", GROCERY_CARDS, SHOPPING_CARDS).contains(kind)) throw new IllegalArgumentException("Choose groceries or shopping.");
+        change(() -> {
+            card(id);
+            db.run("DELETE FROM gift_kinds WHERE transaction_id = ?", id);
+            if (!kind.isEmpty()) db.run("INSERT INTO gift_kinds (transaction_id, kind) VALUES (?, ?)", id, kind);
+            return null;
+        });
+    }
+
     public synchronized List<Map<String, Object>> giftCards() {
         List<Map<String, Object>> cards = db.rows("SELECT s.id, s.date, s.description, -s.pence AS paid, "
-                + "g.face, g.label FROM spend_lines s LEFT JOIN gift_cards g ON g.transaction_id = s.id "
+                + "g.face, g.label, COALESCE((SELECT kind FROM gift_kinds k WHERE k.transaction_id = s.id), '') AS kind "
+                + "FROM spend_lines s LEFT JOIN gift_cards g ON g.transaction_id = s.id "
                 + "WHERE s.category = ? AND (s.pence < 0 OR s.account = ?) ORDER BY s.date DESC, s.id",
                 GIFT_CARDS, POINTS_ACCOUNT);
         for (var card : cards) {
@@ -807,6 +846,7 @@ public final class Store {
             card.put("left", face - used);
             card.put("saved", used - cost);
             card.put("uses", uses);
+            card.put("group", cardGroup((String) card.get("kind"), (String) card.get("label"), perks, uses));
         }
         return cards;
     }
@@ -930,7 +970,6 @@ public final class Store {
                     sofar += (Long) use.get("value");
                     long upTo = Math.round((double) sofar * paid / face);
                     db.run("UPDATE gift_uses SET cost = ? WHERE transaction_id = ? AND card_id = ?", upTo - shared, use.get("id"), id);
-                    db.run("UPDATE transactions SET pence = -(SELECT SUM(cost) FROM gift_uses WHERE transaction_id = ?) WHERE id = ?", use.get("id"), use.get("id"));
                     shared = upTo;
                 }
             }
@@ -973,7 +1012,7 @@ public final class Store {
         });
     }
 
-    /** Records something bought with a card. It counts as spending on that date, at what it really cost you. */
+    /** Records something bought with a card. It counts as spending on that date, at its full value. */
     public synchronized void useGiftCard(String id, String date, String shop, long value, String category)
             throws IOException {
         amountInRange(value, 1);
@@ -986,7 +1025,7 @@ public final class Store {
                 throw new IllegalArgumentException("Choose a spending category.");
             long cost = takeFromCard(card, day, value);
             String use = hash("gift|" + id + "|" + day + "|" + where + "|" + value + "|" + System.nanoTime());
-            insert(use, day, -cost, where, account(GIFT_ACCOUNT), categoryId, null, "user");
+            insert(use, day, -value, where, account(GIFT_ACCOUNT), categoryId, null, "user");
             db.run("INSERT INTO gift_uses (transaction_id, card_id, value, shop, cost) VALUES (?, ?, ?, ?, ?)",
                     use, id, value, where, cost);
             return null;
@@ -1014,15 +1053,18 @@ public final class Store {
 
     /**
      * Payments made with a gift card whose card is not chosen yet, such as a bill paid by gift card.
-     * They count as spending at their full value until they are linked to a card.
+     * They count as spending at their full value, as they do once linked to a card.
      */
     public synchronized List<Map<String, Object>> unlinkedGiftPayments() {
-        return db.rows("SELECT s.id, s.date, s.description AS shop, -s.pence AS value, s.category FROM spend_lines s "
+        var rows = db.rows("SELECT s.id, s.date, s.description AS shop, -s.pence AS value, s.category FROM spend_lines s "
                 + "WHERE s.account = ? AND s.pence < 0 AND s.id NOT IN (SELECT transaction_id FROM gift_uses) "
                 + "ORDER BY s.date DESC, s.id", GIFT_ACCOUNT);
+        for (var p : rows) p.put("group", "Groceries".equals(p.get("category"))
+                || GROCERS.matcher(((String) p.get("shop")).toLowerCase(Locale.UK)).find() ? GROCERY_CARDS : SHOPPING_CARDS);
+        return rows;
     }
 
-    /** A payment made by gift card becomes one of that card's purchases; it then costs your share of its price. */
+    /** A payment made by gift card becomes one of that card's purchases. */
     public synchronized void linkGiftPayment(String paymentId, String cardId) throws IOException {
         change(() -> {
             link(paymentId, cardId);
@@ -1042,7 +1084,6 @@ public final class Store {
         }
         long cost = takeFromCard(card, (String) payment.get("date"), value);
         use(payment, card, value, cost);
-        db.run("UPDATE transactions SET pence = ? WHERE id = ?", -cost, paymentId);
     }
 
     private void use(Map<String, Object> payment, Map<String, Object> card, long value, long cost) {
@@ -1074,15 +1115,13 @@ public final class Store {
                         .thenComparing(c -> ((String) c.get("date")).compareTo(start) < 0)
                         .thenComparing(c -> (String) c.get("date")).thenComparing(c -> (String) c.get("id"))).toList();
         if (cards.stream().mapToLong(c -> (Long) c.get("left")).sum() < value) return;
-        long rest = value, cost = 0;
+        long rest = value;
         for (var card : cards) {
             if (rest == 0) break;
             long take = Math.min(rest, (Long) card.get("left")), share = takeFromCard(card, day, take);
             use(payment, card, take, share);
             rest -= take;
-            cost += share;
         }
-        db.run("UPDATE transactions SET pence = ? WHERE id = ?", -cost, payment.get("id"));
     }
 
     /** The word a shop is recognised by in the bank's wording: its first, or the whole of a short name. */
@@ -1142,8 +1181,8 @@ public final class Store {
     public synchronized Map<String, Map<String, Object>> giftParts() {
         Map<String, Map<String, Object>> parts = new LinkedHashMap<>();
         String listed = "(SELECT SUM(i.pence) FROM receipt_items i JOIN receipts r ON r.id = i.receipt_id WHERE r.transaction_id = s.id)";
-        String gifts = "SELECT s.id, s.date, s.description, -s.pence AS cost, COALESCE((SELECT SUM(value) FROM gift_uses u WHERE u.transaction_id = s.id), "
-                + "-s.pence) AS value, t.import_id IS NOT NULL AS read FROM spend_lines s JOIN transactions t ON t.id = s.id WHERE s.account = ? ";
+        String gifts = "SELECT s.id, s.date, s.description, COALESCE((SELECT SUM(value) FROM gift_uses u WHERE u.transaction_id = s.id), "
+                + "-s.pence) AS value, COALESCE((SELECT SUM(cost) FROM gift_uses u WHERE u.transaction_id = s.id), -s.pence) AS cost, t.import_id IS NOT NULL AS read FROM spend_lines s JOIN transactions t ON t.id = s.id WHERE s.account = ? ";
         Set<Object> noted = new HashSet<>();
         for (var o : db.rows("SELECT o.transaction_id AS main, o.part FROM bill_orders o JOIN spend_lines s ON s.id = o.transaction_id "
                 + "WHERE o.part <> '' AND s.pence < 0 AND s.account <> ?", GIFT_ACCOUNT))
@@ -1274,6 +1313,7 @@ public final class Store {
                 switch (kind) {
                     case "rename" -> setGiftCard(card, (Long) card(card).get("face"),
                             a.get("label") instanceof String l ? l : "");
+                    case "kind" -> setCardKind(card, a.get("label") instanceof String l ? l : "");
                     // What the card is worth, in pence.
                     case "value" -> setGiftCard(card, a.get("label") instanceof String l && l.matches("\\d{1,9}") ? Long.parseLong(l) : 0,
                             (String) card(card).get("label"));
@@ -1370,7 +1410,7 @@ public final class Store {
 
     /**
      * A bill paid by gift card as a payment of its own, so it counts straight away at its full value.
-     * Linking it to its card later ([linkGiftPayment]) brings it down to your share of the card's price.
+     * Linking it to its card later ([linkGiftPayment]) takes it off the card's balance.
      */
     public synchronized String addGiftPayment(String date, String shop, long total, List<Receipts.Line> lines) throws IOException {
         return addBillPayment(date, shop, total, lines, GIFT_ACCOUNT);
@@ -2149,7 +2189,7 @@ public final class Store {
      */
     public synchronized Map<String, Object> savings(LocalDate today) {
         List<Map<String, Object>> accounts = statementRange();
-        if (accounts.isEmpty()) return map("to", null, "income", 0L, "spent", 0L, "india", 0L, "onCards", 0L,
+        if (accounts.isEmpty()) return map("to", null, "income", 0L, "spent", 0L, "india", 0L, "onCards", 0L, "discount", 0L,
                 "total", 0L, "behind", List.of(), "ahead", 0L);
         LocalDate newest = accounts.stream().map(a -> LocalDate.parse((String) a.get("last")))
                 .max(LocalDate::compareTo).orElse(today);
@@ -2164,11 +2204,14 @@ public final class Store {
         // Paid for cards bought by then, less the part of their price already counted as spending.
         long onCards = giftCards().stream().filter(c -> ((String) c.get("date")).compareTo(end) <= 0)
                 .mapToLong(c -> (Long) c.get("paid") - ((Long) c.get("used") - (Long) c.get("saved"))).sum();
+        // Those purchases count as spending at their full value; what the cards were discounted by was never paid.
+        long discount = giftCards().stream().flatMap(c -> ((List<?>) c.get("uses")).stream()).map(u -> (Map<?, ?>) u)
+                .filter(u -> ((String) u.get("date")).compareTo(end) <= 0).mapToLong(u -> (Long) u.get("value") - (Long) u.get("cost")).sum();
         // Income after the cut-off, shown so it is clear why the figure stops there.
         long ahead = db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND date > ?", end);
         List<String> behind = inUse.stream().filter(a -> a.get("last").equals(end)).map(a -> (String) a.get("account")).toList();
-        return map("to", end, "income", income, "spent", spent, "india", india, "onCards", onCards,
-                "total", income - spent - india - onCards, "behind", behind, "ahead", ahead);
+        return map("to", end, "income", income, "spent", spent, "india", india, "onCards", onCards, "discount", discount,
+                "total", income - spent - india - onCards + discount, "behind", behind, "ahead", ahead);
     }
 
     /**

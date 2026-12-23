@@ -2,11 +2,31 @@ package app.moneytracker.core
 
 import java.time.LocalDate
 
+/** What a gift card is for. [words]: its name, longest first. */
+enum class CardKind(val key: String, vararg val words: String) {
+    GROCERIES("groceries", "Groceries", "Food"), SHOPPING("shopping", "Shopping & electronics", "Shopping", "Shops");
+
+    companion object {
+        private val GROCERS = Regex("tesco|lidl|waitrose|iceland|sainsbury|asda|aldi|morrisons|co-?op\\b|m&s food|ocado|farmfoods|costco|\\bspar\\b|budgens|booths|grocer|supermarket")
+        private val OTHERS = Regex("amazon|argos|currys|one ?4 ?all|oneforall|love ?2 ?shop|john lewis|ikea|apple|ebay|boots|primark|asos|h&m|b&q|screwfix|halfords|decathlon|tk ?maxx|sports direct|electronic|shopping")
+
+        /** The kind a shop's name says, or null when it says neither. */
+        fun of(name: String): CardKind? = name.lowercase().let {
+            if (GROCERS.containsMatchIn(it)) GROCERIES else if (OTHERS.containsMatchIn(it)) SHOPPING else null
+        }
+    }
+}
+
 /** A gift card as the laptop keeps it, with the purchases made with it. */
 data class GiftCard(
     val id: String, val date: LocalDate, val description: String, val paid: Long, val face: Long,
     val label: String, val assumed: Boolean, val uses: List<GiftUse>,
+    /** Chosen by hand; null works it out. */
+    val kind: CardKind? = null,
 ) {
+    /** The laptop's rule (Store.cardGroup): your choice, the shop in its name, where it was used, then where it was bought. */
+    val group: CardKind get() = kind ?: CardKind.of(label) ?: uses.firstNotNullOfOrNull { CardKind.of(it.shop) }
+        ?: if (GiftCards.PERKS.containsMatchIn(description.lowercase())) CardKind.GROCERIES else CardKind.SHOPPING
     val name: String get() = label.ifBlank { description }
     val used: Long get() = uses.sumOf { it.value }
     val left: Long get() = face - used
@@ -20,7 +40,7 @@ data class GiftUse(val paymentId: String, val date: LocalDate, val shop: String,
                    val canUnlink: Boolean, val pending: Boolean = false)
 
 /**
- * A change made on the phone, sent to the laptop at the next sync. "value": what [card] is worth, in pence. "category": the payment [card] is now in
+ * A change made on the phone, sent to the laptop at the next sync. "value": what [card] is worth, in pence. "kind": what it is for. "category": the payment [card] is now in
  * the category [label], so it is, or no longer is, a gift card. "paid": the bill [payment] was not paid by
  * gift card but from the account [label].
  */
@@ -32,13 +52,19 @@ data class GiftAction(val kind: String, val card: String = "", val payment: Stri
  */
 object GiftCards {
     const val ACCOUNT = "Gift card"
+    val PERKS = Regex("perks ?at ?wor")
+
+    /** What a payment made by gift card, its card not known, was for. */
+    fun kindOf(p: Entry): CardKind = if (p.category == "Groceries" || CardKind.of(p.description) == CardKind.GROCERIES) CardKind.GROCERIES else CardKind.SHOPPING
 
     fun view(synced: List<GiftCard>, actions: List<GiftAction>, entries: List<Entry>): List<GiftCard> {
         val byId = entries.associateBy { it.id }
-        var cards = synced
+        val here = here(synced, entries)
+        var cards = if (here.isEmpty()) synced else (synced + here).sortedByDescending { it.date }
         for (a in actions) cards = cards.map { c ->
             when {
                 a.kind == "rename" && c.id == a.card -> c.copy(label = a.label)
+                a.kind == "kind" && c.id == a.card -> c.copy(kind = CardKind.entries.firstOrNull { it.key == a.label })
                 a.kind == "value" && c.id == a.card -> c.copy(face = a.label.toLongOrNull() ?: c.face, assumed = false)
                 a.kind == "link" && c.id == a.card -> byId[a.payment]?.let { p ->
                     c.copy(uses = c.uses + GiftUse(p.id, p.date, p.description, -p.pence, null, canUnlink = true, pending = true))
@@ -54,6 +80,20 @@ object GiftCards {
     }
 
     /**
+     * Cards bought by payments here that the laptop has not sent yet. It may know one by another statement's id, so
+     * one of the same day and price is taken as the same card. Their worth is guessed as the laptop does.
+     */
+    private fun here(synced: List<GiftCard>, entries: List<Entry>): List<GiftCard> {
+        val ids = synced.map { it.id }.toSet()
+        val bought = entries.filter { it.category == Categories.GIFT_CARDS && it.pence < 0 }
+        val others = synced.filter { c -> bought.none { it.id == c.id } }.map { it.date to it.paid }.toMutableList()
+        return bought.filter { it.id !in ids && !others.remove(it.date to -it.pence) }.map {
+            val full = PERKS.containsMatchIn(it.description.lowercase()) // sold at face value
+            GiftCard(it.id, it.date, it.description, -it.pence, if (full) -it.pence else Math.round(-it.pence / 0.8), "", !full, emptyList())
+        }
+    }
+
+    /**
      * Bills paid part by gift card: the other payment's id, and its gift card part. The rules are the laptop's
      * (Store.giftParts). [noted]: said when the bill was read, main payment to gift card payment. Otherwise the
      * bill's items, whose sums are [listed], add up to both parts, or it is the shop's only payment of those days.
@@ -62,13 +102,14 @@ object GiftCards {
         // One payment may have come off several cards.
         val uses = cards.flatMap { it.uses }.groupBy { it.paymentId }
         fun worth(g: Entry) = uses[g.id]?.sumOf { it.value } ?: -g.pence
+        fun cost(g: Entry) = uses[g.id]?.sumOf { it.cost ?: it.value } ?: -g.pence
         val mains = entries.filter { it.pence < 0 && it.id in listed && it.account != ACCOUNT && it.category !in Categories.NOT_SPENDING }
         val parts = linkedMapOf<String, GiftPart>()
         val byId = entries.associateBy { it.id }
         val done = mutableSetOf<String>()
         for ((main, gift) in noted) {
             val g = byId[gift]?.takeIf { it.account == ACCOUNT } ?: continue
-            if (byId[main]?.let { it.pence < 0 && it.account != ACCOUNT } == true && done.add(gift)) parts[main] = GiftPart(gift, worth(g), -g.pence)
+            if (byId[main]?.let { it.pence < 0 && it.account != ACCOUNT } == true && done.add(gift)) parts[main] = GiftPart(gift, worth(g), cost(g))
         }
         val alone = mutableListOf<Entry>()
         for (g in entries.filter { it.account == ACCOUNT && it.id !in listed && it.id !in done }.sortedWith(compareBy({ it.date }, { it.id }))) {
@@ -87,21 +128,25 @@ object GiftCards {
             if (best == null) { if (read) alone += g; continue }
             // Two fit equally: left as they are rather than guessed.
             if (fit.size > 1 && fit[1].second == best.second && fit[1].third == best.third) continue
-            parts[best.first.id] = GiftPart(g.id, value, -g.pence)
+            parts[best.first.id] = GiftPart(g.id, value, cost(g))
         }
         for (g in alone) {
             val same = entries.filter { it.pence < 0 && it.account != ACCOUNT && it.category !in Categories.NOT_SPENDING &&
                 it.date >= g.date.minusDays(1) && it.date <= g.date.plusDays(4) && shopWord(g.description) in shopText(it.description) }
-            same.singleOrNull()?.let { if (it.id !in parts) parts[it.id] = GiftPart(g.id, worth(g), -g.pence) }
+            same.singleOrNull()?.let { if (it.id !in parts) parts[it.id] = GiftPart(g.id, worth(g), cost(g)) }
         }
         return parts
     }
 
-    /** The payments as the screens list them: a bill once, at what the bank took, with its gift card part noted on it. */
+    /**
+     * The payments as the screens list them: a bill once, at its full value, both parts of it together. Payments that
+     * bought a gift card are listed with the cards instead; what is bought with one is listed when it is used.
+     */
     fun join(entries: List<Entry>, parts: Map<String, GiftPart>): List<Entry> {
-        if (parts.isEmpty()) return entries
+        val listed = entries.filter { it.pence >= 0 || it.category != Categories.GIFT_CARDS }
+        if (parts.isEmpty()) return listed
         val inside = parts.values.map { it.id }.toSet()
-        return entries.filter { it.id !in inside }.map { e -> parts[e.id]?.let { e.copy(gift = it) } ?: e }
+        return listed.filter { it.id !in inside }.map { e -> parts[e.id]?.let { e.copy(pence = e.pence - it.value, gift = it) } ?: e }
     }
 
     /** The word a shop is recognised by in the bank's wording: its first, or the whole of a short name. */

@@ -811,7 +811,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 if (manual) ensureCategory(category)
                 continue
             }
-            // Linked to its card on the laptop, a gift card payment costs only your share of the card's price.
+            // A gift card payment counts at the value that came off the card, as the laptop has it.
             if (t.getString("account") == GIFT_ACCOUNT)
                 db.execSQL("UPDATE transactions SET pence = ? WHERE id = ? AND account = ?",
                     arrayOf<Any>(t.getLong("pence"), id, GIFT_ACCOUNT))
@@ -942,7 +942,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                     (0 until uses.length()).map { uses.getJSONObject(it) }.map { u ->
                         GiftUse(u.getString("id"), LocalDate.parse(u.getString("date")), u.optString("shop"), u.getLong("value"),
                             u.optLong("cost"), u.optBoolean("unlink"))
-                    })
+                    }, CardKind.entries.firstOrNull { it.key == c.optString("kind") })
             }.getOrNull()
         }
     }
@@ -969,6 +969,12 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     fun giftValue(id: String): Long? = cardOf(id)?.takeIf { !it.assumed }?.face
         ?: giftActions().lastOrNull { it.kind == "value" && it.card == id }?.label?.toLongOrNull()
 
+    /** Moves a card to the grocery cards or the shopping ones. */
+    fun setCardKind(id: String, kind: CardKind) = transaction {
+        if (giftCards().none { it.id == id }) throw IllegalArgumentException("Unknown gift card.")
+        queue(GiftAction("kind", card = id, label = kind.key))
+    }
+
     /** What a gift card is worth, often more than you paid. Bills come off this. The laptop takes it at the next sync. */
     fun setGiftValue(id: String, face: Long) = transaction {
         val card = cardOf(id)
@@ -977,7 +983,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         queue(GiftAction("value", card = card?.id ?: id, label = face.toString()))
     }
 
-    /** Says which card paid for a gift card payment. It costs its share of the card's price after the next sync. */
+    /** Says which card paid for a gift card payment. The laptop works out what it cost you at the next sync. */
     fun linkGiftPayment(paymentId: String, cardId: String) = transaction {
         val payment = entries().firstOrNull { it.id == paymentId } ?: throw IllegalArgumentException("Unknown payment.")
         GiftCards.linkProblem(giftCards(), payment, cardId)?.let { throw IllegalArgumentException(it) }

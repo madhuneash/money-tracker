@@ -397,11 +397,11 @@ class DataOnDeviceTest {
             .put("face", 10000L).put("label", "one4all").put("assumed", false).put("uses", org.json.JSONArray().put(org.json.JSONObject().put("id", part.id)
                 .put("date", "2026-11-20").put("shop", "Gadgetshop").put("value", 10000L).put("cost", 8000L).put("unlink", true)))
         r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray().put(org.json.JSONObject().put("id", part.id).put("date", "2026-11-20")
-            .put("account", Repository.GIFT_ACCOUNT).put("description", "Gadgetshop").put("pence", -24000L).put("category", "Shopping").put("manual", false)))
+            .put("account", Repository.GIFT_ACCOUNT).put("description", "Gadgetshop").put("pence", -30000L).put("category", "Shopping").put("manual", false)))
             .put("giftCards", org.json.JSONArray().put(card(1)).put(card(2)).put(card(3))))
         assertEquals("worth the three cards, at what they cost", part.copy(value = 30000, cost = 24000), r.giftParts()[main.id])
         val row = GiftCards.join(r.entries(), r.giftParts()).single { it.account == "Monzo" }
-        assertEquals("the row is what the bank took; spending has the cards' cost too", -450L to -24450L, row.pence to row.spent)
+        assertEquals("the row is the whole bill; the bank took its part", -30450L to -450L, row.pence to row.paid)
         r.saveBill(bill)
         assertEquals("nor after the sync", 2, r.entries().size)
         r.unlinkGiftPayment(part.id)
@@ -419,7 +419,7 @@ class DataOnDeviceTest {
         r.retryBills()
         assertEquals(0, r.entries().count { it.account == Repository.AWAITING })
         val row = GiftCards.join(r.entries(), r.giftParts()).single { it.description.contains("GADGET") }
-        assertEquals(-450L to 13000L, row.pence to row.gift?.value)
+        assertEquals(-13450L to 13000L, row.pence to row.gift?.value)
         assertEquals("already", r.saveBill(bill).status)
         assertEquals("nothing added", 3, r.entries().size)
     }
@@ -460,12 +460,15 @@ class DataOnDeviceTest {
         assertEquals(Repository.GIFT_ACCOUNT, paid.account)
         assertEquals(-600L, paid.pence)
         assertEquals(0, r.pendingBills().size)
-        // Linked to a card bought at 20% off on the laptop, it costs the phone's copy 4.80 too.
+        // An older laptop sent what it cost; the full value replaces that at the next sync.
         val reply = org.json.JSONObject().put("transactions", org.json.JSONArray().put(org.json.JSONObject()
             .put("id", paid.id).put("date", paid.date.toString()).put("account", Repository.GIFT_ACCOUNT)
             .put("description", "Morrisons").put("pence", -480L).put("category", paid.category).put("manual", false)))
         r.mergeFromLaptop(reply)
         assertEquals(-480L, r.entries().single { it.id == paid.id }.pence)
+        reply.getJSONArray("transactions").getJSONObject(0).put("pence", -600L)
+        r.mergeFromLaptop(reply)
+        assertEquals(-600L, r.entries().single { it.id == paid.id }.pence)
         // Cards come from the laptop; a name and a link set here wait for the next sync.
         val second = r.saveBill(BillDraft("Iceland", "2026-11-09", 300, "gift", listOf(BillItem("Peas", 1, 300))))
         assertEquals("saved", second.status)
@@ -500,7 +503,7 @@ class DataOnDeviceTest {
         val bankPart = r.entries().single { it.account == "Monzo" && it.pence == -600L }
         assertEquals(2, r.itemsOf(bankPart.id).size)
         val onScreen = GiftCards.join(r.entries(), r.giftParts())
-        assertEquals("one payment, at what the bank took", listOf(-600L to "Monzo + £4.00 by gift card"),
+        assertEquals("one payment, at the full value of the bill", listOf(-1000L to "Monzo + £4.00 by gift card"),
             onScreen.filter { it.description.contains("asda", true) }.map { it.pence to it.paidWith })
         r.setCategory(bankPart.id, "Shopping", false)
         assertEquals("its category is for both parts", setOf("Shopping"), r.entries().filter { it.description.contains("asda", true) }.map { it.category }.toSet())
@@ -528,6 +531,9 @@ class DataOnDeviceTest {
         assertEquals("Gift cards", of("card").category)
         assertEquals("Uncategorised", of("train").category)
         assertEquals("a gift card shop is still filed by itself", "Gift cards", of("VOUCHERSTORE").category)
+        // Listed with the gift cards, with its date and before any sync; not among the payments.
+        assertEquals(setOf("ALEX EXAMPLE train", "ALEX EXAMPLE dinner"), GiftCards.join(r.entries(), r.giftParts()).map { it.description }.toSet())
+        assertEquals(listOf("2026-11-04" to 1000L, "2026-11-01" to 5000L), r.giftCards().map { it.date.toString() to it.face })
         // Moving the rest somewhere else leaves the marked one alone.
         r.setCategory(of("train").id, "Transport", similar = true)
         assertEquals(listOf("Gift cards", "Transport", "Transport"), listOf("card", "train", "dinner").map { of(it).category })

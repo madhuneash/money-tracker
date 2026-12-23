@@ -1,5 +1,6 @@
 package app.moneytracker
 
+import app.moneytracker.core.CardKind
 import app.moneytracker.core.Entry
 import app.moneytracker.core.GiftAction
 import app.moneytracker.core.GiftCard
@@ -43,6 +44,13 @@ class UiLogicTest {
         val tally = GiftCards.tally(listOf(argos, morrisons), entries)
         assertEquals("every payment counts, its card known or not", GiftCards.Tally(2, 4800, 6000, 1000 + 600 + 500), tally)
         assertEquals(3900L, tally.left)
+
+        // Groceries and shopping apart: the shop named, else where it was used, else where it was bought.
+        fun kind(label: String, bought: String, used: String = "") = GiftCard("k", day("2026-10-01"), bought, 800, 1000, label, false,
+            if (used.isEmpty()) emptyList() else listOf(GiftUse("u", day("2026-10-02"), used, 100, 80, true))).group.key.take(1)
+        assertEquals("gsgssgs", kind("", "PERKSATWORK") + kind("Amazon gift card", "PERKSATWORK") + kind("Tesco gift card", "FRIEND") +
+            kind("one4all", "FRIEND") + kind("", "PERKSATWORK", "Argos") + kind("B&M gift card", "PERKSATWORK") + kind("", "VOUCHERSTORE"))
+        assertEquals(CardKind.GROCERIES, GiftCards.view(listOf(argos), listOf(GiftAction("kind", card = "c1", label = "groceries")), entries).first().group)
 
         // The shop's own card is suggested once it has a name; a card bought later cannot pay.
         val renamed = GiftCards.view(listOf(argos, morrisons), listOf(GiftAction("rename", card = "c2", label = "Morrisons card")), entries)

@@ -530,7 +530,7 @@ public final class SpendTest {
         eq(true, voucher.get("assumed"), "marked as assumed");
         points.useGiftCard(voucherId, "2026-06-10", "Kettle, Argos", 5000, "Electronics & home");
         Map<String, Object> june2 = points.summary("2026-06");
-        eq(4000L, june2.get("total"), "use counts what it really cost");
+        eq(5000L, june2.get("total"), "use counts at its full value");
         voucher = (Map<?, ?>) ((List<?>) june2.get("giftCards")).get(0);
         eq(7500L, voucher.get("left"), "balance left");
         eq(1000L, voucher.get("saved"), "saving on the purchase");
@@ -550,12 +550,12 @@ public final class SpendTest {
         }
         points.useGiftCard(voucherId, "2026-06-12", "Toaster, Currys", 7500, "Electronics & home");
         Store reopened = new Store(dir.resolve("points.db"));
-        eq(10000L, reopened.summary("2026-06").get("total"), "whole card costs exactly what was paid");
+        eq(12500L, reopened.summary("2026-06").get("total"), "whole card counts at its value");
         voucher = (Map<?, ?>) ((List<?>) reopened.summary("2026-06").get("giftCards")).get(0);
         eq(0L, voucher.get("left"), "voucher used up");
         eq(2500L, voucher.get("saved"), "total saved");
         reopened.undoGiftUse((String) ((Map<?, ?>) ((List<?>) voucher.get("uses")).get(1)).get("id"));
-        eq(4000L, reopened.summary("2026-06").get("total"), "undo removes the spend");
+        eq(5000L, reopened.summary("2026-06").get("total"), "undo removes the spend");
 
         Store edit = new Store(dir.resolve("edit.db"));
         edit.add("Monzo", Csv.parse("01/05/2026,MADEUP CLUB,-9.00\n02/05/2026,OTHER VENUE,-4.00\n", false));
@@ -789,7 +789,7 @@ public final class SpendTest {
         eq(0L, sept.get("total"), "points cards cost nothing");
         String pointsId = (String) ((Map<?, ?>) ((List<?>) sept.get("giftCards")).get(0)).get("id");
         wow.useGiftCard(pointsId, "2025-09-20", "Iceland", 970, "Groceries");
-        eq(0L, wow.summary("2025-09").get("total"), "using one adds no money spent");
+        eq(970L, wow.summary("2025-09").get("total"), "using one counts at its value");
         List<Map<String, Object>> again2 = new ArrayList<>(List.of(
                 Store.map("date", "2025-09-20", "shop", "Iceland", "pence", 970L, "ref", "IOC-11111-44444444")));
         wow.matchGiftEntries(again2);
@@ -1005,8 +1005,10 @@ public final class SpendTest {
                 .filter(c -> c.get("date").equals("2025-06-05")).findFirst().orElseThrow();
         eq("already", auto.saveBill(made3.apply("Morrisons", "gift")).get("status"), "the same bill again is already saved");
         eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "still one payment");
+        long linkedFrom = (Long) auto.summary("2025-06").get("total");
         auto.linkGiftPayment(giftPayment, (String) voucherCard.get("id"));
-        eq(beforeGift + 480, auto.summary("2025-06").get("total"), "linked: costs your share of the card's price");
+        eq(beforeGift + 600, auto.summary("2025-06").get("total"), "linked: still at its full value");
+        eq(linkedFrom, auto.summary("2025-06").get("total"), "linking changes no total");
         eq(0, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "nothing left to link");
         Map<?, ?> linkedCard = ((List<?>) auto.summary("2025-06").get("giftCards")).stream().map(c -> (Map<?, ?>) c)
                 .filter(c -> c.get("id").equals(voucherCard.get("id"))).findFirst().orElseThrow();
@@ -1036,9 +1038,9 @@ public final class SpendTest {
         eq("Morrisons card", renamedCard.get("label"), "renamed from the phone");
         eq(1000L, renamedCard.get("face"), "renaming keeps its value");
         eq(true, ((Map<?, ?>) ((List<?>) renamedCard.get("uses")).get(0)).get("unlink"), "a bill's payment can be unlinked");
-        eq(beforeGift + 480, auto.summary("2025-06").get("total"), "linked from the phone");
-        eq(-480L, auto.linesForPhone().stream().filter(l -> l.get("id").equals(giftPayment)).findFirst().orElseThrow()
-                .get("pence"), "the phone is sent what it cost");
+        eq(beforeGift + 600, auto.summary("2025-06").get("total"), "linked from the phone");
+        eq(-600L, auto.linesForPhone().stream().filter(l -> l.get("id").equals(giftPayment)).findFirst().orElseThrow()
+                .get("pence"), "the phone is sent its full value");
         eq(0, auto.applyGiftActions(List.of(Store.map("kind", "unlink", "payment", giftPayment))).size(), "unlinked from the phone");
         eq(1, ((List<?>) auto.summary("2025-06").get("giftUnlinked")).size(), "waiting for a card again");
         friendsAndGiftCards(dir);
@@ -1970,7 +1972,7 @@ public final class SpendTest {
             eq("saved", r.get("status"), "matched to the 4.50");
             eq(c[1], used.apply(s), (String) c[3]);
             var part = s.giftParts().values().iterator().next();
-            eq(c[0] + " " + c[2], part.get("value") + " " + part.get("cost"), "one payment, at what the cards cost");
+            eq(c[0] + " " + c[2], part.get("value") + " " + part.get("cost"), "one payment; what the cards cost is known");
             eq(1, s.giftParts().size(), "joined though the items are misread");
         }
         Store s = made.apply(file);
@@ -1983,10 +1985,11 @@ public final class SpendTest {
         eq("[10-04=10000, 11-05=10000, 11-10=10000]", used.apply(s), "and not taken twice");
         String main = s.giftParts().keySet().iterator().next();
         eq(part, s.ordersForPhone().stream().filter(o -> main.equals(o.get("transaction_id"))).findFirst().orElseThrow().get("part"), "the phone is told");
-        // Worth 200.00, not 100.00: the same 100.00 of it then cost half as much, and the payment with it.
+        // Worth 200.00, not 100.00: the same 100.00 of it then cost half as much. What was bought stays the same.
         String first = (String) s.giftCards().stream().filter(c -> "2026-10-04".equals(c.get("date"))).findFirst().orElseThrow().get("id");
         eq(List.of(), s.applyGiftActions(List.of(Store.map("kind", "value", "card", first, "label", "20000"))), "its worth set on the phone");
         eq(20000L, s.giftParts().values().iterator().next().get("cost"), "80 + 80 + 40");
+        eq(-30000L, s.linesForPhone().stream().filter(l -> part.equals(l.get("id"))).findFirst().orElseThrow().get("pence"), "at its full value all along");
         eq("one4all", s.giftCards().stream().filter(c -> first.equals(c.get("id"))).findFirst().orElseThrow().get("label"), "its name is kept");
         eq(1, s.applyGiftActions(List.of(Store.map("kind", "value", "card", first, "label", "9999"))).size(), "not less than was spent with it");
         s.setGiftCard(first, 10000, "one4all");
@@ -2020,6 +2023,30 @@ public final class SpendTest {
         Store odd = made.apply(Files.createTempDirectory("spend-cards").resolve("spend.db"));
         odd.saveBill(unread);
         eq(0, odd.giftParts().size(), "not a whole number of pounds: another purchase, left waiting");
+        // Grocery cards and shopping cards apart: the shop named, else where it was used, else where it was bought.
+        Store kinds = new Store(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+        kinds.add("HSBC debit", Csv.parse("""
+                01/11/2026,PERKSATWORK,-10.00
+                02/11/2026,PERKSATWORK,-20.00
+                03/11/2026,PERKSATWORK,-30.00
+                04/11/2026,VOUCHERSTORE,-40.00
+                05/11/2026,VOUCHERSTORE,-50.00
+                """, false));
+        java.util.function.IntFunction<Map<String, Object>> cardOn = day -> kinds.giftCards().stream()
+                .filter(c -> c.get("date").equals("2026-11-0" + day)).findFirst().orElseThrow();
+        java.util.function.Supplier<String> groups = () -> java.util.stream.IntStream.rangeClosed(1, 5)
+                .mapToObj(d -> ((String) cardOn.apply(d).get("group")).substring(0, 1)).toList().toString();
+        eq("[g, g, g, s, s]", groups.get(), "by where they were bought");
+        kinds.setGiftCard((String) cardOn.apply(2).get("id"), 2000, "Amazon gift card");
+        kinds.setGiftCard((String) cardOn.apply(4).get("id"), 5000, "Waitrose card");
+        kinds.useGiftCard((String) cardOn.apply(3).get("id"), "2026-11-10", "Argos", 500, "Shopping");
+        eq("[g, s, s, g, s]", groups.get(), "a shop's name says more");
+        String fifth = (String) cardOn.apply(5).get("id");
+        eq(List.of(), kinds.applyGiftActions(List.of(Store.map("kind", "kind", "card", fifth, "label", "groceries"))), "moved on the phone");
+        eq("[g, s, s, g, g]", groups.get(), "your choice wins");
+        eq(1, kinds.applyGiftActions(List.of(Store.map("kind", "kind", "card", fifth, "label", "other"))).size(), "only the two kinds");
+        kinds.setCardKind(fifth, "");
+        eq("[g, s, s, g, s]", groups.get(), "and back to working it out");
         // A database from before payments could take several cards.
         Path old = Files.createTempDirectory("spend-cards").resolve("spend.db");
         Store before = made.apply(old);
@@ -2030,9 +2057,12 @@ public final class SpendTest {
             st.execute("INSERT INTO g SELECT transaction_id, card_id, value, shop FROM gift_uses");
             st.execute("DROP TABLE gift_uses");
             st.execute("ALTER TABLE g RENAME TO gift_uses");
+            st.execute("UPDATE transactions SET pence = -4800 WHERE id IN (SELECT transaction_id FROM gift_uses)"); // what it cost, as was kept then
         }
         eq(cards, Json.write(new Store(old).giftCards()), "upgraded with every purchase and cost kept");
         eq(cards, Json.write(new Store(old).giftCards()), "only once");
+        eq(List.of(-6000L), new Store(old).linesForPhone().stream().filter(l -> Store.GIFT_ACCOUNT.equals(l.get("account"))).map(l -> l.get("pence")).toList(),
+                "what was bought now counts at its full value");
     }
 
     /** Bills keep their order date, and several charged as one go to that payment. */

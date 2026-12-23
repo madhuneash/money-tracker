@@ -418,6 +418,7 @@ public final class App {
             case "/api/giftcard" -> {
                 Map<?, ?> m = object(body);
                 store.setGiftCard(text(m, "id"), whole(m, "face"), optional(m, "label"), optional(m, "ref"));
+                if (m.get("kind") instanceof String kind) store.setCardKind(text(m, "id"), kind);
             }
             case "/api/giftcard/use" -> {
                 Map<?, ?> m = object(body);

@@ -448,6 +448,7 @@ public final class PersonalAgent {
                 out.put("spending", store().money((Long) s.get("spent")));
                 if (store().country == Country.UK) out.put("sent_to_india", store().money((Long) s.get("india")));
                 out.put("unused_gift_card_money", store().money((Long) s.get("onCards")));
+                out.put("saved_by_buying_gift_cards_for_less", store().money((Long) s.get("discount")));
                 yield out;
             }
             case "regular_payments" -> regularPayments();

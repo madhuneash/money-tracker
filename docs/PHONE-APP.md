@@ -122,6 +122,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 - **Gift cards:** Stats → **Gift cards** lists the gift cards your laptop keeps, as at the last sync, with
   what is left on each and what was bought with it. **Edit card** names a card and says what it
   is worth, beside what you paid; bills come off what it is worth.
+  Buying a card is listed here, with its date, and not under **Transactions**; what you buy with it is listed
+  there at its full value.
+  Grocery cards and shopping & electronics cards are listed apart, and **Edit card** moves one to the other.
   At the top, all cards are totalled against everything paid by gift card, whichever card it was.
   Under **Card not known (optional)**, **Link** says which card paid a gift card payment (the
   shop's own card is suggested), and **Unlink** takes one off its card again. These changes are sent to
