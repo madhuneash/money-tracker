@@ -31,7 +31,7 @@ public final class Invoice {
     private static final Pattern PLAIN_TOTAL = Pattern.compile("(?i)^\\W*total( ?\\(?(£|₹|gbp|inr)\\)?)?\\W*$");
     /** Any other wording, such as "Total price": taken only with its amount beside it, and when nothing above is there. */
     private static final Pattern ANY_TOTAL = Pattern.compile("(?i)^\\W*total\\b");
-    private static final Pattern BY_CARD = Pattern.compile("(?i)^\\W*(paid (by|with) )?((credit|debit|bank) )?(card( payment)?|visa|mastercard|amex|american express|paypal|apple pay|google pay|klarna|cash)\\b.*");
+    private static final Pattern BY_CARD = Pattern.compile("(?i)^\\W*(?:\\w{1,2}\\W+|\\w)??(paid (by|with) )?((credit|debit|bank) )?(card( payment)?|visa|mastercard|amex|american express|paypal|apple pay|google pay|klarna|cash)\\b.*");
     private static final Pattern NOT_THE_TOTAL = Pattern.compile("(?i)\\b(sub ?-?total|before|excl\\w*|ex|net|savings?|discount|total (vat|tax|gst|items|qty|quantity))\\b");
     private static final Pattern DELIVERY = Pattern.compile("(?i)^\\W*(shipping|postage|delivery|p ?& ?p|carriage|packaging)\\b.*");
     private static final Pattern DISCOUNT = Pattern.compile("(?i)\\b(discount|promotions?( applied)?|voucher|coupon|money off|you saved)\\b");
@@ -42,7 +42,7 @@ public final class Invoice {
 
     private static final Pattern GRAND_TOTAL = Pattern.compile("(?i)\\bgrand total\\b");
     private static final Pattern SUBTOTAL = Pattern.compile("(?i)\\b(items?(\\(s\\))? )?sub ?-?total\\b");
-    private static final Pattern GIFT = Pattern.compile("(?i)\\bgift ?(card|certificate|voucher|balance)|\\b(one4all|love2shop)\\b|\\b(store|account) credit\\b");
+    private static final Pattern GIFT = Pattern.compile("(?i)\\b[a-z]?gift ?(card|certificate|voucher|balance)|\\b(one4all|love2shop)\\b|\\b(store|account) credit\\b");
     /** Money printed on a bill that is not the price of something bought. */
     private static final Pattern NOT_A_PRICE = Pattern.compile("(?i)\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?"
             + "|points|balance|you saved?|rrp|was|import|fees?)\\b");
@@ -52,7 +52,7 @@ public final class Invoice {
     private static final Pattern PARCEL = Pattern.compile("(?i)^\\W*(delivered|arriving|arrived|dispatched|shipped|not yet dispatched|out for delivery|collected|refunded|return (complete|received)|items? ordered|order (details|summary))\\b.*");
     /** Words an order page prints around an item. */
     private static final Pattern PAGE_WORDS = Pattern.compile("(?i)^\\W*(your (package|parcel|order)|package was|parcel was|it was|handed|left (in|near|with|at|by)|signed|buy (it )?again|view |track |write a|leave |share |ask |get "
-            + "|return|replace|problem|invoice|print|page \\d|https?:|www\\.|eligible|in stock|gift options|qty\\b|quantity\\b).*");
+            + "|return|replace|problem|invoice|print|page \\d|https?:|www\\.|eligible|in stock|gift options|[qo]ty\\b|quantity\\b).*");
 
     /** An amount and the words that label it: those just before it, not an address printed further left. */
     private record Labelled(int row, String label, Money money) {}
@@ -147,6 +147,30 @@ public final class Invoice {
         List<?> items = (List<?>) bill.get("items");
         return !"".equals(bill.get("date")) && (Long) bill.get("total") > 0 && !items.isEmpty()
                 && bill.get("total").equals(items.stream().mapToLong(i -> (Long) ((Map<?, ?>) i).get("pence")).sum());
+    }
+
+    private static final Pattern ORDER_PAGE = Pattern.compile("(?i)\\border (number|summary|details|date|placed|information)\\b|\\bpayment information\\b");
+
+    /** Whether a photo is of a shop's order page rather than a till receipt. */
+    static boolean orderPage(List<PdfWords.Box> words) {
+        return PdfWords.placed(words).stream().anyMatch(r -> ORDER_PAGE.matcher(r.text()).find());
+    }
+
+    /** An order page or invoice from a photo or screenshot: of the ways it may be laid out, the one whose figures agree. */
+    public static Map<String, Object> photo(List<PdfWords.Box> words, LocalDate today) {
+        Map<String, Object> best = null;
+        int most = -1;
+        for (List<Row> view : PdfWords.views(words)) {
+            Map<String, Object> bill = read(view, today);
+            long total = (Long) bill.get("total"), sum = ((List<?>) bill.get("items")).stream().mapToLong(i -> (Long) ((Map<?, ?>) i).get("pence")).sum();
+            int score = (total > 0 && sum == total ? 16 : 0) + (total > 0 ? 8 : 0) + ("".equals(bill.get("date")) ? 0 : 4)
+                    + ((Long) bill.get("gift") > 0 ? 2 : 0) + ("".equals(bill.get("shop")) ? 0 : 1);
+            if (score > most) {
+                most = score;
+                best = bill;
+            }
+        }
+        return best;
     }
 
     /** Every bill in a PDF as uploaded. */
@@ -330,7 +354,7 @@ public final class Invoice {
                 else if (!words.isEmpty()) text.append(text.isEmpty() ? "" : " ").append(words);
             }
             String words = text.toString().strip();
-            Matcher many = Pattern.compile("(?i)\\b(?:qty|quantity)\\s*:?\\s*(\\d{1,2})\\b|^(\\d{1,2})\\s?(?:x|of:?)\\s+(?=\\S)").matcher(words);
+            Matcher many = Pattern.compile("(?i)\\b(?:[qo]ty|quantity)\\s*:?\\s*(\\d{1,2})\\b|^(\\d{1,2})\\s?(?:x|of:?)\\s+(?=\\S)").matcher(words);
             if (many.find()) {
                 count = Math.max(1, Integer.parseInt(many.group(1) != null ? many.group(1) : many.group(2)));
                 words = (words.substring(0, many.start()) + words.substring(many.end())).strip();

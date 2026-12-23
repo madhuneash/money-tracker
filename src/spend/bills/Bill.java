@@ -52,13 +52,19 @@ public final class Bill {
         Screenshot.Reading reading = Screenshot.reading(image);
         List<Screenshot.Line> first = reading.lines();
         Map<String, Object> bill = parse(level(first));
-        if (gap(bill) == 0) return bill;
+        // A till receipt that adds up. An order page can seem to as well, but its dates and names need its columns.
+        boolean order = Invoice.orderPage(reading.words());
+        if (gap(bill) == 0 && !order) return bill;
         // An order page or invoice, rather than a till receipt: read by its columns, and kept if it adds up.
         Map<String, Object> page = Map.of();
         if (!reading.words().isEmpty()) {
-            page = Invoice.read(PdfWords.placed(reading.words()), LocalDate.now());
-            if (gap(page) == 0) return page;
+            page = Invoice.photo(reading.words(), LocalDate.now());
+            if (gap(page) == 0) {
+                for (String key : List.of("shop", "date")) if ("".equals(page.get(key))) page.put(key, bill.get(key));
+                return page;
+            }
         }
+        if (gap(bill) == 0) return bill;
 
         // The reader tends to drop half of a price now and then, and which half differs with the size
         // of the image. Read it again a few ways and take each price from whichever reading has it.
@@ -74,7 +80,8 @@ public final class Bill {
             if (gap(bill) == 0) break;
         }
         // Neither adds up, so it waits to be checked; a printed grand total is still the better figure.
-        if (gap(bill) != 0 && Boolean.TRUE.equals(page.get("grand"))) return page;
+        if (gap(bill) != 0 && (Boolean.TRUE.equals(page.get("grand"))
+                || (Long) bill.get("total") == 0 && page.get("total") instanceof Long t && t > 0)) return page;
         return bill;
     }
 

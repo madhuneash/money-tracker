@@ -57,6 +57,67 @@ public final class PdfWords {
                 .map(b -> new Word(b.x() * scale, b.end() * scale, b.text())).toList()))).toList();
     }
 
+    /**
+     * The ways a photo of a page may be laid out, likeliest first: as it stands, levelled, and levelled with what is
+     * printed side by side (an order beside its summary) read one after the other. The figures decide which is right.
+     */
+    public static List<List<Row>> views(List<Box> boxes) {
+        List<List<Row>> out = new ArrayList<>(List.of(placed(boxes), placed(level(boxes))));
+        for (double at : gutters(boxes)) {
+            List<Box> left = level(boxes.stream().filter(b -> (b.x() + b.end()) / 2 < at).toList());
+            List<Box> right = level(boxes.stream().filter(b -> (b.x() + b.end()) / 2 >= at).toList());
+            double down = left.stream().mapToDouble(Box::bottom).max().orElse(0) - right.stream().mapToDouble(Box::top).min().orElse(0) + 100;
+            List<Box> all = new ArrayList<>(left);
+            for (Box b : right) all.add(new Box(b.x(), b.end(), b.top() + down, b.bottom() + down, b.text()));
+            out.add(placed(all));
+        }
+        return out;
+    }
+
+    private static double height(List<Box> boxes) {
+        double[] tall = boxes.stream().mapToDouble(b -> b.bottom() - b.top()).sorted().toArray();
+        return Math.max(1, tall[tall.length / 2]);
+    }
+
+    /** Turned by the slope that puts most words level with the one before them, up to about three degrees. */
+    private static List<Box> level(List<Box> boxes) {
+        if (boxes.size() < 2) return boxes;
+        double near = height(boxes) * 0.55, best = Double.MAX_VALUE, slope = 0;
+        for (int step = 0; step <= 48; step++) {
+            double s = (step % 2 == 0 ? 1 : -1) * ((step + 1) / 2) * 0.0025, cost = 0;
+            for (Box b : boxes) {
+                double off = near;
+                for (Box a : boxes)
+                    if (a.end() <= b.x() + 2) off = Math.min(off, Math.abs(b.middle() - s * b.x() - a.middle() + s * a.x()));
+                cost += off;
+            }
+            if (cost < best - 1e-6) {
+                best = cost;
+                slope = s;
+            }
+        }
+        double s = slope;
+        return boxes.stream().map(b -> new Box(b.x(), b.end(), b.top() - s * b.x(), b.bottom() - s * b.x(), b.text())).toList();
+    }
+
+    /** The middles of the widest blank strips running down the page, which at most one stray word crosses. */
+    private static List<Double> gutters(List<Box> boxes) {
+        if (boxes.size() < 6 || boxes.size() > 2000) return List.of();
+        record Strip(double from, double to) {}
+        List<Strip> strips = new ArrayList<>();
+        double[] ends = boxes.stream().mapToDouble(Box::end).sorted().toArray();
+        for (double from : ends) {
+            // Up to the second word that is over this point or starts after it.
+            double[] next = boxes.stream().filter(b -> b.end() > from).mapToDouble(b -> Math.max(from, b.x())).sorted().toArray();
+            if (next.length >= 3 && next[1] - from > height(boxes) * 1.5) strips.add(new Strip(from, next[1]));
+        }
+        strips.sort(Comparator.comparingDouble(s -> s.from() - s.to()));
+        List<Strip> out = new ArrayList<>();
+        for (Strip s : strips)
+            if (out.size() < 4 && out.stream().noneMatch(o -> s.from() < o.to() && o.from() < s.to())) out.add(s);
+        return out.stream().map(s -> (s.from() + s.to()) / 2).toList();
+    }
+
     private static List<Word> repaired(List<Word> words) {
         List<Word> out = new ArrayList<>();
         for (Word w : words) {

@@ -1,5 +1,6 @@
 package app.moneytracker
 
+import app.moneytracker.core.BillDraft
 import app.moneytracker.core.Invoice
 import app.moneytracker.core.PdfWords
 import org.junit.Assert.assertEquals
@@ -49,6 +50,15 @@ class InvoiceTest {
             Triple(40, 50, "Example"), Triple(130, 50, "Mug"), Triple(800, 52, "E69.oo"), Triple(1000, 50, "end"))
         val rows = PdfWords.placed(seen.map { (x, y, t) -> PdfWords.Box(x.toDouble(), x + t.length * 11.0, y.toDouble(), y + 20.0, t) })
         assertEquals(listOf("Example Lamp £12.99", "Example Mug £69.00 end"), rows.map { it.text })
+    }
+
+    /** An order beside its summary, photographed at an angle: the order date, the product, and how it was paid. */
+    @Test fun photoOfAnOrderPage() {
+        val file = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "test/fixtures/photo-of-order.txt") }.first { it.exists() }
+        val words = file.readLines().map { it.split("\t") }.map { PdfWords.Box(it[0].toDouble(), it[1].toDouble(), it[2].toDouble(), it[3].toDouble(), it[4]) }
+        val b = Invoice.better(BillDraft("", "", 0, "", emptyList()), words, LocalDate.of(2026, 12, 1))
+        assertEquals("Argos 2026-11-03 149999 50000 [Example Gaming Laptop 16in 1TB 1 149999]",
+            "${b.shop} ${b.date} ${b.total} ${b.gift} ${b.items.map { "${it.name} ${it.quantity} ${it.pence}" }}")
     }
 
     @Test fun nothingToRead() {

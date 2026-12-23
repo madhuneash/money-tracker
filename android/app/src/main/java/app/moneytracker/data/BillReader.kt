@@ -32,7 +32,7 @@ class BillReader(private val context: Context) {
             }
             if (lines.isEmpty()) throw IllegalArgumentException("No text found. Try a flatter, brighter photo.")
             // A curled or tilted bill: prices lined up with their names first.
-            return Invoice.better(Bills.parse(Bills.level(lines)), PdfWords.placed(boxes(text)))
+            return Invoice.better(Bills.parse(Bills.level(lines)), boxes(text))
         } finally {
             recognizer.close()
         }
@@ -90,7 +90,7 @@ class BillReader(private val context: Context) {
             require(lines.isNotEmpty()) { "No text found in this PDF." }
             // A scan of several bills is taken page by page only if every bill adds up.
             if (pages in 2..10 && sheets.isNotEmpty()) Invoice.bills(sheets).let { if (it.all(FileKind::proved)) return it }
-            return listOf(Invoice.better(Bills.parse(Bills.level(lines)), PdfWords.placed(words)))
+            return listOf(Invoice.better(Bills.parse(Bills.level(lines)), words))
         } finally {
             recognizer.close()
         }

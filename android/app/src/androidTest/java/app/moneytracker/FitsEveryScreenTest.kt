@@ -207,6 +207,17 @@ class FitsEveryScreenTest {
         fun file(name: String, kind: Shared.Kind) = Shared.File(android.net.Uri.EMPTY, name, kind)
         val shared = Shared(listOf(file("an_invoice_with_quite_a_long_name_2026-11-02.pdf", Shared.Kind.PDF),
             file("photo.jpg", Shared.Kind.PHOTO)))
+        // Until the button has stopped moving: the keyboard takes longer on a busy machine, and a tap on the way misses.
+        fun still(button: String) {
+            var last = compose.onNodeWithText(button).fetchSemanticsNode().boundsInWindow
+            var since = System.currentTimeMillis()
+            val end = since + 10_000
+            while (System.currentTimeMillis() - since < 700 && System.currentTimeMillis() < end) {
+                Thread.sleep(50)
+                val now = compose.onNodeWithText(button).fetchSemanticsNode().boundsInWindow
+                if (now != last) { last = now; since = System.currentTimeMillis() }
+            }
+        }
         val scenario = ActivityScenario.launch(androidx.activity.ComponentActivity::class.java)
         try {
             scenario.onActivity { a -> a.setContent { MoneyTheme {
@@ -219,13 +230,13 @@ class FitsEveryScreenTest {
             see("New kind of statement"); see("Keep \"credit card\""); Thread.sleep(500); check("${s.name} new statement")
             compose.onNodeWithTag("account name").performScrollTo().performTextReplacement("Madeup credit card")
             Thread.sleep(800) // the keyboard slides up and moves the sheet: a tap before it settles lands beside the button
-            compose.onNodeWithText("Import").performScrollTo(); Thread.sleep(300); check("${s.name} new statement button")
+            compose.onNodeWithText("Import").performScrollTo(); still("Import"); check("${s.name} new statement button")
             compose.onNodeWithText("Import").performClick()
             see("Check this statement"); assertTrue("$learned", learned?.account == "Madeup credit card" && learned!!.auto)
             compose.onNodeWithTag("Opening balance").performScrollTo().performTextReplacement("-12.50")
             compose.onNodeWithTag("Closing balance").performScrollTo().performTextReplacement("100")
             Thread.sleep(800); check("${s.name} balances")
-            compose.onNodeWithText("Check").performScrollTo(); Thread.sleep(300); check("${s.name} balances button")
+            compose.onNodeWithText("Check").performScrollTo(); still("Check"); check("${s.name} balances button")
             compose.onNodeWithText("Check").performClick(); compose.waitForIdle()
             assertTrue("$typed", typed == -1250L to 10000L)
         } finally { scenario.close() }

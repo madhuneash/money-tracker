@@ -23,7 +23,7 @@ public final class BillDate {
             "(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)");
     private static final Pattern YEAR_FIRST = Pattern.compile("(?<!\\d)(20\\d\\d)-(\\d\\d)-(\\d\\d)(?!\\d)");
     private static final Pattern DAY_MONTH = Pattern.compile(
-            "(?i)(?<![\\da-z])([\\dOo]{1,2}) ?(?:st|nd|rd|th)?[\\s,./-]{1,2}(?:of )?" + MONTH + "\\.?" + YEAR);
+            "(?i)(?<![\\da-z])([\\dOo]{1,2}) ?(?:st|nd|rd|th)?[\\s,./-]{0,2}(?:of )?" + MONTH + "\\.?" + YEAR);
     private static final Pattern MONTH_DAY = Pattern.compile(
             "(?i)(?<![a-z])" + MONTH + "\\.? ([\\dOo]{1,2})(?:st|nd|rd|th)?(?![\\d:/.])" + YEAR);
     private static final Pattern BOUGHT = Pattern.compile(

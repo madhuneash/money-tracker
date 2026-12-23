@@ -56,6 +56,52 @@ object PdfWords {
         return lines.map { line -> Row(1, line.first().middle * scale, repaired(line.sortedBy { it.x }.map { Word(it.x * scale, it.end * scale, it.text) })) }
     }
 
+    /**
+     * The ways a photo of a page may be laid out, likeliest first: as it stands, levelled, and levelled with what is
+     * printed side by side (an order beside its summary) read one after the other. The figures decide which is right.
+     */
+    fun views(boxes: List<Box>): List<List<Row>> = listOf(placed(boxes), placed(level(boxes))) + gutters(boxes).map { at ->
+        val left = level(boxes.filter { (it.x + it.end) / 2 < at })
+        val right = level(boxes.filter { (it.x + it.end) / 2 >= at })
+        val down = (left.maxOfOrNull { it.bottom } ?: 0.0) - (right.minOfOrNull { it.top } ?: 0.0) + 100
+        placed(left + right.map { it.copy(top = it.top + down, bottom = it.bottom + down) })
+    }
+
+    private fun height(boxes: List<Box>) = maxOf(1.0, boxes.map { it.bottom - it.top }.sorted()[boxes.size / 2])
+
+    /** Turned by the slope that puts most words level with the one before them, up to about three degrees. */
+    private fun level(boxes: List<Box>): List<Box> {
+        if (boxes.size < 2) return boxes
+        val near = height(boxes) * 0.55
+        var best = Double.MAX_VALUE
+        var slope = 0.0
+        for (step in 0..48) {
+            val s = (if (step % 2 == 0) 1 else -1) * ((step + 1) / 2) * 0.0025
+            var cost = 0.0
+            for (b in boxes) {
+                var off = near
+                for (a in boxes) if (a.end <= b.x + 2) off = minOf(off, kotlin.math.abs(b.middle - s * b.x - a.middle + s * a.x))
+                cost += off
+            }
+            if (cost < best - 1e-6) { best = cost; slope = s }
+        }
+        return boxes.map { it.copy(top = it.top - slope * it.x, bottom = it.bottom - slope * it.x) }
+    }
+
+    /** The middles of the widest blank strips running down the page, which at most one stray word crosses. */
+    private fun gutters(boxes: List<Box>): List<Double> {
+        if (boxes.size !in 6..2000) return emptyList()
+        val wide = height(boxes) * 1.5
+        val strips = boxes.map { it.end }.sorted().mapNotNull { from ->
+            // Up to the second word that is over this point or starts after it.
+            val next = boxes.filter { it.end > from }.map { maxOf(from, it.x) }.sorted()
+            if (next.size >= 3 && next[1] - from > wide) from to next[1] else null
+        }.sortedBy { it.first - it.second }
+        val out = mutableListOf<Pair<Double, Double>>()
+        for (s in strips) if (out.size < 4 && out.none { s.first < it.second && it.first < s.second }) out += s
+        return out.map { (it.first + it.second) / 2 }
+    }
+
     private fun repaired(words: List<Word>): List<Word> {
         val out = mutableListOf<Word>()
         for (read in words) {

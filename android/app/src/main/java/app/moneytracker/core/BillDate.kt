@@ -14,7 +14,7 @@ object BillDate {
     /** The reader sometimes adds spaces inside a date, as in "10/1 1 / 2026". */
     private val NUMBERS = Regex("(?<!\\d)(\\d ?\\d?) ?[/.-] ?(\\d ?\\d?) ?[/.-] ?(20 ?\\d ?\\d|\\d\\d)(?!\\d)")
     private val YEAR_FIRST = Regex("(?<!\\d)(20\\d\\d)-(\\d\\d)-(\\d\\d)(?!\\d)")
-    private val DAY_MONTH = Regex("(?i)(?<![\\da-z])([\\dOo]{1,2}) ?(?:st|nd|rd|th)?[\\s,./-]{1,2}(?:of )?$MONTH\\.?$YEAR")
+    private val DAY_MONTH = Regex("(?i)(?<![\\da-z])([\\dOo]{1,2}) ?(?:st|nd|rd|th)?[\\s,./-]{0,2}(?:of )?$MONTH\\.?$YEAR")
     private val MONTH_DAY = Regex("(?i)(?<![a-z])$MONTH\\.? ([\\dOo]{1,2})(?:st|nd|rd|th)?(?![\\d:/.])$YEAR")
     private val BOUGHT = Regex("(?i)\\b(purchased?|ordered|order (placed|date)|placed|bought)\\b")
     private val DATED = Regex("(?i)\\b(paid|date|dated|invoiced?)\\b")

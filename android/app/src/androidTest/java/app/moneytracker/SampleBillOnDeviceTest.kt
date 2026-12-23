@@ -37,8 +37,9 @@ class SampleBillOnDeviceTest {
             val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l -> l.boundingBox?.let { TextLine(it.top, it.left, l.text) } }
             Log.i("BillSample", "size ${image.width}x${image.height}")
             for (l in lines.sortedBy { it.y }) Log.i("BillSample", "line\t${l.y}\t${l.x}\t${l.text}")
+            for (e in text.textBlocks.flatMap { it.lines }.flatMap { it.elements }) e.boundingBox?.let { Log.i("BillSample", "word\t${it.left}\t${it.right}\t${it.top}\t${it.bottom}\t${e.text}") }
             val draft = BillReader(context).read(Uri.fromFile(file))
-            Log.i("BillSample", "shop=${draft.shop} date=${draft.date} total=${draft.total} tender=${draft.tender} items=${draft.items.size} sum=${draft.sum}")
+            Log.i("BillSample", "shop=${draft.shop} date=${draft.date} total=${draft.total} tender=${draft.tender} gift=${draft.gift} items=${draft.items.size} sum=${draft.sum}")
             for (i in draft.items) Log.i("BillSample", "item\t${i.name}\tx${i.quantity}\t${i.pence}\tsaved ${i.saved}")
         } finally {
             file.delete()

@@ -23,7 +23,7 @@ object Invoice {
     private val GOOD_TOTAL = Regex("\\b(amount due|balance due|total due|total amount|total to pay|amount payable|total \\(?inc\\w*\\.? (vat|gst|tax)\\)?)", I)
     /** Any other wording, such as "Total price": taken only with its amount beside it, and when nothing above is there. */
     private val ANY_TOTAL = Regex("^\\W*total\\b", I)
-    private val BY_CARD = Regex("^\\W*(paid (by|with) )?((credit|debit|bank) )?(card( payment)?|visa|mastercard|amex|american express|paypal|apple pay|google pay|klarna|cash)\\b.*", I)
+    private val BY_CARD = Regex("^\\W*(?:\\w{1,2}\\W+|\\w)??(paid (by|with) )?((credit|debit|bank) )?(card( payment)?|visa|mastercard|amex|american express|paypal|apple pay|google pay|klarna|cash)\\b.*", I)
     private val PLAIN_TOTAL = Regex("^\\W*total( ?\\(?(£|₹|gbp|inr)\\)?)?\\W*$", I)
     private val NOT_THE_TOTAL = Regex("\\b(sub ?-?total|before|excl\\w*|ex|net|savings?|discount|total (vat|tax|gst|items|qty|quantity))\\b", I)
     private val TOTAL_ROW = Regex("^\\W*(items?(\\(s\\))? )?(sub ?-?)?total\\b.*", I)
@@ -39,7 +39,7 @@ object Invoice {
 
     private val GRAND_TOTAL = Regex("\\bgrand total\\b", I)
     private val SUBTOTAL = Regex("\\b(items?(\\(s\\))? )?sub ?-?total\\b", I)
-    private val GIFT = Regex("\\bgift ?(card|certificate|voucher|balance)|\\b(one4all|love2shop)\\b|\\b(store|account) credit\\b", I)
+    private val GIFT = Regex("\\b[a-z]?gift ?(card|certificate|voucher|balance)|\\b(one4all|love2shop)\\b|\\b(store|account) credit\\b", I)
     /** Money printed on a bill that is not the price of something bought. */
     private val NOT_A_PRICE = Regex("\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?" +
         "|points|balance|you saved?|rrp|was|import|fees?)\\b", I)
@@ -49,8 +49,8 @@ object Invoice {
     private val PARCEL = Regex("^\\W*(delivered|arriving|arrived|dispatched|shipped|not yet dispatched|out for delivery|collected|refunded|return (complete|received)|items? ordered|order (details|summary))\\b.*", I)
     /** Words an order page prints around an item. */
     private val PAGE_WORDS = Regex("^\\W*(your (package|parcel|order)|package was|parcel was|it was|handed|left (in|near|with|at|by)|signed|buy (it )?again|view |track |write a|leave |share |ask |get " +
-        "|return|replace|problem|invoice|print|page \\d|https?:|www\\.|eligible|in stock|gift options|qty\\b|quantity\\b).*", I)
-    private val COUNT = Regex("\\b(?:qty|quantity)\\s*:?\\s*(\\d{1,2})\\b|^(\\d{1,2})\\s?(?:x|of:?)\\s+(?=\\S)", I)
+        "|return|replace|problem|invoice|print|page \\d|https?:|www\\.|eligible|in stock|gift options|[qo]ty\\b|quantity\\b).*", I)
+    private val COUNT = Regex("\\b(?:[qo]ty|quantity)\\s*:?\\s*(\\d{1,2})\\b|^(\\d{1,2})\\s?(?:x|of:?)\\s+(?=\\S)", I)
 
     /** An amount and the words that label it: those just before it, not an address printed further left. */
     private class Labelled(val row: Int, val label: String, val money: Amount)
@@ -71,13 +71,20 @@ object Invoice {
      * A bill read from a picture. [till] is what the reader of till receipts made of it: it stands if it adds up,
      * then an order page or invoice read by its columns, and if neither adds up a printed grand total decides.
      */
-    fun better(till: BillDraft, page: List<Row>, today: LocalDate = LocalDate.now()): BillDraft {
+    fun better(till: BillDraft, words: List<PdfWords.Box>, today: LocalDate = LocalDate.now()): BillDraft {
         fun BillDraft.addsUp() = items.isNotEmpty() && items.sumOf { it.pence } == total
-        if (page.isEmpty() || till.addsUp()) return till
-        val columns = read(page, today)
-        return if (columns.addsUp() || summary(page).total > 0) columns else till
+        // An order page can seem to add up as a till receipt, but its dates and names need its columns.
+        if (words.isEmpty() || (till.addsUp() && PdfWords.placed(words).none { ORDER_PAGE.within(it.text) })) return till
+        // Of the ways the page may be laid out, the one whose figures agree.
+        val (page, columns) = PdfWords.views(words).map { it to read(it, today) }.maxBy { (_, b) ->
+            (if (b.total > 0 && b.addsUp()) 16 else 0) + (if (b.total > 0) 8 else 0) + (if (b.date.isEmpty()) 0 else 4) +
+                (if (b.gift > 0) 2 else 0) + (if (b.shop.isEmpty()) 0 else 1)
+        }
+        if (columns.total > 0 && columns.addsUp()) return columns.copy(shop = columns.shop.ifEmpty { till.shop }, date = columns.date.ifEmpty { till.date })
+        return if (!till.addsUp() && (summary(page).total > 0 || (till.total == 0L && columns.total > 0))) columns else till
     }
 
+    private val ORDER_PAGE = Regex("\\border (number|summary|details|date|placed|information)\\b|\\bpayment information\\b", I)
     private val INVOICE_NUMBER = Regex("(?i)\\b(?:invoice|bill|receipt)\\s*(?:#|no\\b\\.?|number|id)\\s*[:.#]?\\s*((?=\\S*\\d)[A-Z0-9][\\w/-]{3,})")
     private val ORDER_NUMBER = Regex("(?i)\\border\\s*(?:#|no\\b\\.?|number|id)\\s*[:.#]?\\s*((?=\\S*\\d)[A-Z0-9][\\w/-]{3,})")
     private val PAYMENT = Regex("(?i)\\bpayment ref\\w*\\.?\\s*(?:id|no\\b\\.?|number|#)?\\s*[:.#]?\\s*((?=\\S*\\d)[\\w-]{6,})")

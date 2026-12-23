@@ -260,6 +260,12 @@ public final class LayoutTest {
         var boxes = new ArrayList<PdfWords.Box>();
         String[][] seen = {{"40", "10", "Example"}, {"130", "12", "Lamp"}, {"800", "9", "El"}, {"826", "11", "2.99"}, {"40", "50", "Example"}, {"130", "50", "Mug"}, {"800", "52", "E69.oo"}, {"1000", "50", "end"}};
         for (String[] b : seen) boxes.add(new PdfWords.Box(Integer.parseInt(b[0]), Integer.parseInt(b[0]) + b[2].length() * 11, Integer.parseInt(b[1]), Integer.parseInt(b[1]) + 20, b[2]));
+        // An order beside its summary, photographed at an angle: the order date, the product, and how it was paid.
+        List<PdfWords.Box> photo = Files.readAllLines(Path.of("test/fixtures/photo-of-order.txt")).stream().map(l -> l.split("\t"))
+                .map(p -> new PdfWords.Box(Double.parseDouble(p[0]), Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3]), p[4])).toList();
+        var order = spend.bills.Invoice.photo(photo, LocalDate.of(2026, 12, 1));
+        eq("Argos 2026-11-03 149999 50000 [{name=Example Gaming Laptop 16in 1TB, quantity=1, pence=149999, saved=0}]",
+                order.get("shop") + " " + order.get("date") + " " + order.get("total") + " " + order.get("gift") + " " + order.get("items"), "a photo of an order page");
         eq(List.of("Example Lamp £12.99", "Example Mug £69.00 end"), PdfWords.placed(boxes).stream().map(PdfWords.Row::text).toList(), "misread prices repaired");
         // Nothing found but the postage: no made-up item, so the bill waits to be checked.
         eq("[]", String.valueOf(spend.bills.Invoice.read(PdfWords.laidOut("Order placed 12 February 2026\nPostage & Packing:   £3.00\nGrand Total:   £12.00"), TODAY).get("items")), "postage alone is no item");
