@@ -26,9 +26,12 @@ public final class Invoice {
     private static final Pattern NUMBER_HEAD = Pattern.compile("(sl|sr|s) ?(no)?|no|#|line");
     /** The second line of a heading such as "Unit price / (excl. VAT)". */
     private static final Pattern HEADING_WORDS = Pattern.compile("(?i)[(£₹)]*(excl?|incl?|ex|inc|vat|gst|tax|unit|price|item|items|sub ?total|rate|amount|total|net|gross|type|no|of|per|each|qty|£|₹|%)?[.:)£₹]*");
-    private static final Pattern BEST_TOTAL = Pattern.compile("(?i)\\b(grand total|order total|invoice total|total payable|total paid|amount paid|total charged|total amount payable|you paid|total for this order)\\b");
+    private static final Pattern BEST_TOTAL = Pattern.compile("(?i)\\b(grand total|order total|invoice total|total payable|total( (price|cost|amount|value))? paid|amount paid|total charged|total amount payable|you paid|total for this order)\\b");
     private static final Pattern GOOD_TOTAL = Pattern.compile("(?i)\\b(amount due|balance due|total due|total amount|total to pay|amount payable|total \\(?inc\\w*\\.? (vat|gst|tax)\\)?)");
     private static final Pattern PLAIN_TOTAL = Pattern.compile("(?i)^\\W*total( ?\\(?(£|₹|gbp|inr)\\)?)?\\W*$");
+    /** Any other wording, such as "Total price": taken only with its amount beside it, and when nothing above is there. */
+    private static final Pattern ANY_TOTAL = Pattern.compile("(?i)^\\W*total\\b");
+    private static final Pattern BY_CARD = Pattern.compile("(?i)^\\W*(paid (by|with) )?((credit|debit|bank) )?(card( payment)?|visa|mastercard|amex|american express|paypal|apple pay|google pay|klarna|cash)\\b.*");
     private static final Pattern NOT_THE_TOTAL = Pattern.compile("(?i)\\b(sub ?-?total|before|excl\\w*|ex|net|savings?|discount|total (vat|tax|gst|items|qty|quantity))\\b");
     private static final Pattern DELIVERY = Pattern.compile("(?i)^\\W*(shipping|postage|delivery|p ?& ?p|carriage|packaging)\\b.*");
     private static final Pattern DISCOUNT = Pattern.compile("(?i)\\b(discount|promotions?( applied)?|voucher|coupon|money off|you saved)\\b");
@@ -43,6 +46,8 @@ public final class Invoice {
     /** Money printed on a bill that is not the price of something bought. */
     private static final Pattern NOT_A_PRICE = Pattern.compile("(?i)\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?"
             + "|points|balance|you saved?|rrp|was|import|fees?)\\b");
+    /** Cards that are bought, not paid with. */
+    private static final Pattern CARD_BOUGHT = Pattern.compile("(?i)\\b(memory|sd|sdhc|sdxc|micro ?sd\\w*|graphics|video|sound|network|capture|sim|greetings?|birthday|christmas|playing|trading) cards?\\b");
     /** A new parcel: what comes before it is not the name of what is in it. */
     private static final Pattern PARCEL = Pattern.compile("(?i)^\\W*(delivered|arriving|arrived|dispatched|shipped|not yet dispatched|out for delivery|collected|refunded|return (complete|received)|items? ordered|order (details|summary))\\b.*");
     /** Words an order page prints around an item. */
@@ -199,6 +204,10 @@ public final class Invoice {
     public static Map<String, Object> read(List<Row> page, LocalDate today) {
         if (page.isEmpty()) throw new IllegalArgumentException("No text found. This PDF may be a scan: take a photo of the bill instead.");
         List<Row> rows = page.stream().map(r -> new Row(r.page(), r.y(), PdfWords.joined(r.words()))).toList();
+        // Where prices are written £12.99, "2,25" is a flat and a house number.
+        if (rows.stream().flatMap(r -> r.words().stream()).anyMatch(w -> w.text().matches("[£₹][\\d,]*\\d\\.\\d\\d")))
+            rows = rows.stream().map(r -> new Row(r.page(), r.y(), r.words().stream()
+                    .map(w -> w.text().matches("\\d+,\\d\\d") ? new Word(w.x(), w.end(), w.text().replace(",", ", ")) : w).toList())).toList();
         Summary summary = summary(rows);
         long total = summary.total() > 0 ? summary.total() : total(rows);
         List<Line> lines = new ArrayList<>();
@@ -230,6 +239,16 @@ public final class Invoice {
         String date = date(rows, today);
         long gift = plain.get("gift") instanceof Long g && g < total && plain.get("total").equals(total) ? g : 0;
         String tender = String.valueOf(plain.getOrDefault("tender", ""));
+        // Gift cards and a bank card, each with its amount: they are what was paid when they add up to the total.
+        long byGift = 0, byCard = 0;
+        for (Labelled l : labelled(rows)) {
+            if (GIFT.matcher(l.label()).find()) byGift += l.money().pence();
+            else if (BY_CARD.matcher(l.label()).matches()) byCard += l.money().pence();
+        }
+        if (byGift > 0 && byCard > 0 && byGift + byCard == total) {
+            gift = byGift;
+            if (tender.equals("gift")) tender = "";
+        }
         // Several gift cards, proven by the amount the bank card paid, are more than the largest line.
         if (summary.gift() > 0 && gift <= summary.gift()) {
             gift = summary.gift() < total ? summary.gift() : 0;
@@ -273,7 +292,7 @@ public final class Invoice {
             else if (PLAIN_TOTAL.matcher(label).matches()) plain = Math.max(plain, p);
             else if (l.money().sign() < 0 || DISCOUNT.matcher(label).find()) off += p;
             else if (DELIVERY.matcher(label).matches()) delivery += p;
-            else known = NOT_A_PRICE.matcher(label).find() || BEST_TOTAL.matcher(label).find() || GOOD_TOTAL.matcher(label).find();
+            else known = NOT_A_PRICE.matcher(CARD_BOUGHT.matcher(label).replaceAll("")).find() || BEST_TOTAL.matcher(label).find() || GOOD_TOTAL.matcher(label).find();
             if (known) at.add(l.row());
         }
         if (delivery == off) delivery = off = 0; // free delivery, printed as a charge and its refund
@@ -293,7 +312,7 @@ public final class Invoice {
         List<Integer> counts = new ArrayList<>();
         List<String> name = new ArrayList<>();
         int count = 1;
-        boolean ended = false;
+        boolean ended = false, beside = false; // beside: the last price was on the line of its name
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
             if (s.rows().contains(i)) {
@@ -315,6 +334,13 @@ public final class Invoice {
             if (many.find()) {
                 count = Math.max(1, Integer.parseInt(many.group(1) != null ? many.group(1) : many.group(2)));
                 words = (words.substring(0, many.start()) + words.substring(many.end())).strip();
+                if (beside && words.isEmpty() && money.isEmpty()) {
+                    // Printed under an item that already has its price.
+                    counts.set(counts.size() - 1, count);
+                    count = 1;
+                    beside = false;
+                    continue;
+                }
             }
             if (PARCEL.matcher(words).matches()) {
                 name.clear();
@@ -328,8 +354,10 @@ public final class Invoice {
                 else if (letters && !ended && name.size() < 5 && !PAGE_WORDS.matcher(words).matches()) name.add(words);
                 continue;
             }
-            String full = letters && !PAGE_WORDS.matcher(words).matches() && !ITEM_DETAILS.matcher(words).matches() ? words : String.join(" ", name);
+            boolean own = letters && !PAGE_WORDS.matcher(words).matches() && !ITEM_DETAILS.matcher(words).matches();
+            String full = own ? words : String.join(" ", name);
             if (!full.isEmpty() && money.getLast().pence() > 0) {
+                beside = own;
                 names.add(full);
                 prices.add(money.getLast().pence());
                 counts.add(count);
@@ -381,7 +409,7 @@ public final class Invoice {
     // ------------------------------------------------------------------ the total
 
     private static long total(List<Row> rows) {
-        for (Pattern label : List.of(BEST_TOTAL, GOOD_TOTAL, PLAIN_TOTAL)) {
+        for (Pattern label : List.of(BEST_TOTAL, GOOD_TOTAL, PLAIN_TOTAL, ANY_TOTAL)) {
             long best = 0;
             for (int i = 0; i < rows.size(); i++) {
                 List<Word> words = rows.get(i).words();
@@ -394,7 +422,7 @@ public final class Invoice {
                 }
                 String name = before.toString();
                 if (!label.matcher(name).find() || NOT_THE_TOTAL.matcher(name).find()) continue;
-                if (last == null && i + 1 < rows.size()) {
+                if (last == null && label != ANY_TOTAL && i + 1 < rows.size()) {
                     // The label may be a heading with its figure below it.
                     int at = 0;
                     Word under = words.getLast();

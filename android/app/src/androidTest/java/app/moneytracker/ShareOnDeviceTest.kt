@@ -127,9 +127,11 @@ class ShareOnDeviceTest {
 
             // Neither: asked, and closing the question changes nothing.
             val before = app.session.entries.size
-            val letter = pdf("letter.pdf", "Dear customer\nYour visit is on 4 November 2026\nTotal 12.50")
+            // A name of its own: the phone renames a second letter.pdf, and a run cut short leaves the first behind.
+            val letterName = "letter-${System.nanoTime()}.pdf"
+            val letter = pdf(letterName, "Dear customer\nYour visit is on 4 November 2026\nTotal 12.50")
             scenario.onActivity { it.startActivity(share(letter, "application/pdf")) }
-            see("What is this file?"); see("letter.pdf"); tap("Cancel"); gone("letter.pdf")
+            see("What is this file?"); see(letterName); tap("Cancel"); gone(letterName)
             assertEquals(before, app.session.entries.size + app.session.pendingBills.size)
 
             // A photo can only be a bill; one of nothing adds nothing.
@@ -140,10 +142,11 @@ class ShareOnDeviceTest {
             assertEquals(before, app.session.entries.size + app.session.pendingBills.size)
 
             // A CSV does not say whose it is: its account is asked.
-            val csv = download("export.csv", "text/csv") { it.write("not,a,statement\n".toByteArray()) }
+            val csvName = "export-${System.nanoTime()}.csv"
+            val csv = download(csvName, "text/csv") { it.write("not,a,statement\n".toByteArray()) }
             scenario.onActivity { it.startActivity(share(csv, "text/csv")) }
-            see("Which account is this CSV from?"); see("export.csv")
-            tap("Cancel"); gone("export.csv")
+            see("Which account is this CSV from?"); see(csvName)
+            tap("Cancel"); gone(csvName)
         }
     }
 }

@@ -19,8 +19,11 @@ object Invoice {
     private val PRICE_HEAD = Regex("((unit|item|net|total|gross|line) )?(price|amount|total|cost|rate|subtotal|value)|mrp|charges?")
     private val NUMBER_HEAD = Regex("(sl|sr|s) ?(no)?|no|#|line")
     private val HEADING_WORDS = Regex("[(£₹)]*(excl?|incl?|ex|inc|vat|gst|tax|unit|price|item|items|sub ?total|rate|amount|total|net|gross|type|no|of|per|each|qty|£|₹|%)?[.:)£₹]*", I)
-    private val BEST_TOTAL = Regex("\\b(grand total|order total|invoice total|total payable|total paid|amount paid|total charged|total amount payable|you paid|total for this order)\\b", I)
+    private val BEST_TOTAL = Regex("\\b(grand total|order total|invoice total|total payable|total( (price|cost|amount|value))? paid|amount paid|total charged|total amount payable|you paid|total for this order)\\b", I)
     private val GOOD_TOTAL = Regex("\\b(amount due|balance due|total due|total amount|total to pay|amount payable|total \\(?inc\\w*\\.? (vat|gst|tax)\\)?)", I)
+    /** Any other wording, such as "Total price": taken only with its amount beside it, and when nothing above is there. */
+    private val ANY_TOTAL = Regex("^\\W*total\\b", I)
+    private val BY_CARD = Regex("^\\W*(paid (by|with) )?((credit|debit|bank) )?(card( payment)?|visa|mastercard|amex|american express|paypal|apple pay|google pay|klarna|cash)\\b.*", I)
     private val PLAIN_TOTAL = Regex("^\\W*total( ?\\(?(£|₹|gbp|inr)\\)?)?\\W*$", I)
     private val NOT_THE_TOTAL = Regex("\\b(sub ?-?total|before|excl\\w*|ex|net|savings?|discount|total (vat|tax|gst|items|qty|quantity))\\b", I)
     private val TOTAL_ROW = Regex("^\\W*(items?(\\(s\\))? )?(sub ?-?)?total\\b.*", I)
@@ -40,6 +43,8 @@ object Invoice {
     /** Money printed on a bill that is not the price of something bought. */
     private val NOT_A_PRICE = Regex("\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?" +
         "|points|balance|you saved?|rrp|was|import|fees?)\\b", I)
+    /** Cards that are bought, not paid with. */
+    private val CARD_BOUGHT = Regex("\\b(memory|sd|sdhc|sdxc|micro ?sd\\w*|graphics|video|sound|network|capture|sim|greetings?|birthday|christmas|playing|trading) cards?\\b", I)
     /** A new parcel: what comes before it is not the name of what is in it. */
     private val PARCEL = Regex("^\\W*(delivered|arriving|arrived|dispatched|shipped|not yet dispatched|out for delivery|collected|refunded|return (complete|received)|items? ordered|order (details|summary))\\b.*", I)
     /** Words an order page prints around an item. */
@@ -127,7 +132,10 @@ object Invoice {
 
     fun read(page: List<Row>, today: LocalDate = LocalDate.now()): BillDraft {
         require(page.isNotEmpty()) { "No text found. This PDF may be a scan: take a photo of the bill instead." }
-        val rows = page.map { it.copy(words = PdfWords.joined(it.words)) }
+        var rows = page.map { it.copy(words = PdfWords.joined(it.words)) }
+        // Where prices are written £12.99, "2,25" is a flat and a house number.
+        if (rows.any { r -> r.words.any { it.text.matches(Regex("[£₹][\\d,]*\\d\\.\\d\\d")) } }) rows = rows.map { r ->
+            r.copy(words = r.words.map { if (it.text.matches(Regex("\\d+,\\d\\d"))) it.copy(text = it.text.replace(",", ", ")) else it }) }
         val summary = summary(rows)
         var total = if (summary.total > 0) summary.total else total(rows)
         val lines = mutableListOf<Line>()
@@ -148,6 +156,11 @@ object Invoice {
         val usePlain = items.isEmpty() || (items.sumOf { it.pence } != total && theirs.isNotEmpty() && theirs.sumOf { it.pence } == total)
         var gift = plain?.takeIf { it.total == total && it.gift < total }?.gift ?: 0
         var tender = plain?.tender ?: ""
+        // Gift cards and a bank card, each with its amount: they are what was paid when they add up to the total.
+        val said = labelled(rows)
+        val byGift = said.filter { GIFT.within(it.label) }.sumOf { it.money.pence }
+        val byCard = said.filter { !GIFT.within(it.label) && BY_CARD.matches(it.label) }.sumOf { it.money.pence }
+        if (byGift > 0 && byCard > 0 && byGift + byCard == total) { gift = byGift; if (tender == "gift") tender = "" }
         // Several gift cards, proven by the amount the bank card paid, are more than the largest line.
         if (summary.gift > 0 && gift <= summary.gift) {
             gift = if (summary.gift < total) summary.gift else 0
@@ -192,7 +205,7 @@ object Invoice {
                 PLAIN_TOTAL.matches(l.label) -> plain = maxOf(plain, p)
                 l.money.sign < 0 || DISCOUNT.within(l.label) -> off += p
                 DELIVERY.matches(l.label) -> delivery += p
-                else -> known = NOT_A_PRICE.within(l.label) || BEST_TOTAL.within(l.label) || GOOD_TOTAL.within(l.label)
+                else -> known = NOT_A_PRICE.within(l.label.replace(CARD_BOUGHT, "")) || BEST_TOTAL.within(l.label) || GOOD_TOTAL.within(l.label)
             }
             if (known) at += l.row
         }
@@ -214,6 +227,7 @@ object Invoice {
         val name = mutableListOf<String>()
         var count = 1
         var ended = false
+        var beside = false // the last price was on the line of its name
         fun next() { name.clear(); count = 1; ended = false }
         for ((i, row) in rows.withIndex()) {
             if (i in s.rows) { next(); continue }
@@ -225,9 +239,15 @@ object Invoice {
                 if (words.matches(Regex("[1-9]\\d?"))) count = words.toInt() else if (words.isNotEmpty()) text += words
             }
             var words = text.joinToString(" ").trim()
-            COUNT.find(words)?.let { m ->
+            val m = COUNT.find(words)
+            if (m != null) {
                 count = maxOf(1, m.groupValues[1].ifEmpty { m.groupValues[2] }.toInt())
                 words = words.removeRange(m.range).trim()
+                if (beside && words.isEmpty() && money.isEmpty()) {
+                    // Printed under an item that already has its price.
+                    counts[counts.lastIndex] = count; count = 1; beside = false
+                    continue
+                }
             }
             if (PARCEL.matches(words)) { next(); if (money.isEmpty()) continue }
             val letters = words.count { it.isLetter() } >= 3
@@ -236,8 +256,9 @@ object Invoice {
                 else if (letters && !ended && name.size < 5 && !PAGE_WORDS.matches(words)) name += words
                 continue
             }
-            val full = if (letters && !PAGE_WORDS.matches(words) && !ITEM_DETAILS.matches(words)) words else name.joinToString(" ")
-            if (full.isNotEmpty() && money.last().pence > 0) { names += full; prices += money.last().pence; counts += count }
+            val own = letters && !PAGE_WORDS.matches(words) && !ITEM_DETAILS.matches(words)
+            val full = if (own) words else name.joinToString(" ")
+            if (full.isNotEmpty() && money.last().pence > 0) { beside = own; names += full; prices += money.last().pence; counts += count }
             next()
         }
         if (names.isEmpty()) return emptyList()
@@ -275,7 +296,7 @@ object Invoice {
     // ------------------------------------------------------------------ the total
 
     private fun total(rows: List<Row>): Long {
-        for (label in listOf(BEST_TOTAL, GOOD_TOTAL, PLAIN_TOTAL)) {
+        for (label in listOf(BEST_TOTAL, GOOD_TOTAL, PLAIN_TOTAL, ANY_TOTAL)) {
             var best = 0L
             for ((i, row) in rows.withIndex()) {
                 val first = row.words.indexOfFirst { PdfWords.money(it) != null }
@@ -283,7 +304,7 @@ object Invoice {
                 val found = label.find(name) ?: continue
                 if (NOT_THE_TOTAL.within(name)) continue
                 var last = row.words.mapNotNull(PdfWords::money).lastOrNull()
-                if (last == null && i + 1 < rows.size) {
+                if (last == null && label !== ANY_TOTAL && i + 1 < rows.size) {
                     // The label may be a heading with its figure below it.
                     var at = 0
                     var under = row.words.last()

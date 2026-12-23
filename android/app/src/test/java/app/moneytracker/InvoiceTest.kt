@@ -13,7 +13,7 @@ class InvoiceTest {
     @Test fun samplesReadAsOnTheLaptop() {
         val file = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "test/fixtures/pdf-bills.txt") }.first { it.exists() }
         val parts = file.readText().split(Regex("(?m)^== ")).filter { it.isNotBlank() }
-        assertEquals(14, parts.size)
+        assertEquals(15, parts.size)
         for (part in parts) {
             val (name, expected, page) = part.split(Regex("\\r?\\n"), 3)
             assertEquals(name, expected, Invoice.bills(PdfWords.laidOut(page), LocalDate.of(2026, 12, 20)).joinToString(" || ") { b ->

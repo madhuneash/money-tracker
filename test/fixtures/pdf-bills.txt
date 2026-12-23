@@ -252,3 +252,33 @@ Invoice No: MT-1001            Invoice date: 7 April 2026          Page 2 of 2
 Description                    Qty       Unit price       Amount
 Example Saw                    2         £15.00           £30.00
                                          Total due        £45.00
+== Order page with the total worded its own way, part paid by gift card, and a sliver of it on a second page
+shop Currys | date 2026-05-09 | total 134500 | gift 110000 | 1 x EXAMPLE Mirrorless Camera with a lens 16-50 mm 129500 | 2 x EXAMPLE Memory card 5000
+Order number: CUR0000000000
+9th May 2026
+Your order
+Dispatched .    . Track delivery
+          EXAMPLE Mirrorless Camera with a lens 16-50 mm -             £1,295.00
+          4 R Silver
+          Quantity: 1
+          Product code: 000000
+          VAT amount (included): £215.83
+          Return or exchange       Buy accessories
+          EXAMPLE Memory card                                          £50.00
+          Quantity: 2
+          Product code: 000001
+          VAT amount (included): £8.33
+Your details
+Name                       Email address               Contact number
+A PERSON                   person@example.com          00000000000
+Delivery & billing address
+Flat 2,25 Madeup Road
+EXAMPLETOWN
+Delivery costs
+Delivery 1                                                             FREE
+EXAMPLE Mirrorless Camera with a lens 16-50 mm - 4 R Silver
+Payment method
+     Currys gift card                                                  £1,100.00
+     Card payment                                                      £245.00
+     Total price paid (inc VAT):                                       £1,345.00
+otal p ce pa d ( c ):                                                  ,3 .00
