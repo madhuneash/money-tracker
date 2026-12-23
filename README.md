@@ -1,4 +1,4 @@
-<p align="center"><img src="android/icon/money-tracker-logo.jpg" alt="Money tracker logo" width="180"></p>
+<p align="center"><img src="android/icon/money-tracker-logo.png" alt="Money tracker logo" width="180"></p>
 
 # Money tracker
 

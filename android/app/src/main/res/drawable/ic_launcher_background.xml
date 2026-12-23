@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The warm brown of the ceiling in the logo (icon/money-tracker-logo.jpg), seen only past the picture's edge. -->
+<!-- The warm cream behind the coin in the logo (icon/money-tracker-logo.png). -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#FF9F765C" />
+    <gradient android:angle="270" android:startColor="#FFFAF5EB" android:endColor="#FFEDE3D1" />
 </shape>

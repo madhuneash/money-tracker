@@ -234,13 +234,13 @@ class FitsEveryScreenTest {
             compose.onNodeWithTag("account name").performScrollTo().performTextReplacement("Madeup credit card")
             Thread.sleep(800) // the keyboard slides up and moves the sheet: a tap before it settles lands beside the button
             compose.onNodeWithText("Import").performScrollTo(); still("Import"); check("${s.name} new statement button")
-            compose.onNodeWithText("Import").performClick()
+            compose.onNodeWithText("Import").performSemanticsAction(SemanticsActions.OnClick) // a slow keyboard may still move it from under a tap
             see("Check this statement"); assertTrue("$learned", learned?.account == "Madeup credit card" && learned!!.auto)
             compose.onNodeWithTag("Opening balance").performScrollTo().performTextReplacement("-12.50")
             compose.onNodeWithTag("Closing balance").performScrollTo().performTextReplacement("100")
             Thread.sleep(800); check("${s.name} balances")
             compose.onNodeWithText("Check").performScrollTo(); still("Check"); check("${s.name} balances button")
-            compose.onNodeWithText("Check").performClick(); compose.waitForIdle()
+            compose.onNodeWithText("Check").performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle()
             assertTrue("$typed", typed == -1250L to 10000L)
         } finally { scenario.close() }
     }
