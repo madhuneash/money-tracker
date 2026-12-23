@@ -169,7 +169,7 @@ public final class Extras {
         var payment = found.get(0);
         // Gift cards bought with points leave payments of zero, which have no limit to check.
         long paid = -(Long) payment.get("pence"), listed = 0;
-        if (db.value("SELECT value FROM gift_uses WHERE transaction_id = ?", id) instanceof Number used)
+        if (db.value("SELECT SUM(value) FROM gift_uses WHERE transaction_id = ?", id) instanceof Number used)
             paid = used.longValue();
         // A bill partly paid by gift card lists more than its bank payment; it can still be corrected.
         paid = Math.max(paid, db.number("SELECT SUM(i.pence) FROM receipt_items i JOIN receipts r ON r.id = i.receipt_id "

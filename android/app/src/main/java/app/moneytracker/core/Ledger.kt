@@ -18,12 +18,14 @@ data class Entry(
     val matched: Boolean = false,
     /** Typed in on this phone, rather than read from a statement. */
     val typedIn: Boolean = false,
-    /** The part of the same bill paid by gift card, counted in [pence]. Only on the payments the screens list. */
+    /** The part of the same bill paid by gift card: not in [pence], which is what the bank took. Only on the payments the screens list. */
     val gift: GiftPart? = null,
     /** The days its bills were ordered, where that is not the bank's date. */
     val ordered: List<LocalDate> = emptyList(),
 ) {
-    val paidWith: String get() = if (gift == null) account else "${GiftCards.ACCOUNT} + $account"
+    val paidWith: String get() = if (gift == null) account else "$account + ${Money.format(gift.value)} by gift card"
+    /** What it adds to spending: the payment, and what the gift cards on the same bill cost you. */
+    val spent: Long get() = pence - (gift?.cost ?: 0)
 }
 
 /** [value]: what came off the card. [cost]: what that cost you, which is less for a card bought at a discount. */
@@ -83,7 +85,7 @@ object Ledger {
     /** Refunds in a shop's category reduce its spending, as on the laptop. */
     fun totals(entries: List<Entry>): Totals = Totals(
         income = entries.filter { it.category == Categories.INCOME }.sumOf { it.pence },
-        outcome = -entries.filter(::isSpending).sumOf { it.pence },
+        outcome = -entries.filter(::isSpending).sumOf { it.spent },
         india = -entries.filter { it.category == Categories.INDIA }.sumOf { it.pence },
         saved = -entries.filter { it.category == Categories.SAVINGS }.sumOf { it.pence },
     )
@@ -172,7 +174,7 @@ object Ledger {
     /** Every payment counts on the calendar, savings and transfers included, so no payment is hidden. */
     fun calendarDays(entries: List<Entry>, month: YearMonth): Map<Int, Day> =
         entries.filter { YearMonth.from(it.date) == month }.groupBy { it.date.dayOfMonth }.mapValues { (_, list) ->
-            Day(list.filter { it.pence > 0 }.sumOf { it.pence }, -list.filter { it.pence < 0 }.sumOf { it.pence }, list.size)
+            Day(list.filter { it.pence > 0 }.sumOf { it.pence }, -list.filter { it.pence < 0 }.sumOf { it.spent }, list.size)
         }
 
     fun within(entries: List<Entry>, from: LocalDate, to: LocalDate) =
@@ -192,9 +194,9 @@ object Ledger {
         val own = flat(entries)
         val total = own.sumOf { it.pence }
         val spending = entries.filter(::isSpending).groupBy { parents[it.category] ?: it.category }
-            .filter { (_, list) -> -list.sumOf { it.pence } > 0 }
+            .filter { (_, list) -> -list.sumOf { it.spent } > 0 }
         return spending.map { (name, list) ->
-            val pence = -list.sumOf { it.pence }
+            val pence = -list.sumOf { it.spent }
             val parts = own.filter { it.name == name || parents[it.name] == name }
             CategoryShare(name, pence, if (total > 0) pence.toDouble() / total else 0.0, list.map { it.account }.distinct().sorted(),
                 list.size, if (parts.any { it.name != name }) parts else emptyList())
@@ -204,10 +206,10 @@ object Ledger {
     private fun flat(entries: List<Entry>): List<CategoryShare> {
         val spending = entries.filter(::isSpending).groupBy { it.category }
             .mapValues { (_, list) -> list }
-            .filter { (_, list) -> -list.sumOf { it.pence } > 0 }
-        val total = spending.values.sumOf { list -> -list.sumOf { it.pence } }
+            .filter { (_, list) -> -list.sumOf { it.spent } > 0 }
+        val total = spending.values.sumOf { list -> -list.sumOf { it.spent } }
         return spending.map { (name, list) ->
-            val pence = -list.sumOf { it.pence }
+            val pence = -list.sumOf { it.spent }
             CategoryShare(name, pence, if (total > 0) pence.toDouble() / total else 0.0,
                 list.map { it.account }.distinct().sorted(), list.size)
         }.sortedByDescending { it.pence }

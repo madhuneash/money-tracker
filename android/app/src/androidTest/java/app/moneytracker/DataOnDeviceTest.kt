@@ -381,6 +381,49 @@ class DataOnDeviceTest {
         assertEquals(listOf(LocalDate.of(2026, 8, 8)), r.entries().single { it.id == paid.id }.ordered)
     }
 
+    @Test fun giftCardPartIsJoinedThoughItemsAreMisread() {
+        val r = open()
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n21/11/2026,GADGETSHOP ONLINE,-4.50"), "statement")
+        val bill = BillDraft("Gadgetshop", "2026-11-20", 30450, "", listOf(BillItem("Monitor", 1, 450)), 30000)
+        assertEquals("saved", r.saveBill(bill).status)
+        val main = r.entries().single { it.account == "Monzo" }
+        val part = r.giftParts().getValue(main.id)
+        assertEquals(30000L, part.value)
+        assertEquals("already", r.saveBill(bill).status)
+        assertEquals("not added twice", 2, r.entries().size)
+        assertEquals(part.id, r.syncPayload().getJSONArray("orders").getJSONObject(0).getString("part"))
+        // The laptop took it off three cards.
+        fun card(n: Int) = org.json.JSONObject().put("id", "$n".repeat(24)).put("date", "2026-11-0$n").put("description", "FRIEND").put("paid", 8000L)
+            .put("face", 10000L).put("label", "one4all").put("assumed", false).put("uses", org.json.JSONArray().put(org.json.JSONObject().put("id", part.id)
+                .put("date", "2026-11-20").put("shop", "Gadgetshop").put("value", 10000L).put("cost", 8000L).put("unlink", true)))
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray().put(org.json.JSONObject().put("id", part.id).put("date", "2026-11-20")
+            .put("account", Repository.GIFT_ACCOUNT).put("description", "Gadgetshop").put("pence", -24000L).put("category", "Shopping").put("manual", false)))
+            .put("giftCards", org.json.JSONArray().put(card(1)).put(card(2)).put(card(3))))
+        assertEquals("worth the three cards, at what they cost", part.copy(value = 30000, cost = 24000), r.giftParts()[main.id])
+        val row = GiftCards.join(r.entries(), r.giftParts()).single { it.account == "Monzo" }
+        assertEquals("the row is what the bank took; spending has the cards' cost too", -450L to -24450L, row.pence to row.spent)
+        r.saveBill(bill)
+        assertEquals("nor after the sync", 2, r.entries().size)
+        r.unlinkGiftPayment(part.id)
+        assertEquals("unlinked from all three", -30000L, r.entries().single { it.id == part.id }.pence)
+    }
+
+    @Test fun unreadGiftCardLineIsWorkedOut() {
+        val r = open()
+        val bill = BillDraft("Gadgetshop", "2026-11-20", 13450, "", listOf(BillItem("Monitor", 1, 13450)))
+        r.saveBill(bill)
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n21/11/2026,GADGETSHOP ONLINE,-4.50"), "statement")
+        r.retryBills()
+        assertEquals("the full amount may still come", 1, r.entries().count { it.account == Repository.AWAITING })
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n28/11/2026,TESCO,-5.00"), "statement")
+        r.retryBills()
+        assertEquals(0, r.entries().count { it.account == Repository.AWAITING })
+        val row = GiftCards.join(r.entries(), r.giftParts()).single { it.description.contains("GADGET") }
+        assertEquals(-450L to 13000L, row.pence to row.gift?.value)
+        assertEquals("already", r.saveBill(bill).status)
+        assertEquals("nothing added", 3, r.entries().size)
+    }
+
     @Test fun billsFindTheirPayment() {
         val r = open()
         r.add("Monzo", Csv.parse("Date,Description,Amount\n01/11/2026,TESCO STORES 1234,-4.50"), "statement")
@@ -439,8 +482,12 @@ class DataOnDeviceTest {
         assertEquals("Iceland card", r.giftCards().single().name)
         assertEquals(100L, r.giftCards().single().left)
         assertEquals(2, r.syncPayload().getJSONArray("giftActions").length())
+        r.setGiftValue("c".repeat(24), 5000)
+        assertEquals("worth more than was paid", 4100L, r.giftCards().single().left)
+        assertEquals(5000L, r.giftValue("c".repeat(24)))
+        assertTrue("not less than was spent", runCatching { r.setGiftValue("c".repeat(24), 100) }.isFailure)
         // The laptop made both: the queue empties and its cards are taken.
-        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards).put("giftActionsDone", 2))
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", cards).put("giftActionsDone", 3))
         assertEquals(0, r.giftActions().size)
         // Part gift card, part bank card: kept as two amounts, listed as one payment, and only the bank's part waits for the statement.
         val split = BillDraft("Asda", "2026-11-10", 1000, "card", listOf(BillItem("Eggs", 1, 400), BillItem("Rice", 1, 600)), 400)
@@ -453,7 +500,7 @@ class DataOnDeviceTest {
         val bankPart = r.entries().single { it.account == "Monzo" && it.pence == -600L }
         assertEquals(2, r.itemsOf(bankPart.id).size)
         val onScreen = GiftCards.join(r.entries(), r.giftParts())
-        assertEquals("one payment for the whole bill", listOf(-1000L to "Gift card + Monzo"),
+        assertEquals("one payment, at what the bank took", listOf(-600L to "Monzo + £4.00 by gift card"),
             onScreen.filter { it.description.contains("asda", true) }.map { it.pence to it.paidWith })
         r.setCategory(bankPart.id, "Shopping", false)
         assertEquals("its category is for both parts", setOf("Shopping"), r.entries().filter { it.description.contains("asda", true) }.map { it.category }.toSet())

@@ -39,7 +39,7 @@ public final class Invoice {
 
     private static final Pattern GRAND_TOTAL = Pattern.compile("(?i)\\bgrand total\\b");
     private static final Pattern SUBTOTAL = Pattern.compile("(?i)\\b(items?(\\(s\\))? )?sub ?-?total\\b");
-    private static final Pattern GIFT = Pattern.compile("(?i)\\bgift ?(card|certificate|voucher|balance)|\\b(store|account) credit\\b");
+    private static final Pattern GIFT = Pattern.compile("(?i)\\bgift ?(card|certificate|voucher|balance)|\\b(one4all|love2shop)\\b|\\b(store|account) credit\\b");
     /** Money printed on a bill that is not the price of something bought. */
     private static final Pattern NOT_A_PRICE = Pattern.compile("(?i)\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?"
             + "|points|balance|you saved?|rrp|was|import|fees?)\\b");
@@ -230,7 +230,8 @@ public final class Invoice {
         String date = date(rows, today);
         long gift = plain.get("gift") instanceof Long g && g < total && plain.get("total").equals(total) ? g : 0;
         String tender = String.valueOf(plain.getOrDefault("tender", ""));
-        if (summary.gift() > 0) {
+        // Several gift cards, proven by the amount the bank card paid, are more than the largest line.
+        if (summary.gift() > 0 && gift <= summary.gift()) {
             gift = summary.gift() < total ? summary.gift() : 0;
             tender = gift == 0 ? "gift" : tender.equals("gift") ? "" : tender;
         }

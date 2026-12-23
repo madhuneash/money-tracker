@@ -47,6 +47,17 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     }
 
     LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)) {
+        // All cards against everything paid with them: which card paid what makes no difference here.
+        if (cards.isNotEmpty() || waiting.isNotEmpty()) item {
+            val t = remember(cards, session.entries) { GiftCards.tally(cards, session.entries) }
+            SectionCard {
+                TallyRow(if (t.count == 1) "1 gift card bought, worth" else "${t.count} gift cards bought, worth", Money.format(t.worth))
+                TallyRow("Paid by gift card", "-" + Money.format(t.spent))
+                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Palette.Line)
+                TallyRow(if (t.left < 0) "Spent beyond the cards here" else "Left on your cards", Money.format(kotlin.math.abs(t.left)), bold = true)
+                Text("The cards cost you ${Money.format(t.paid)}.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         item {
             SectionCard {
                 Text("Kept by your laptop and copied here at each sync. Names and links you set here are sent at the next sync.",
@@ -63,7 +74,9 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
             }
         }
         if (waiting.isNotEmpty()) {
-            item { SectionHead("Paid by gift card: choose the card") }
+            item { SectionHead("Card not known (optional)") }
+            item { Text("Already counted above. Link one to its card if you want to.", color = Palette.Muted,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
             items(waiting, key = { "w" + it.id }) { p ->
                 Row(Modifier.fillMaxWidth().clickable { linking = p }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.Top) {
@@ -108,16 +121,27 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
 
     renaming?.let { c ->
         var name by remember(c) { mutableStateOf(c.label) }
+        var worth by remember(c) { mutableStateOf(Money.plain(c.face)) }
+        val face = runCatching { Money.pence(worth) }.getOrDefault(0)
+        val problem = GiftCards.valueProblem(c, face)
         FormSheet(onDismissRequest = { renaming = null },
-            title = { Text("Name this card") },
+            title = { Text("Edit card") },
             text = {
                 Column {
                     Text("${c.description} · bought ${c.date.format(DAY)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                    InputField(name, { name = it.take(40) }, singleLine = true, placeholder = { Text("e.g. Argos card") },
-                        modifier = Modifier.padding(top = 8.dp))
+                    InputField(name, { name = it.take(40) }, singleLine = true, label = { Text("Name") }, placeholder = { Text("e.g. Argos card") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    CardValueField(c.paid, worth, { worth = it })
+                    if (problem != null) Text(problem, color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton(onClick = { change { repo?.renameGiftCard(c.id, name) }; renaming = null }) { Text("Save") } },
+            confirmButton = { TextButton(enabled = problem == null, onClick = {
+                change {
+                    if (name.trim() != c.label) repo?.renameGiftCard(c.id, name)
+                    if (face != c.face || c.assumed) repo?.setGiftValue(c.id, face)
+                }
+                renaming = null
+            }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } })
     }
 
@@ -165,7 +189,7 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
                 Text(c.name, fontWeight = FontWeight.Medium)
                 Text("bought ${c.date.format(DAY)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 Text((if (c.paid == 0L) "points" else "paid ${Money.format(c.paid)}") +
-                    " · value ${Money.format(c.face)}" + if (c.assumed) " (assumed)" else "",
+                    " · worth ${Money.format(c.face)}" + if (c.assumed) " (a guess)" else "",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.width(12.dp))
@@ -175,7 +199,7 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
             }
         }
         EdgeRow {
-            TextLink(if (c.label.isBlank()) "Give it a name" else "Rename", onRename)
+            TextLink("Edit card", onRename)
             if (c.paid > 0) TextLink("Not a gift card", onNotGift, color = Palette.Muted) // points cards are not payments
         }
         for (u in c.uses) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
@@ -190,5 +214,25 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
                 if (u.canUnlink) TextLink("Unlink", onClick = { onUnlink(u.paymentId) })
             }
         }
+    }
+}
+
+/** What the card is worth, beside what was paid for it. Used wherever a gift card is edited. */
+@Composable
+fun CardValueField(paid: Long, worth: String, onWorth: (String) -> Unit) {
+    InputField(worth, { onWorth(Money.typed(worth, it, 8)) }, singleLine = true, label = { Text("What the card is worth") }, prefix = { Text(Money.symbol) },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+    Text((if (paid > 0) "You paid ${Money.format(paid)}. " else "") + "Bills are taken off what it is worth.", color = Palette.Muted,
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun TallyRow(label: String, amount: String, bold: Boolean = false) {
+    val weight = if (bold) FontWeight.SemiBold else FontWeight.Normal
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
+        Spacer(Modifier.width(12.dp))
+        Text(amount, style = MaterialTheme.typography.bodyMedium, fontWeight = weight, maxLines = 1, softWrap = false)
     }
 }

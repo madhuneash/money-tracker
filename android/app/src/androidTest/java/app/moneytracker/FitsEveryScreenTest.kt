@@ -155,7 +155,9 @@ class FitsEveryScreenTest {
             tap(if (has("Budget")) "Budget" else "Budgets"); at("budget")
             compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle(); at("gifts")
             compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle(); at("gifts lower")
-            compose.onAllNodesWithText("Not a gift card").onFirst().performScrollTo().performClick(); see("Not a gift card?"); at("not a gift")
+            compose.onAllNodes(hasScrollAction()).onLast().swipeTo("Not a gift card"); compose.onAllNodesWithText("Not a gift card").onFirst().performClick(); see("Not a gift card?"); at("not a gift")
+            back()
+            compose.onAllNodesWithText("Edit card").onFirst().performClick(); see("What the card is worth"); at("edit gift card")
             back()
             press("Transactions"); at("day")
             for (mode in listOf("Week", "Month", "Year")) { tap(mode); at(mode.lowercase()) }

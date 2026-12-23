@@ -40,6 +40,9 @@ class UiLogicTest {
         assertEquals("no name: the statement wording", "VOUCHERSTORE", morrisons.name)
         val waiting = GiftCards.unlinked(listOf(argos, morrisons), entries)
         assertEquals("only gift card payments wait for a card", listOf("p1", "p2"), waiting.map { it.id })
+        val tally = GiftCards.tally(listOf(argos, morrisons), entries)
+        assertEquals("every payment counts, its card known or not", GiftCards.Tally(2, 4800, 6000, 1000 + 600 + 500), tally)
+        assertEquals(3900L, tally.left)
 
         // The shop's own card is suggested once it has a name; a card bought later cannot pay.
         val renamed = GiftCards.view(listOf(argos, morrisons), listOf(GiftAction("rename", card = "c2", label = "Morrisons card")), entries)

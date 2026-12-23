@@ -27,6 +27,15 @@ object Orders {
         return fits.filter { fit -> fits.none { it !== fit && (it.first == fit.first || it.second.any(fit.second::contains)) } }
     }
 
+    /**
+     * The payment for a [bill] whose gift card line could not be read, as on the laptop (Store.coverByGift): its shop's
+     * only one ([payments]) of those days, smaller by a whole number of pounds. The rest is what gift cards paid.
+     */
+    fun covered(bill: Paid, waiting: List<Paid>, payments: List<Paid>): Paid? =
+        if (waiting.any { it != bill && kotlin.math.abs(ChronoUnit.DAYS.between(it.date, bill.date)) <= 5 }) null
+        else payments.filter { ChronoUnit.DAYS.between(bill.date, it.date) in -1..4 }.singleOrNull()
+            ?.takeIf { it.pence > bill.pence && (it.pence - bill.pence) % 100 == 0L }
+
     /** Whether every line of a bill is among [there]. */
     fun holds(there: List<BillItem>, bill: List<BillItem>): Boolean {
         val left = there.mapTo(mutableListOf()) { it.pence to it.name.lowercase() }

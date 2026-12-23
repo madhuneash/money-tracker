@@ -303,7 +303,7 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {},
                onSaveItems: (List<app.moneytracker.core.BillItem>) -> Unit = {},
                parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n },
-               onGift: (Boolean) -> Unit = {}) {
+               onGift: (Boolean) -> Unit = {}, giftValue: Long? = null, onGiftValue: (Long) -> Unit = {}) {
     var similar by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf(entry.note) }
     TypingSheet(onDismiss = { if (note != entry.note) onNote(note); onDismiss() }) {
@@ -324,10 +324,11 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                 Text(app.moneytracker.core.Orders.long(entry.ordered) + ". Listed on the day the bank took the money.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             entry.gift?.let { g ->
-                Text("${Money.format(g.value)} by gift card + ${Money.format(-entry.pence - g.cost)} ${if (entry.account == app.moneytracker.data.Repository.AWAITING) "awaiting its statement" else "by ${entry.account}"}",
+                Text("Bill of ${Money.format(g.value - entry.pence)}: ${Money.format(g.value)} by gift card" +
+                    (if (g.cost < g.value) " (cost you ${Money.format(g.cost)})" else "") + " + ${Money.format(-entry.pence)} ${if (entry.account == app.moneytracker.data.Repository.AWAITING) "awaiting its statement" else "by ${entry.account}"}",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
-            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence + (entry.gift?.let { it.value - it.cost } ?: 0))
+            ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence + (entry.gift?.value ?: 0))
             // Only this payment: others to the same person or shop stay as they are.
             if (entry.pence < 0 && entry.gift == null && entry.account != app.moneytracker.core.GiftCards.ACCOUNT) {
                 val gift = entry.category == Categories.GIFT_CARDS
@@ -338,6 +339,12 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                     }
                     Spacer(Modifier.width(12.dp))
                     Switch(gift, { onGift(it) }, Modifier.testTag("gift switch"))
+                }
+                if (gift) {
+                    var worth by remember(giftValue) { mutableStateOf(giftValue?.let { app.moneytracker.core.Money.plain(it) }.orEmpty()) }
+                    val face = runCatching { app.moneytracker.core.Money.pence(worth) }.getOrDefault(0)
+                    CardValueField(-entry.pence, worth) { worth = it }
+                    if (face > 0 && face != giftValue) TextLink("Save value", { onGiftValue(face) })
                 }
             }
             Spacer(Modifier.height(18.dp))

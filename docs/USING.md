@@ -198,10 +198,13 @@ can show any product month by month.
    - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
      Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
      waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
-   - **Paid part by gift card, part by bank card or cash:** one payment for the whole bill, showing how much each
-     part paid. The gift card part is taken from the card of exactly that value: the shop's own, or one with no
-     shop's name. If there is none, it comes off the shop's card with enough left, or waits under **Gift cards**
-     for you to choose. Underneath, the two amounts stay separate, because your bank's statement has only its part.
+   - **Paid part by gift card, part by bank card or cash:** one row, at what the bank card or cash paid, noting
+     how much gift cards paid. The gift card part is taken from the card of exactly that value: the shop's own, or one with no
+     shop's name. If there is none, it comes off the shop's card with enough left, or off cards for many
+     shops (one4all, Love2shop): as many as it takes, from that month and, for more than £100, the month before.
+     Otherwise it is only counted in the **Gift cards** total.
+     If the bill's gift card line cannot be read, it is worked out: the shop took one smaller payment in those days, a
+     whole number of pounds short, and later payments on that account are already imported. Spending counts it at what those cards cost you. Underneath, the two amounts stay separate, because your bank's statement has only its part.
    - **Several bills in one PDF:** each is read. Invoices paid together (the same payment reference or order) are
      saved as one bill, because your bank shows one payment. A second copy of a bill is left out.
    - **The bill can't be read, or more than one payment fits:** it waits under **Check**, where you can
@@ -278,9 +281,12 @@ one payment's category to **Gift cards** under Transactions; other payments to t
 are, now and in later imports. **Not a gift card**, on the card, turns it back into a normal payment (undo
 any purchases on it first).
 
+**The total:** at the top, everything your gift cards are worth, less everything paid by gift card, is what is left.
+Bills count there whether or not it is known which card paid them, so choosing a card is optional.
+
 **Bills paid by gift card:** a bill photo that shows it was paid by gift card is added to your payments
-straight away (on the laptop or the phone), at its full value. Under **Gift cards → Paid by gift card:
-choose the card**, pick the card it was paid with (the shop's own card is suggested) and press **Link to
+straight away (on the laptop or the phone), at its full value. To say which card, under **Gift cards → Card not known
+(optional)**, pick the card it was paid with (the shop's own card is suggested) and press **Link to
 card**. It then counts only your share of the card's price, and comes off the card's balance. **Undo** on
 the card puts it back in that list, at its full value. If it was not paid by gift card after all, press
 **Paid by bank card** (it then takes the bank's payment, now or when the statement arrives) or **Paid in cash**.

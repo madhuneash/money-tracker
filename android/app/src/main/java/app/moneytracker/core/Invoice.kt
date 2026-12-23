@@ -36,7 +36,7 @@ object Invoice {
 
     private val GRAND_TOTAL = Regex("\\bgrand total\\b", I)
     private val SUBTOTAL = Regex("\\b(items?(\\(s\\))? )?sub ?-?total\\b", I)
-    private val GIFT = Regex("\\bgift ?(card|certificate|voucher|balance)|\\b(store|account) credit\\b", I)
+    private val GIFT = Regex("\\bgift ?(card|certificate|voucher|balance)|\\b(one4all|love2shop)\\b|\\b(store|account) credit\\b", I)
     /** Money printed on a bill that is not the price of something bought. */
     private val NOT_A_PRICE = Regex("\\b(totals?|sub ?-?total|vat|gst|tax|visa|mastercard|amex|maestro|paypal|card|payments?|paid|ending|refund\\w*|transactions?" +
         "|points|balance|you saved?|rrp|was|import|fees?)\\b", I)
@@ -148,7 +148,8 @@ object Invoice {
         val usePlain = items.isEmpty() || (items.sumOf { it.pence } != total && theirs.isNotEmpty() && theirs.sumOf { it.pence } == total)
         var gift = plain?.takeIf { it.total == total && it.gift < total }?.gift ?: 0
         var tender = plain?.tender ?: ""
-        if (summary.gift > 0) {
+        // Several gift cards, proven by the amount the bank card paid, are more than the largest line.
+        if (summary.gift > 0 && gift <= summary.gift) {
             gift = if (summary.gift < total) summary.gift else 0
             tender = if (gift == 0L) "gift" else if (tender == "gift") "" else tender
         }

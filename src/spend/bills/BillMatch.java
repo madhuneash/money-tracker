@@ -44,23 +44,27 @@ public final class BillMatch {
             long total = (Long) bill.get("total"), gift = gift(bill);
             String awaiting = "";
             if (tender.equals("gift")) store.addGiftPayment(date, shop, total, lines(bill));
-            else awaiting = store.addAwaiting(date, shop, total - gift, lines(bill), tender.equals("cash"));
+            else awaiting = store.addAwaiting(date, shop, total - gift, lines(bill), tender.equals("cash"), gift);
             purchases.drop(id);
             // With other waiting bills it may add up to a payment the bank already has.
             var joined = store.swappedFor(awaiting);
-            Map<String, Object> added = saved(joined.isPresent() ? "Matched, with your other " + shop + " bills, to the " + joined.get() + "." : switch (tender) {
+            long covered = store.coveredByGift(awaiting);
+            Map<String, Object> added = saved(covered > 0 ? "Matched to the " + joined.orElseThrow() + ". The other " + store.money(covered)
+                    + " is counted as paid by gift card." : joined.isPresent() ? "Matched, with your other " + shop + " bills, to the " + joined.get() + "." : switch (tender) {
                 case "cash" -> "Added to your payments as cash.";
                 case "gift" -> "Added to your payments as paid by \"" + Store.GIFT_ACCOUNT
                         + "\". Link it to its card under Gift cards when the card is recorded.";
                 default -> "Added to your payments as \"" + Store.AWAITING
                         + "\". It is matched to the bank's payment when the statement is imported.";
             });
-            added.put("note", added.get("note") + giftPart(date, shop, gift));
+            added.put("note", added.get("note") + giftPart(date, shop, gift, store.swappedId(awaiting)));
             added.put("id", id);
             return added;
         }
-        if ("saved".equals(result.get("status")) && gift(bill) > 0)
-            result.put("note", result.get("note") + giftPart((String) bill.get("date"), (String) bill.get("shop"), gift(bill)));
+        // Read again, a bill whose two parts were not joined before is joined now.
+        Object paid = "already".equals(result.get("status")) && gift(bill) > 0 ? paidWith(bill) : result.remove("payment");
+        if (paid != null && gift(bill) > 0)
+            result.put("note", result.get("note") + giftPart((String) bill.get("date"), (String) bill.get("shop"), gift(bill), (String) paid));
         // A matched bill now lives with its payment; otherwise it is kept on its own.
         if (!"review".equals(result.get("status"))) purchases.drop(id);
         else if (!waiting)
@@ -87,21 +91,24 @@ public final class BillMatch {
      * Records the part of a bill paid by gift card: taken from the card of that value, or that shop's card where
      * one fits, otherwise waiting to be linked to its card. The bill's items stay with the other part, and the
      * two are shown as one payment (Store.giftParts).
+     * [main]: the payment for the rest of the bill, noted as belonging to it, or "".
      * Returns a sentence saying so, or nothing when there is no such part.
      */
-    public String giftPart(String date, String shop, long gift) throws IOException {
+    public String giftPart(String date, String shop, long gift, String main) throws IOException {
         if (gift <= 0) return "";
         String first = shop.toLowerCase(Locale.UK).split("[ '&]")[0];
         String word = first.length() > 2 ? first : shop.toLowerCase(Locale.UK);
         // Already there, from an earlier reading of this bill here or on the phone.
-        if (db.number("SELECT COUNT(*) FROM gift_uses u JOIN spend_lines s ON s.id = u.transaction_id WHERE u.value = ? AND s.date = ? "
-                + "AND instr(lower(u.shop), ?) > 0", gift, date, word) > 0) return "";
-        if (store.unlinkedGiftPayments().stream().anyMatch(p -> p.get("date").equals(date) && p.get("value").equals(gift)
-                && ((String) p.get("shop")).toLowerCase(Locale.UK).contains(word))) return "";
+        String here = store.giftPayment(date, word, gift);
+        if (!here.isEmpty()) {
+            boolean apart = !main.isEmpty() && !store.giftParts().containsKey(main);
+            if (!main.isEmpty()) store.putPart(main, here);
+            return apart ? " The " + store.money(gift) + " paid by gift card is now part of it." : "";
+        }
         String said = " " + store.money(gift) + " of it was paid by gift card";
         // A card of exactly this value is what was used; it is put on that card as it is added.
         if (store.hasExactCard(shop, date, gift)) {
-            store.addGiftPayment(date, shop, gift, List.of());
+            join(main, store.addGiftPayment(date, shop, gift, List.of()));
             return said + ", taken from your card of that value.";
         }
         // Otherwise that shop's oldest card with enough left.
@@ -109,13 +116,34 @@ public final class BillMatch {
                         && ((String) c.get("date")).compareTo(date) <= 0 && (Long) c.get("left") >= gift)
                 .min(Comparator.comparing((Map<String, Object> c) -> (String) c.get("date")));
         if (own.isPresent()) {
-            store.linkGiftPayment(store.addGiftPayment(date, shop, gift, List.of()), (String) own.get().get("id"));
+            String part = store.addGiftPayment(date, shop, gift, List.of());
+            store.linkGiftPayment(part, (String) own.get().get("id"));
+            join(main, part);
             return said + ", taken from the card bought on " + own.get().get("date") + ".";
         }
         Map<String, Object> card = giftCard(date, word, gift, List.of());
-        if ("saved".equals(card.get("status"))) return said + ". " + card.get("note");
-        store.addGiftPayment(date, shop, gift, List.of());
-        return said + ". Choose the card under Gift cards.";
+        if ("saved".equals(card.get("status"))) {
+            join(main, store.giftPayment(date, word, gift));
+            return said + ". " + card.get("note");
+        }
+        // Cards for many shops, as many as it takes, once it is known to be part of a bill.
+        String part = store.addGiftPayment(date, shop, gift, List.of());
+        join(main, part);
+        long cards = store.cardsOf(part);
+        return said + (cards == 0 ? ". It is counted in your gift card total."
+                : ", taken from " + (cards == 1 ? "one of your cards." : cards + " of your cards."));
+    }
+
+    private void join(String main, String part) throws IOException {
+        if (!main.isEmpty() && !part.isEmpty()) store.putPart(main, part);
+    }
+
+    /** The payment that has this bill already. */
+    private Object paidWith(Map<String, Object> bill) {
+        String date = (String) bill.get("date"), word = Store.shopWord((String) bill.get("shop"));
+        return db.value("SELECT s.id FROM spend_lines s WHERE s.pence = ? AND s.account <> ? AND julianday(s.date) - julianday(?) BETWEEN -1 AND 4 "
+                + "AND instr(" + Store.shopText("s.description") + ", ?) > 0 AND EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = s.id) "
+                + "ORDER BY abs(julianday(s.date) - julianday(?))", gift(bill) - (Long) bill.get("total"), Store.GIFT_ACCOUNT, date, word, date);
     }
 
     /** Returns "status" (saved, already or review) and "note", a sentence saying what happened. */
@@ -167,7 +195,7 @@ public final class BillMatch {
             return Store.map("status", "already", "note", "This bill is already saved.");
 
         if (store.joinedWith(word, date, lines).isPresent())
-            return Store.map("status", "already", "note", "This bill is already saved, with others paid together.");
+            return Store.map("status", "already", "note", "This bill is already saved.");
 
         if (!tender.equals("gift")) {
             List<Map<String, Object>> paid = db.rows("SELECT s.id, s.date, s.description, s.account, "
@@ -185,10 +213,12 @@ public final class BillMatch {
             if (!paid.isEmpty()) {
                 var p = paid.get(0);
                 store.attachBill((String) p.get("id"), lines, date);
-                return saved("Matched to the " + p.get("account") + " payment on " + p.get("date") + "."
+                Map<String, Object> matched = saved("Matched to the " + p.get("account") + " payment on " + p.get("date") + "."
                         + (date.equals(p.get("date")) ? "" : " It is listed on that date, marked as ordered on " + date + ".")
                         + (addsUp ? "" : " Check the items: they add up to " + store.money(sum) + ", not "
                         + store.money(total) + "."));
+                matched.put("payment", p.get("id"));
+                return matched;
             }
             // A second copy of a bill already linked would count its items twice.
             if (db.number("SELECT COUNT(*) FROM spend_lines s WHERE s.pence = ? AND instr(" + Store.shopText("s.description") + ", ?) > 0 "

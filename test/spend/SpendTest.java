@@ -538,7 +538,7 @@ public final class SpendTest {
                 () -> points.useGiftCard(voucherId, "2026-06-11", "TV", 999999, "Shopping"),
                 () -> points.useGiftCard(voucherId, "2026-04-01", "Early", 100, "Shopping"),
                 () -> points.useGiftCard(voucherId, "2026-06-11", "Odd", 100, "Income"),
-                () -> points.setGiftCard(voucherId, 20000, ""),
+                () -> points.setGiftCard(voucherId, 4999, ""), // less than was already bought with it
                 () -> points.setCategory(voucherId, "Shopping", "")}) {
             message = "";
             try {
@@ -1876,6 +1876,7 @@ public final class SpendTest {
         eq(List.of("Shopping", "Shopping"), halves.linesForPhone().stream().map(l -> l.get("category")).toList(), "with one category");
         joinedGiftCards();
         ordersAndDates();
+        severalGiftCards();
         // Waiting without a date: the payment you choose takes the items, and the gift card part follows.
         halves.add("HSBC debit", Csv.parse("20/10/2026,BOOTS,-7.00\n", false));
         halves.saveBill(Store.map("shop", "Boots", "date", "", "total", 1250L, "tender", "card", "gift", 550L, "items",
@@ -1935,6 +1936,103 @@ public final class SpendTest {
                 List.of(Store.map("transaction_id", main, "name", "Lamp", "quantity", 1L, "pence", 4000L, "saved", 0L)));
         eq("a".repeat(24), synced.giftParts().get(main).get("id"), "an earlier split bill is one payment");
         eq("[Amazon card 2026-09-02]", used.apply(synced), "on its card");
+    }
+
+    /** The gift card part of a bill may take several cards: this month's, then for more than one card's worth last month's. */
+    private static void severalGiftCards() throws Exception {
+        Path file = Files.createTempDirectory("spend-cards").resolve("spend.db");
+        // Cards worth 100.00 bought for 80.00: two in October, three in November (one after the bill), one in September.
+        String csv = "03/09/2026,FRIEND A,-80.00\n04/10/2026,FRIEND B,-80.00\n20/10/2026,FRIEND C,-80.00\n05/11/2026,FRIEND D,-80.00\n"
+                + "10/11/2026,FRIEND E,-80.00\n28/11/2026,FRIEND F,-80.00\n21/11/2026,GADGETSHOP ONLINE,-4.50\n";
+        java.util.function.Function<Path, Store> made = f -> {
+            try {
+                Store s = new Store(f);
+                s.add("HSBC debit", Csv.parse(csv, false));
+                for (var l : s.linesForPhone()) if (((String) l.get("description")).startsWith("FRIEND")) {
+                    s.setCategory((String) l.get("id"), "Gift cards", "");
+                    s.setGiftCard((String) l.get("id"), 10000, "one4all");
+                }
+                return s;
+            } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        };
+        // The items are misread, so their sum says nothing about the two parts.
+        java.util.function.Function<Long, Map<String, Object>> bill = gift -> new java.util.HashMap<>(Store.map("shop", "Gadgetshop", "date", "2026-11-20",
+                "total", gift + 450, "tender", "", "gift", gift, "items", List.of(Store.map("name", "Monitor", "quantity", 1, "pence", 450L))));
+        java.util.function.Function<Store, String> used = s -> s.giftCards().stream().filter(c -> (Long) c.get("used") > 0)
+                .map(c -> ((String) c.get("date")).substring(5) + "=" + c.get("used")).sorted().toList().toString();
+        for (Object[] c : new Object[][] {
+                {30000L, "[10-04=10000, 11-05=10000, 11-10=10000]", 24000L, "this month's two, then last month's"},
+                {35000L, "[10-04=10000, 10-20=5000, 11-05=10000, 11-10=10000]", 28000L, "part of the last one"},
+                {6000L, "[11-05=6000]", 4800L, "one card is enough"},
+                {45000L, "[]", 45000L, "more than those two months' cards hold: you choose"}}) {
+            Store s = made.apply(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+            var r = s.saveBill(bill.apply((Long) c[0]));
+            eq("saved", r.get("status"), "matched to the 4.50");
+            eq(c[1], used.apply(s), (String) c[3]);
+            var part = s.giftParts().values().iterator().next();
+            eq(c[0] + " " + c[2], part.get("value") + " " + part.get("cost"), "one payment, at what the cards cost");
+            eq(1, s.giftParts().size(), "joined though the items are misread");
+        }
+        Store s = made.apply(file);
+        s.saveBill(bill.apply(30000L));
+        String part = (String) s.giftParts().values().iterator().next().get("id");
+        eq("3 × one4all", s.giftParts().values().iterator().next().get("card"), "says which cards");
+        eq(1L, s.linesForPhone().stream().filter(l -> Store.GIFT_ACCOUNT.equals(l.get("account"))).count(), "one gift card payment");
+        eq(-450L, s.linesForPhone().stream().filter(l -> ((String) l.get("description")).startsWith("GADGETSHOP O")).findFirst().orElseThrow().get("pence"), "the bank card's is only what it paid");
+        eq("already", s.saveBill(bill.apply(30000L)).get("status"), "read again");
+        eq("[10-04=10000, 11-05=10000, 11-10=10000]", used.apply(s), "and not taken twice");
+        String main = s.giftParts().keySet().iterator().next();
+        eq(part, s.ordersForPhone().stream().filter(o -> main.equals(o.get("transaction_id"))).findFirst().orElseThrow().get("part"), "the phone is told");
+        // Worth 200.00, not 100.00: the same 100.00 of it then cost half as much, and the payment with it.
+        String first = (String) s.giftCards().stream().filter(c -> "2026-10-04".equals(c.get("date"))).findFirst().orElseThrow().get("id");
+        eq(List.of(), s.applyGiftActions(List.of(Store.map("kind", "value", "card", first, "label", "20000"))), "its worth set on the phone");
+        eq(20000L, s.giftParts().values().iterator().next().get("cost"), "80 + 80 + 40");
+        eq("one4all", s.giftCards().stream().filter(c -> first.equals(c.get("id"))).findFirst().orElseThrow().get("label"), "its name is kept");
+        eq(1, s.applyGiftActions(List.of(Store.map("kind", "value", "card", first, "label", "9999"))).size(), "not less than was spent with it");
+        s.setGiftCard(first, 10000, "one4all");
+        eq(24000L, s.giftParts().values().iterator().next().get("cost"), "and back");
+        s.undoGiftUse(part);
+        eq("[]", used.apply(s), "undone from every card");
+        eq(-30000L, s.linesForPhone().stream().filter(l -> part.equals(l.get("id"))).findFirst().orElseThrow().get("pence"), "back at its full value");
+        // Sent by the phone, which joined them: this laptop finds the cards.
+        Store synced = made.apply(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+        String shop = (String) synced.linesForPhone().stream().filter(l -> ((String) l.get("description")).startsWith("GADGET")).findFirst().orElseThrow().get("id");
+        synced.mergeOrders(List.of(Store.map("transaction_id", shop, "dates", "", "bills", 1L, "part", "b".repeat(24), "changed", "2026-12-01T00:00:00Z")));
+        synced.syncWithPhone(List.of(Store.map("id", "b".repeat(24), "date", "2026-11-20", "account", Store.GIFT_ACCOUNT, "description", "Gadgetshop",
+                "pence", -30000L, "category", "Uncategorised", "manual", false, "source", "manual")), Map.of(), Map.of(), List.of(), List.of());
+        eq("[10-04=10000, 11-05=10000, 11-10=10000]", used.apply(synced), "found at the sync");
+        // The gift card line was not read at all: 130.00 short of the shop's only payment, the statements being in.
+        Map<String, Object> unread = new java.util.HashMap<>(Store.map("shop", "Gadgetshop", "date", "2026-11-20", "total", 13450L, "tender", "", "gift", 0L,
+                "items", List.of(Store.map("name", "Monitor", "quantity", 1, "pence", 13450L))));
+        Store short1 = made.apply(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+        var found = short1.saveBill(unread);
+        eq(true, ((String) found.get("note")).contains("£130.00 is counted as paid by gift card"), "says so: " + found.get("note"));
+        eq(13000L, short1.giftParts().values().iterator().next().get("value"), "the rest is the gift cards'");
+        eq("[11-05=10000, 11-10=3000]", used.apply(short1), "and comes off them");
+        eq(0L, short1.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).count(), "nothing left waiting");
+        long lines = short1.linesForPhone().size();
+        eq("already", short1.saveBill(unread).get("status"), "read again, still once");
+        eq(lines, (long) short1.linesForPhone().size(), "and nothing added");
+        eq(true, ((List<?>) short1.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(), List.of()).get("items")).stream()
+                .map(i -> ((Map<?, ?>) i).get("transaction_id")).toList().equals(List.copyOf(short1.giftParts().keySet())), "the bank's payment has the items");
+        unread.put("total", 13475L);
+        unread.put("items", List.of(Store.map("name", "Monitor", "quantity", 1, "pence", 13475L)));
+        Store odd = made.apply(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+        odd.saveBill(unread);
+        eq(0, odd.giftParts().size(), "not a whole number of pounds: another purchase, left waiting");
+        // A database from before payments could take several cards.
+        Path old = Files.createTempDirectory("spend-cards").resolve("spend.db");
+        Store before = made.apply(old);
+        before.saveBill(bill.apply(6000L));
+        String cards = Json.write(before.giftCards());
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + old); var st = c.createStatement()) {
+            st.execute("CREATE TABLE g (transaction_id TEXT PRIMARY KEY, card_id TEXT NOT NULL, value INTEGER NOT NULL, shop TEXT NOT NULL)");
+            st.execute("INSERT INTO g SELECT transaction_id, card_id, value, shop FROM gift_uses");
+            st.execute("DROP TABLE gift_uses");
+            st.execute("ALTER TABLE g RENAME TO gift_uses");
+        }
+        eq(cards, Json.write(new Store(old).giftCards()), "upgraded with every purchase and cost kept");
+        eq(cards, Json.write(new Store(old).giftCards()), "only once");
     }
 
     /** Bills keep their order date, and several charged as one go to that payment. */

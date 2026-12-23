@@ -491,9 +491,9 @@
           <p id="giftStatus" class="over" role="status"></p>
         </section>
         <section id="giftUnlinkedBox" hidden>
-          <h2>Paid by gift card: choose the card</h2>
-          <p class="hint">Bills paid with a gift card are added to your payments at their full value. Choose the card
-            each was paid with, and it counts only what that part of the card cost you.</p>
+          <h2>Card not known (optional)</h2>
+          <p class="hint">These bills are already in the totals above. Choose the card each was paid with if
+            you want to, and it counts only what that part of the card cost you.</p>
           <table id="giftUnlinked"></table>
         </section>
         <section>
@@ -1322,9 +1322,12 @@ function renderGifts(d) {
   cards = d.giftCards;
   renderStores(d.giftCards);
   const total = key => d.giftCards.reduce((sum, c) => sum + c[key], 0);
+  // All cards against everything paid with them, whether or not it is known which card paid it.
+  const spent = total('used') + d.giftUnlinked.reduce((sum, p) => sum + p.value, 0), left = total('face') - spent;
   $('giftTotals').replaceChildren(
-    kpi('🎁', 'Balance left', money(total('left')), d.giftCards.filter(c => c.left > 0).length + ' cards with money on them', 'var(--amber)'),
-    kpi('🛍', 'Used', money(total('used')), 'card value spent', 'var(--blue)'),
+    kpi('🎁', 'Gift cards bought', money(total('face')), d.giftCards.length + ' cards, which cost you ' + money(total('paid')), 'var(--amber)'),
+    kpi('🛍', 'Paid by gift card', money(spent), 'every bill paid with one', 'var(--blue)'),
+    kpi('💳', left < 0 ? 'Spent beyond the cards here' : 'Left on your cards', money(Math.abs(left)), left < 0 ? 'a card is missing, or a value is wrong' : 'bought less paid', 'var(--blue)'),
     kpi('％', 'Saved', money(total('saved')), 'discount on what you have used', 'var(--green)'));
 
   const categories = d.spendCategories.map(c => c.name);
@@ -1333,13 +1336,13 @@ function renderGifts(d) {
     box.style.marginTop = '10px';
     box.open = c.left > 0 && d.giftCards.length <= 3;
     box.append(el('summary', `${c.label || c.description} · bought ${c.date} · ${money(c.left)} left of ${money(c.face)}`
-      + (c.assumed ? ' (value assumed)' : '')));
+      + (c.assumed ? ' (value is a guess)' : '')));
 
     const details = el('div', undefined, 'row');
     const face = field('number', 'Value on card ' + sym(), (c.face / 100).toFixed(2)), label = field('text', 'Name, e.g. Argos card', c.label);
     const keep = el('button', 'Save card');
     keep.onclick = () => gift('/api/giftcard', { id: c.id, face: Math.round(face.value * 100), label: label.value });
-    details.append(el('span', (c.points ? 'WOW points' : 'Paid ' + money(c.paid)) + ' · value'), face, label, keep);
+    details.append(el('span', (c.points ? 'WOW points' : 'You paid ' + money(c.paid)) + ' · it is worth'), face, label, keep);
     if (c.points && !c.uses.length) {
       const remove = el('button', 'Remove card');
       remove.onclick = () => gift('/api/giftcard/points/delete', { id: c.id });
@@ -1875,14 +1878,13 @@ function renderUnmatched(bills) {
   }));
 }
 
-// A bill paid part by gift card is one payment: its gift card part goes into the row of the other part.
+// A bill paid part by gift card is one row, at what the bank took; its gift card part is noted on it.
 function joinParts(d) {
   const byId = new Map(d.transactions.map(t => [t.id, t])), gone = new Set();
   for (const [id, part] of Object.entries(d.giftParts || {})) {
     const main = byId.get(id);
     if (!main || !byId.has(part.id)) continue;
-    main.gift = { ...part, rest: main.pence };
-    main.pence -= part.cost;
+    main.gift = part;
     gone.add(part.id);
   }
   d.transactions = d.transactions.filter(t => !gone.has(t.id));
@@ -2105,7 +2107,7 @@ function renderTransactions() {
     && ofKind(t)
     && (!words || (t.description + ' ' + t.account + ' ' + t.category + (t.gift ? ' gift card' : '')
       + t.ordered.map(o => ' ' + o + ' ' + longDay(o) + ' ' + shortDay(o)).join('')).toLowerCase().includes(words)));
-  const out = list.filter(t => t.pence < 0).reduce((s, t) => s - t.pence, 0), into = list.filter(t => t.pence > 0).reduce((s, t) => s + t.pence, 0);
+  const out = list.filter(t => t.pence < 0).reduce((s, t) => s - t.pence + (t.gift ? t.gift.cost : 0), 0), into = list.filter(t => t.pence > 0).reduce((s, t) => s + t.pence, 0);
   $('txnSummary').textContent = `${list.length} of ${d.transactions.length} payments · ${money(out)} out · ${money(into)} in`;
   $('transactions').replaceChildren();
   if (list.length) {
@@ -2147,8 +2149,8 @@ function renderTransactions() {
     const how = t.manual ? 'set by you' : t.matched ? 'matched transfer' : 'predicted';
     what.append(el('div', t.date + ' · ' + t.account + ' · ' + how, 'muted'));
     if (t.ordered.length) what.append(el('div', 'Ordered ' + t.ordered.map(longDay).join(' and '), 'muted'));
-    if (t.gift) what.append(el('div', money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
-      + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement' : ' by ' + t.account), 'muted'));
+    if (t.gift) what.append(el('div', 'Bill of ' + money(t.gift.value - t.pence) + ': ' + money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
+      + ' + ' + money(-t.pence) + (t.account === 'Awaiting statement' ? ' awaiting its statement' : ' by ' + t.account), 'muted'));
     const tick = el('input');
     tick.type = 'checkbox';
     tick.setAttribute('aria-label', 'Pick ' + t.description + ', ' + t.date);
