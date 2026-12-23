@@ -945,6 +945,9 @@ public final class SpendTest {
                 {"Date 2026-02-04", "2026-02-04"},
                 {"Delivered 6 Feb 2026|Order date: 04/02/2026", "2026-02-04"},
                 {"Ordered 24 Dec", "2025-12-24"},
+                {"Order date Wed 2 Dec", "2026-12-02"},
+                {"Order date Tue 2 Dec", "2025-12-02"},
+                {"Ordered Thursday, 29 Feb", "2024-02-29"},
                 {"Delivered on Fri 6 Feb", ""},
                 {"Return by 7 Mar 2026", ""},
                 {"12 Market Street|5 Mayfair Road", ""},
@@ -1878,6 +1881,7 @@ public final class SpendTest {
         eq(List.of("Shopping", "Shopping"), halves.linesForPhone().stream().map(l -> l.get("category")).toList(), "with one category");
         joinedGiftCards();
         ordersAndDates();
+        correctedBill();
         severalGiftCards();
         // Waiting without a date: the payment you choose takes the items, and the gift card part follows.
         halves.add("HSBC debit", Csv.parse("20/10/2026,BOOTS,-7.00\n", false));
@@ -2066,6 +2070,56 @@ public final class SpendTest {
     }
 
     /** Bills keep their order date, and several charged as one go to that payment. */
+    /** The year was read wrongly, and the "Visa" that paid the rest was a gift card as well. */
+    private static void correctedBill() throws Exception {
+        Store s = new Store(Files.createTempDirectory("spend-dates").resolve("spend.db"));
+        s.add("Monzo", Csv.parse("02/11/2026,TESCO STORES,-5.00\n03/11/2026,GADGETSHOP,-7.00\n", false));
+        java.util.function.Function<String, Map<String, Object>> bill = date -> new HashMap<>(Store.map("shop", "Gadgetshop", "date", date, "total", 30000L, "tender", "",
+                "gift", 25000L, "items", List.of(Store.map("name", "Monitor", "quantity", 1, "pence", 30000L))));
+        s.saveBill(bill.apply("2026-11-20"));
+        java.util.function.Function<String, Map<String, Object>> of = account -> s.linesForPhone().stream().filter(l -> account.equals(l.get("account"))).findFirst().orElseThrow();
+        String main = (String) of.apply(Store.AWAITING).get("id"), part = (String) of.apply(Store.GIFT_ACCOUNT).get("id");
+        s.setDate(main, "2025-11-20");
+        eq("2025-11-20 and 2025-11-20", of.apply(Store.AWAITING).get("date") + " and " + of.apply(Store.GIFT_ACCOUNT).get("date"), "both parts are moved");
+        eq(1L, ((List<?>) s.summary("2025-11").get("items")).stream().count(), "with what was bought");
+        s.paidByGiftCard(main);
+        eq(0L, s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).count(), "nothing waits for a statement");
+        eq(part, s.giftParts().get(main).get("id"), "still one payment");
+        eq(1, s.giftParts().size(), "and not each other's");
+        eq(30000L, s.unlinkedGiftPayments().stream().mapToLong(p -> (Long) p.get("value")).sum(), "all of it counts as paid by gift card");
+        int lines = s.linesForPhone().size();
+        s.saveBill(bill.apply("2025-11-20"));
+        s.saveBill(bill.apply("2026-11-20"));
+        eq(lines, s.linesForPhone().size(), "read again, with either date: still once");
+        eq(1, s.giftParts().size(), "and one payment");
+        // An older phone copy does not bring the old date or card back; a newer change on the phone wins.
+        s.mergeDates(List.of(Store.map("transaction_id", main, "date", "2024-01-01", "changed", "2026-01-01T00:00:00Z")));
+        s.syncWithPhone(List.of(Store.map("id", main, "date", "2026-11-20", "account", Store.AWAITING, "description", "Gadgetshop", "pence", -5000L,
+                "category", "Shopping", "manual", false, "source", "manual")), Map.of(), Map.of(), List.of(), List.of());
+        Map<String, Object> now = s.linesForPhone().stream().filter(l -> main.equals(l.get("id"))).findFirst().orElseThrow();
+        eq("2025-11-20 Gift card", now.get("date") + " " + now.get("account"), "kept");
+        eq("Gift card", s.giftMoved().get(main), "told to the phone");
+        s.mergeDates(List.of(Store.map("transaction_id", main, "date", "2025-11-19", "changed", "2099-01-01T00:00:00Z")));
+        eq("2025-11-19", s.datesForPhone().stream().filter(d -> main.equals(d.get("transaction_id"))).findFirst().orElseThrow().get("date"), "the phone's newer date");
+        eq(List.of(), s.applyGiftActions(List.of(Store.map("kind", "paid", "payment", main, "label", "Awaiting statement"))), "undone on the phone");
+        eq(main, of.apply(Store.AWAITING).get("id"), "waits again");
+        eq(List.of(), s.applyGiftActions(List.of(Store.map("kind", "paid", "payment", main, "label", "Gift card"))), "and said again on the phone");
+        eq("Gift card", s.giftMoved().get(main), "a gift card");
+        // The bank's own payments keep the bank's date and account.
+        String tesco = (String) s.linesForPhone().stream().filter(l -> ((String) l.get("description")).startsWith("TESCO")).findFirst().orElseThrow().get("id");
+        for (java.util.concurrent.Callable<Object> t : List.<java.util.concurrent.Callable<Object>>of(() -> s.setDate(tesco, "2026-11-01"), () -> { s.paidByGiftCard(tesco); return null; }, () -> s.setDate(main, "2999-01-01")))
+            try { t.call(); eq("refused", "done", "refused"); } catch (IllegalArgumentException refused) { eq(false, refused.getMessage().isEmpty(), "says why"); }
+        s.setItems(tesco, List.of(new Receipts.Line(LocalDate.now(), "", "Milk", 1, 500, "", 0)), false);
+        s.setDate(tesco, "2026-11-01");
+        eq("[2026-11-01]", ((Map<?, ?>) s.summary("2026-11").get("orders")).get(tesco).toString(), "its order date can be corrected");
+        eq("2026-11-02", s.linesForPhone().stream().filter(l -> tesco.equals(l.get("id"))).findFirst().orElseThrow().get("date"), "the bank's date stays");
+        // Moved to the days of the bank's payment, a waiting bill finds it.
+        s.saveBill(new HashMap<>(Store.map("shop", "Gadgetshop", "date", "2026-08-03", "total", 700L, "tender", "card", "gift", 0L,
+                "items", List.of(Store.map("name", "Cable", "quantity", 1, "pence", 700L)))));
+        s.setDate((String) of.apply(Store.AWAITING).get("id"), "2026-11-03");
+        eq(0L, s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).count(), "matched once its date is right");
+    }
+
     private static void ordersAndDates() throws Exception {
         java.util.function.BiFunction<String, Long, Map<String, Object>> bill = (date, pence) -> new java.util.HashMap<>(Store.map(
                 "shop", "Amazon", "date", date, "total", pence, "tender", "", "items", List.of(Store.map("name", "Thing " + pence, "quantity", 1, "pence", pence))));

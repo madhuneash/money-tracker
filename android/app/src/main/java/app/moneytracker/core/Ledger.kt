@@ -23,7 +23,9 @@ data class Entry(
     /** The days its bills were ordered, where that is not the bank's date. */
     val ordered: List<LocalDate> = emptyList(),
 ) {
-    val paidWith: String get() = if (gift == null) account else "$account + ${Money.format(gift.value)} by gift card"
+    val paidWith: String get() = if (gift == null || account == GiftCards.ACCOUNT) account else "$account + ${Money.format(gift.value)} by gift card"
+    /** No bank statement gave it its date, so that may be corrected: it is from a bill, or typed in here. */
+    val ownDate: Boolean get() = pence <= 0 && (typedIn || account in listOf("Awaiting statement", GiftCards.ACCOUNT, "Cash"))
     /** What the bank took of it. */
     val paid: Long get() = pence + (gift?.value ?: 0)
 }

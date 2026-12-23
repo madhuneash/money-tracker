@@ -53,6 +53,7 @@ public class WebTest {
         try (Cdp page = Cdp.open(dir.resolve("profile"))) {
             run(t, page, base);
             orderDates(t, page, base, store);
+            correctedBill(t, page, base, store);
         } catch (Exception e) {
             e.printStackTrace();
             t.eq("no exception", e.toString(), "suite ran to the end");
@@ -85,6 +86,29 @@ public class WebTest {
         if (System.getProperty("dialog.picture") != null)
             Files.write(java.nio.file.Path.of(System.getProperty("dialog.picture") + ".paid.png"),
                     java.util.Base64.getDecoder().decode((String) page.call("Page.captureScreenshot", java.util.Map.of("format", "png")).get("data")));
+    }
+
+    /** A bill whose year was read wrongly and whose "Visa" was a gift card: both put right on its row. */
+    static void correctedBill(TestKit t, Cdp page, String base, Store store) throws Exception {
+        store.saveBill(new java.util.HashMap<>(Store.map("shop", "Gadgetshop", "date", "2026-11-20", "total", 30000L, "tender", "", "gift", 25000L, "items",
+                List.of(Store.map("name", "Monitor", "quantity", 1, "pence", 30000L)))));
+        page.go(base);
+        page.waitFor("[...$('month').options].some(o => o.value === '2026-11')");
+        page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click(); $('month').value = '2026-11'; $('month').onchange()");
+        page.waitFor("$('transactions').innerText.includes('Gadgetshop')");
+        String row = "[...$('transactions').rows].find(r => r.innerText.includes('Gadgetshop'))";
+        t.yes(page.eval(row + ".innerText").toString().contains("£50.00 awaiting its statement"), "part by gift card");
+        page.eval("[..." + row + ".querySelectorAll('button')].find(b => b.textContent === 'The £50.00 was a gift card too').click()");
+        page.waitFor("$('transactions').innerText.includes('£50.00 by another gift card')");
+        t.yes(page.eval(row + ".innerText").toString().contains("£300.00"), "still one payment at its full value");
+        page.eval("[..." + row + ".querySelectorAll('button')].find(b => b.textContent === 'Change date').click(); " + row + ".querySelector('input[type=date]').value = '2025-11-20'");
+        if (System.getProperty("dialog.picture") != null)
+            Files.write(java.nio.file.Path.of(System.getProperty("dialog.picture") + ".date.png"),
+                    java.util.Base64.getDecoder().decode((String) page.call("Page.captureScreenshot", java.util.Map.of("format", "png")).get("data")));
+        page.eval("[..." + row + ".querySelectorAll('button')].find(b => b.textContent === 'Save date').click()");
+        page.waitFor("[...$('month').options].some(o => o.value === '2025-11') && !$('transactions').innerText.includes('Gadgetshop')");
+        page.eval("$('month').value = '2025-11'; $('month').onchange()");
+        page.waitFor("$('transactions').innerText.includes('Gadgetshop') && $('transactions').innerText.includes('2025-11-20')");
     }
 
     static final List<String> TABS = List.of("overview", "spending", "transactions", "groceries", "gifts", "goals",

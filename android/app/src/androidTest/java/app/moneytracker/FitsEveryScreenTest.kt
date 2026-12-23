@@ -177,6 +177,9 @@ class FitsEveryScreenTest {
             }
             compose.waitForIdle()
             at("joined row"); compose.onAllNodesWithText("Bookshop").onFirst().performScrollTo().performClick(); see("by gift card +"); at("joined payment")
+            compose.onNodeWithTag("paid by gift switch").performScrollTo(); at("paid by gift")
+            compose.onNodeWithText("Change date").performScrollTo().performClick(); see("Cancel"); Thread.sleep(400); at("change date")
+            compose.onNodeWithText("Cancel").performClick(); compose.waitForIdle()
             back()
             press("Add a payment"); see("Amount debited"); at("add")
             for (k in "1234567.89") compose.onAllNodesWithText(k.toString()).onLast().performClick()

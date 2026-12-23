@@ -2,6 +2,7 @@ package spend.bills;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -33,6 +34,8 @@ public final class BillDate {
             "(?i)\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|estimated)\\b");
     private static final Pattern NOT_BOUGHT = Pattern.compile("(?i)\\b(returns?|returned|refund\\w*|expir\\w*|valid"
             + "|until|due|before|by|warranty|guarantee\\w*|since)\\b");
+    /** The day of the week just before a date, as in "Tue 2 Dec". */
+    private static final Pattern WEEKDAY = Pattern.compile("(?i)\\b(mon|tue|wed|thu|fri|sat|sun)[a-z]{0,6}[\\s,.]*$");
     private static final String MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec";
 
     /** A year of 0 means none was printed. */
@@ -58,7 +61,7 @@ public final class BillDate {
                 boolean bought = !delivered && BOUGHT.matcher(label).find(), dated = !delivered && DATED.matcher(label).find();
                 if (f.year() == 0 && !bought && !dated) continue;
                 int rank = delivered ? 5 : (bought ? 0 : dated ? 2 : 4) + (f.year() > 0 || !(bought || dated) ? 0 : 1);
-                LocalDate day = day(f, today);
+                LocalDate day = day(f, today, weekday(row.substring(0, f.at())));
                 if (day != null && rank < bestRank) {
                     best = day;
                     bestRank = rank;
@@ -96,13 +99,27 @@ public final class BillDate {
         return MONTHS.indexOf(name.toLowerCase(Locale.UK).substring(0, 3)) / 3 + 1;
     }
 
-    /** Reference numbers can look like dates, so only believable ones count. With no year, it is the last such day. */
-    private static LocalDate day(Found f, LocalDate today) {
+    /** 1 for Monday to 7 for Sunday, or 0 when none is printed. */
+    private static int weekday(String before) {
+        Matcher m = WEEKDAY.matcher(before);
+        return m.find() ? "montuewedthufrisatsun".indexOf(m.group(1).toLowerCase(Locale.UK)) / 3 + 1 : 0;
+    }
+
+    /**
+     * Reference numbers can look like dates, so only believable ones count. With no year, it is the last such day, or
+     * the last that fell on the [weekday] printed with it: "Tue 2 Dec" was in 2025, not 2026.
+     */
+    private static LocalDate day(Found f, LocalDate today, int weekday) {
         LocalDate last = today.plusDays(1);
         try {
             if (f.year() > 0) {
                 LocalDate day = LocalDate.of(f.year(), f.month(), f.day());
                 return day.getYear() >= 2015 && !day.isAfter(last) ? day : null;
+            }
+            if (weekday > 0) for (int year = last.getYear(); year > last.getYear() - 6; year--) {
+                if (!YearMonth.of(year, f.month()).isValidDay(f.day())) continue;
+                LocalDate day = LocalDate.of(year, f.month(), f.day());
+                if (!day.isAfter(last) && day.getDayOfWeek().getValue() == weekday) return day;
             }
             LocalDate day = LocalDate.of(last.getYear(), f.month(), f.day());
             return day.isAfter(last) ? LocalDate.of(last.getYear() - 1, f.month(), f.day()) : day;

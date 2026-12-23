@@ -182,6 +182,7 @@ class DataOnDeviceTest {
             net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null, null)
         old.execSQL("ALTER TABLE bills DROP COLUMN gift")
         old.execSQL("DROP TABLE bill_orders")
+        old.execSQL("DROP TABLE payment_dates")
         old.version = 6
         old.close()
         val after = open()
@@ -406,6 +407,52 @@ class DataOnDeviceTest {
         assertEquals("nor after the sync", 2, r.entries().size)
         r.unlinkGiftPayment(part.id)
         assertEquals("unlinked from all three", -30000L, r.entries().single { it.id == part.id }.pence)
+    }
+
+    /** The year was read wrongly, and the "Visa" that paid the rest was a gift card as well. */
+    @Test fun correctedBill() {
+        val r = open()
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n02/11/2026,TESCO STORES,-5.00\n03/11/2026,GADGETSHOP,-7.00"), "statement")
+        fun bill(date: String) = BillDraft("Gadgetshop", date, 30000, "", listOf(BillItem("Monitor", 1, 30000)), 25000)
+        r.saveBill(bill("2026-11-20"))
+        val main = r.entries().single { it.account == Repository.AWAITING }
+        val part = r.giftParts().getValue(main.id)
+        r.setDate(main.id, LocalDate.of(2025, 11, 20))
+        fun both() = r.entries().filter { it.id == main.id || it.id == part.id }
+        assertEquals("both parts are moved", setOf("2025-11-20"), both().map { it.date.toString() }.toSet())
+        r.paidByGiftCard(main.id)
+        fun row() = GiftCards.join(r.entries(), r.giftParts()).single { it.description == "Gadgetshop" }
+        assertEquals("one payment, all by gift card", "Gift card -30000 25000", "${row().paidWith} ${row().pence} ${row().gift?.value}")
+        assertEquals(30000L, GiftCards.unlinked(r.giftCards(), r.entries()).sumOf { -it.pence })
+        val count = r.entries().size
+        r.saveBill(bill("2025-11-20")); r.saveBill(bill("2026-11-20"))
+        assertEquals("read again, with either date: still once", count, r.entries().size)
+        // The laptop is told both, and an old date from it does not win.
+        val sent = r.syncPayload()
+        assertEquals(2, sent.getJSONArray("dates").length())
+        assertEquals("Gift card", sent.getJSONArray("giftActions").getJSONObject(0).getString("label"))
+        fun date(day: String, changed: String) = org.json.JSONObject().put("transactions", org.json.JSONArray()).put("dates", org.json.JSONArray()
+            .put(org.json.JSONObject().put("transaction_id", main.id).put("date", day).put("changed", changed)))
+        r.mergeFromLaptop(date("2024-01-01", "2026-01-01T00:00:00Z"))
+        assertEquals("2025-11-20", row().date.toString())
+        r.mergeFromLaptop(date("2025-11-19", "2099-01-01T00:00:00Z"))
+        assertEquals("2025-11-19", row().date.toString())
+        r.notByGiftCard(main.id, cash = false)
+        assertEquals(Repository.AWAITING, r.entries().single { it.id == main.id }.account)
+        // Said on the laptop instead.
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftMoved", org.json.JSONObject().put(main.id, "Gift card")))
+        assertEquals("Gift card", row().paidWith)
+        // The bank's own payment keeps its date and account.
+        val tesco = r.entries().single { it.description.startsWith("TESCO") }
+        assertThrows(IllegalArgumentException::class.java) { r.setDate(tesco.id, LocalDate.of(2026, 11, 1)) }
+        assertThrows(IllegalArgumentException::class.java) { r.paidByGiftCard(tesco.id) }
+        r.setItems(tesco.id, listOf(BillItem("Milk", 1, 500)))
+        r.setDate(tesco.id, LocalDate.of(2026, 11, 1))
+        assertEquals("2026-11-02 [2026-11-01]", r.entries().single { it.id == tesco.id }.let { "${it.date} ${it.ordered}" })
+        // Moved to the days of the bank's payment, a waiting bill finds it.
+        r.saveBill(BillDraft("Gadgetshop", "2026-08-03", 700, "card", listOf(BillItem("Cable", 1, 700))))
+        r.setDate(r.entries().single { it.account == Repository.AWAITING }.id, LocalDate.of(2026, 11, 3))
+        assertEquals(0, r.entries().count { it.account == Repository.AWAITING })
     }
 
     @Test fun unreadGiftCardLineIsWorkedOut() {

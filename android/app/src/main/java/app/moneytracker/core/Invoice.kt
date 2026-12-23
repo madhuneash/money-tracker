@@ -154,6 +154,9 @@ object Invoice {
             // No table, or one that does not add up: an order page, where each item is a name with a price below it.
             val loose = loose(rows, summary, total)
             if (items.isEmpty() || loose.sumOf { it.pence } == total) items = loose
+            // A payment line with a stray figure on it, such as the clock in a photo of a screen, is not an item.
+            val bought = items.filterNot { GIFT.within(it.name) || BY_CARD.matches(it.name) }
+            if (bought.isNotEmpty() && items.sumOf { it.pence } != total && bought.sumOf { it.pence } == total) items = bought
         }
         // A till receipt saved as a PDF has no table: the reader for photos knows those.
         val plain = runCatching { Bills.fromText(rows.joinToString("\n") { it.text }) }.getOrNull()

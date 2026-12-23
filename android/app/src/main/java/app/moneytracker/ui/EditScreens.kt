@@ -144,15 +144,41 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
         form()
         keys(Modifier)
     }
-    if (picking) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
-        DatePickerDialog(onDismissRequest = { picking = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
-                    picking = false
-                }) { Text("OK") }
-            }) { DatePicker(state) }
+    if (picking) DateDialog(date, onDismiss = { picking = false }, past = false) { date = it; picking = false }
+}
+
+/** The calendar to choose a day from; with [past], none after today. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateDialog(date: LocalDate, onDismiss: () -> Unit, past: Boolean = true, onPick: (LocalDate) -> Unit) {
+    fun millis(d: LocalDate) = d.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
+    val state = rememberDatePickerState(initialSelectedDateMillis = millis(date), selectableDates = remember {
+        if (!past) DatePickerDefaults.AllDates else object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= millis(LocalDate.now())
+            override fun isSelectableYear(year: Int) = year in 2015..LocalDate.now().year
+        }
+    })
+    // Not DatePickerDialog: it is always 360 wide, so its sides are cut off on a smaller phone. This one is drawn smaller there.
+    BasicAlertDialog(onDismiss, Modifier.padding(horizontal = 8.dp, vertical = 16.dp), androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.widthIn(max = 360.dp), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column {
+                BoxWithConstraints(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    val here = androidx.compose.ui.platform.LocalDensity.current
+                    val fit = (maxWidth / 360.dp).coerceAtMost(1f)
+                    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(here.density * fit, here.fontScale)) {
+                        val colors = DatePickerDefaults.colors(containerColor = Color.Transparent)
+                        // On a phone held sideways the heading would leave no room for the days.
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480)
+                            DatePicker(state, colors = colors, title = null, headline = null, showModeToggle = false)
+                        else DatePicker(state, colors = colors)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(onClick = { state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) } ?: onDismiss() }) { Text("OK") }
+                }
+            }
+        }
     }
 }
 
@@ -303,7 +329,11 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                items: List<app.moneytracker.core.BillItem> = emptyList(), onRemoveItems: () -> Unit = {},
                onSaveItems: (List<app.moneytracker.core.BillItem>) -> Unit = {},
                parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n },
-               onGift: (Boolean) -> Unit = {}, giftValue: Long? = null, onGiftValue: (Long) -> Unit = {}) {
+               onGift: (Boolean) -> Unit = {}, giftValue: Long? = null, onGiftValue: (Long) -> Unit = {},
+               onDate: (LocalDate) -> Unit = {}, onPaidByGift: (Boolean) -> Unit = {}) {
+    val waiting = entry.account == app.moneytracker.data.Repository.AWAITING
+    var dating by remember { mutableStateOf(false) }
+    if (dating) DateDialog(entry.ordered.firstOrNull()?.takeIf { !entry.ownDate } ?: entry.date, onDismiss = { dating = false }) { dating = false; onDate(it) }
     var similar by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf(entry.note) }
     TypingSheet(onDismiss = { if (note != entry.note) onNote(note); onDismiss() }) {
@@ -325,12 +355,27 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             entry.gift?.let { g ->
                 Text("${Money.format(g.value)} by gift card" +
-                    (if (g.cost < g.value) " (cost you ${Money.format(g.cost)})" else "") + " + ${Money.format(-entry.paid)} ${if (entry.account == app.moneytracker.data.Repository.AWAITING) "awaiting its statement" else "by ${entry.account}"}",
+                    (if (g.cost < g.value) " (cost you ${Money.format(g.cost)})" else "") + " + ${Money.format(-entry.paid)} " +
+                    when { waiting -> "awaiting its statement"; entry.account == app.moneytracker.core.GiftCards.ACCOUNT -> "by another gift card"; else -> "by ${entry.account}" },
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
+            if (entry.ownDate || items.isNotEmpty())
+                TextLink(if (entry.ownDate) "Change date" else "Change order date", { dating = true }, Modifier.padding(top = 4.dp), icon = Icons.Rounded.CalendarMonth)
+            // What the bill calls a card may be a gift card, such as a one4all Visa.
+            val byGift = entry.account == app.moneytracker.core.GiftCards.ACCOUNT
+            if (entry.pence < 0 && (waiting || byGift || entry.account == "Cash" && items.isNotEmpty()))
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp).clickable { onPaidByGift(!byGift) }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (entry.gift == null) "Paid by gift card" else "The ${Money.format(-entry.paid)} was a gift card too",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text("Even if the bill says Visa, as for a one4all card", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(byGift, { onPaidByGift(it) }, Modifier.testTag("paid by gift switch"))
+                }
             ItemsList(items, onRemoveItems, onSaveItems, paid = -entry.pence)
             // Only this payment: others to the same person or shop stay as they are.
-            if (entry.pence < 0 && entry.gift == null && entry.account != app.moneytracker.core.GiftCards.ACCOUNT) {
+            if (entry.pence < 0 && entry.gift == null && !byGift && !(waiting && items.isNotEmpty() && entry.category != Categories.GIFT_CARDS)) {
                 val gift = entry.category == Categories.GIFT_CARDS
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp).clickable { onGift(!gift) }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

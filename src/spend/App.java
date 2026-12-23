@@ -439,8 +439,13 @@ public final class App {
             case "/api/giftcard/paid" -> {
                 Map<?, ?> m = object(body);
                 String how = text(m, "how");
-                if (!how.equals("card") && !how.equals("cash")) throw new IllegalArgumentException("Choose bank card or cash.");
-                store.notByGiftCard(text(m, "id"), how.equals("cash"));
+                if (how.equals("gift")) store.paidByGiftCard(text(m, "id"));
+                else if (!how.equals("card") && !how.equals("cash")) throw new IllegalArgumentException("Choose bank card, cash or gift card.");
+                else store.notByGiftCard(text(m, "id"), how.equals("cash"));
+            }
+            case "/api/date" -> {
+                Map<?, ?> m = object(body);
+                result = Store.map("note", store.setDate(text(m, "id"), text(m, "date")));
             }
             case "/api/giftcard/points" -> {
                 Map<?, ?> m = object(body);

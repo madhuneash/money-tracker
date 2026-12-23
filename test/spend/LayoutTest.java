@@ -266,6 +266,12 @@ public final class LayoutTest {
         var order = spend.bills.Invoice.photo(photo, LocalDate.of(2026, 12, 1));
         eq("Argos 2026-11-03 149999 50000 [{name=Example Gaming Laptop 16in 1TB, quantity=1, pence=149999, saved=0}]",
                 order.get("shop") + " " + order.get("date") + " " + order.get("total") + " " + order.get("gift") + " " + order.get("items"), "a photo of an order page");
+        // Taken at an angle, so its lines slope one way at the top and the other at the foot; the weekday tells the year.
+        var angled = spend.bills.Invoice.photo(Files.readAllLines(Path.of("test/fixtures/photo-at-an-angle.txt")).stream().map(l -> l.split("\t"))
+                .map(p -> new PdfWords.Box(Double.parseDouble(p[0]), Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3]), p[4])).toList(), LocalDate.of(2026, 12, 1));
+        eq("Argos 2025-11-13 61500 55000 Example Lamp Base with Shade - Clear 2500, Example Oven 5L 1200W Kitchen - Blue 55000, Example Stepladder Set - 20cm 4000",
+                angled.get("shop") + " " + angled.get("date") + " " + angled.get("total") + " " + angled.get("gift") + " " + String.join(", ", ((List<?>) angled.get("items")).stream()
+                        .map(i -> ((java.util.Map<?, ?>) i).get("name") + " " + ((java.util.Map<?, ?>) i).get("pence")).toList()), "a photo taken at an angle");
         eq(List.of("Example Lamp £12.99", "Example Mug £69.00 end"), PdfWords.placed(boxes).stream().map(PdfWords.Row::text).toList(), "misread prices repaired");
         // Nothing found but the postage: no made-up item, so the bill waits to be checked.
         eq("[]", String.valueOf(spend.bills.Invoice.read(PdfWords.laidOut("Order placed 12 February 2026\nPostage & Packing:   £3.00\nGrand Total:   £12.00"), TODAY).get("items")), "postage alone is no item");

@@ -198,6 +198,9 @@ can show any product month by month.
    - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
      Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
      waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
+   - **Wrong date, or paid by another gift card:** under the payment in **Transactions**, **Change date** corrects it (or the
+     order date, once your bank's payment is matched), and **Paid by gift card** says that what the bill calls a card
+     was a gift card.
    - **Paid part by gift card, part by bank card or cash:** one row, at the bill's full value. Opening it
      shows how much each paid. The gift card part is taken from the card of exactly that value: the shop's own, or one with no
      shop's name. If there is none, it comes off the shop's card with enough left, or off cards for many

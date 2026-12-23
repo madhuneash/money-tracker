@@ -109,10 +109,11 @@ object GiftCards {
         val done = mutableSetOf<String>()
         for ((main, gift) in noted) {
             val g = byId[gift]?.takeIf { it.account == ACCOUNT } ?: continue
-            if (byId[main]?.let { it.pence < 0 && it.account != ACCOUNT } == true && done.add(gift)) parts[main] = GiftPart(gift, worth(g), cost(g))
+            // The other part may be a gift card's as well, said by you.
+            if (main != gift && byId[main]?.let { it.pence < 0 } == true && done.add(gift)) parts[main] = GiftPart(gift, worth(g), cost(g))
         }
         val alone = mutableListOf<Entry>()
-        for (g in entries.filter { it.account == ACCOUNT && it.id !in listed && it.id !in done }.sortedWith(compareBy({ it.date }, { it.id }))) {
+        for (g in entries.filter { it.account == ACCOUNT && it.id !in listed && it.id !in done && it.id !in parts }.sortedWith(compareBy({ it.date }, { it.id }))) {
             val read = uses[g.id]?.all { it.canUnlink } ?: true
             val value = worth(g)
             if (value <= 0) continue

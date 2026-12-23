@@ -119,6 +119,11 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   full value, waiting for you to choose its card (below). One paid part by gift card and part by bank card
   is one row, at what the bank card paid, with its gift card part noted and taken off your gift cards. A PDF
   may hold several bills: each is read, and invoices paid together are saved as one.
+- **Putting a bill right:** open its payment. **Change date** moves it, for example when the bill printed no year.
+  Once your bank's payment is matched, the bank's date stays and **Change order date** corrects when it was ordered.
+  If what the bill calls a card was a gift card, such as a one4all Visa, switch on **Paid by gift card** (or
+  **The £… was a gift card too**, where a gift card already paid part): it stays one payment, counts as paid by gift
+  card, and no longer waits for a bank statement. Both go to the laptop at the next sync, and the laptop has the same two.
 - **Gift cards:** Stats → **Gift cards** lists the gift cards your laptop keeps, as at the last sync, with
   what is left on each and what was bought with it. **Edit card** names a card and says what it
   is worth, beside what you paid; bills come off what it is worth.

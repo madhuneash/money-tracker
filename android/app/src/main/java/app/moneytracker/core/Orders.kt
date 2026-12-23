@@ -46,6 +46,7 @@ object Orders {
     private val long = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.UK)
 
     fun short(days: List<LocalDate>) = "ordered " + days.joinToString(" and ") { it.format(short) }
+    fun day(day: LocalDate): String = day.format(long)
     fun long(days: List<LocalDate>) = "Ordered " + days.joinToString(" and ") { it.format(long) }
 
     /** What a search for a payment's order date may be typed as: 31 July 2026, 31 Jul or 2026-07-31. */

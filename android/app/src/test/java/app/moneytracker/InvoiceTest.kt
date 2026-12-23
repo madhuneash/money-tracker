@@ -61,6 +61,15 @@ class InvoiceTest {
             "${b.shop} ${b.date} ${b.total} ${b.gift} ${b.items.map { "${it.name} ${it.quantity} ${it.pence}" }}")
     }
 
+    /** Its lines slope one way at the top and the other at the foot; the weekday tells the year. */
+    @Test fun photoAtAnAngle() {
+        val file = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "test/fixtures/photo-at-an-angle.txt") }.first { it.exists() }
+        val words = file.readLines().map { it.split("\t") }.map { PdfWords.Box(it[0].toDouble(), it[1].toDouble(), it[2].toDouble(), it[3].toDouble(), it[4]) }
+        val b = Invoice.better(BillDraft("", "", 0, "", emptyList()), words, LocalDate.of(2026, 12, 1))
+        assertEquals("Argos 2025-11-13 61500 55000 [Example Lamp Base with Shade - Clear 2500, Example Oven 5L 1200W Kitchen - Blue 55000, Example Stepladder Set - 20cm 4000]",
+            "${b.shop} ${b.date} ${b.total} ${b.gift} ${b.items.map { "${it.name} ${it.pence}" }}")
+    }
+
     @Test fun nothingToRead() {
         assertThrows(IllegalArgumentException::class.java) { Invoice.read(emptyList()) }
     }

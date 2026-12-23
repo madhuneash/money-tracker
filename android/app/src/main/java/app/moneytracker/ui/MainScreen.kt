@@ -522,6 +522,16 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             },
             onNote = { n -> session.repo?.setNote(e.id, n); session.reload() },
             onDelete = { open = null; askDelete = listOf(e.id) },
+            onDate = { d ->
+                runCatching { session.repo!!.setDate(e.id, d) }
+                    .onSuccess { session.reload(); open = null; toast(it) }
+                    .onFailure { toast(it.message ?: "Could not save.") }
+            },
+            onPaidByGift = { gift ->
+                runCatching { if (gift) session.repo!!.paidByGiftCard(e.id) else session.repo!!.notByGiftCard(e.id, cash = false) }
+                    .onSuccess { session.reload(); open = null; toast(if (gift) "Counted as paid by gift card." else "Waits for your bank statement again.") }
+                    .onFailure { toast(it.message ?: "Could not save.") }
+            },
             items = remember(e.id, session.itemized) { session.repo?.itemsOf(e.id).orEmpty() },
             onRemoveItems = { session.repo?.editItems(e.id, emptyList()); session.reload(); open = null; toast("Items removed.") },
             onSaveItems = { list -> session.repo?.editItems(e.id, list); session.reload(); open = null; toast("Items saved.") },

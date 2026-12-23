@@ -25,7 +25,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val SYNCED_IMPORT = "import.synced" // the last import the laptop has taken
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
-        private const val VERSION = 9 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates
+        private const val VERSION = 10 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -124,6 +124,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             // 9: when the bills on a payment were ordered, if not on the bank's date, how many bills it paid, and
             // the gift card payment ("part") that paid the rest of the bill.
             db.execSQL("CREATE TABLE IF NOT EXISTS bill_orders (transaction_id TEXT PRIMARY KEY, dates TEXT NOT NULL, bills INTEGER NOT NULL, part TEXT NOT NULL, changed TEXT NOT NULL)")
+            // 10: dates you corrected, and when, so the newer of the laptop's and this phone's wins.
+            db.execSQL("CREATE TABLE IF NOT EXISTS payment_dates (transaction_id TEXT PRIMARY KEY, date TEXT NOT NULL, changed TEXT NOT NULL)")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -507,6 +509,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         }
         // The laptop gives the same id, so a bill read on both is counted once.
         val id = sha("bill-payment|${b.shop}|${b.date}|${b.gift}|0")
+        if (id == main) return ""
         val values = ContentValues().apply {
             put("id", id); put("date", day.toString())
             put("account", GIFT_ACCOUNT); put("description", mask(b.shop).take(300))
@@ -527,6 +530,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
      * it is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
      */
     private fun addAwaiting(b: BillDraft): String {
+        // Read again after its date was corrected to this one: it is the same bill.
+        db.rawQuery("SELECT t.id FROM payment_dates d JOIN transactions t ON t.id = d.transaction_id WHERE t.date = ? AND t.description = ? AND t.pence = ?",
+            arrayOf(b.date, mask(b.shop).take(300), (-b.due).toString())).use { if (it.moveToFirst()) return it.getString(0) }
         val id = sha("bill-payment|${b.shop}|${b.date}|${b.total}|${b.items.size}")
         val values = ContentValues().apply {
             put("id", id); put("date", LocalDate.parse(b.date).toString())
@@ -616,6 +622,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     }
 
     private fun dropWaiting(id: String, manual: Boolean) {
+        db.execSQL("DELETE FROM payment_dates WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM bill_orders WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM transactions WHERE id = ?", arrayOf<Any>(id))
@@ -738,6 +745,39 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     fun dropBill(billId: String) = db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(billId))
 
+    /**
+     * Corrects the date of a payment. One from a bill, or typed in, is moved to it with its gift card part. The bank's
+     * own payment stays on the bank's date, and the date its bill was ordered is corrected. Returns what was done.
+     */
+    fun setDate(id: String, date: LocalDate): String = transaction {
+        if (date.isAfter(LocalDate.now().plusDays(1)) || date.year < 2015) throw IllegalArgumentException("Choose a date up to today.")
+        val entry = entries().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Unknown payment.")
+        if (entry.ownDate) {
+            for (moved in listOfNotNull(id, giftParts()[id]?.id)) putDate(moved, date.toString(), now())
+            applyDates()
+            retryBills() // the bank's payment may be here, near the right date
+            refresh()
+            return@transaction "Moved to ${app.moneytracker.core.Orders.day(date)}."
+        }
+        if (itemsOf(id).isEmpty()) throw IllegalArgumentException("This date is from your bank's statement.")
+        if ((order(id)?.second ?: 1) > 1) throw IllegalArgumentException("This payment covers several bills, each with its own date.")
+        putOrder(id, listOf(date.toString()), 1)
+        "Order date saved. It stays on the day the bank took the money."
+    }
+
+    private fun putDate(id: String, date: String, changed: String) =
+        db.execSQL("INSERT INTO payment_dates (transaction_id, date, changed) VALUES (?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET " +
+            "date = excluded.date, changed = excluded.changed WHERE excluded.changed >= payment_dates.changed", arrayOf<Any>(id, date, changed))
+
+    private fun applyDates() = db.execSQL("UPDATE transactions SET date = (SELECT d.date FROM payment_dates d WHERE d.transaction_id = transactions.id) " +
+        "WHERE id IN (SELECT transaction_id FROM payment_dates)")
+
+    private fun datesJson() = org.json.JSONArray().also { list ->
+        db.rawQuery("SELECT transaction_id, date, changed FROM payment_dates", emptyArray<String>()).use { c ->
+            while (c.moveToNext()) list.put(org.json.JSONObject().put("transaction_id", c.getString(0)).put("date", c.getString(1)).put("changed", c.getString(2)))
+        }
+    }
+
     // ------------------------------------------------------------ sync with the laptop
 
     /** Everything the laptop should know: payments, hand-set categories, rules, budgets and deletions. */
@@ -772,7 +812,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
-            })).put("layouts", layoutsJson()).put("orders", ordersJson())
+            })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson())
     }
 
     /** [giftNotes]: changes to gift cards made here that the laptop could not make, with why. */
@@ -872,6 +912,16 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                         it.optString("part").takeIf { p -> Regex("[0-9a-f]{24}").matches(p) }.orEmpty(), changedAt)
             }
         }
+        // Dates corrected on either side: the newer correction of each payment.
+        reply.optJSONArray("dates")?.let { list ->
+            for (i in 0 until list.length()) list.optJSONObject(i)?.let {
+                val date = it.optString("date")
+                val changedAt = it.optString("changed")
+                if (Regex("[0-9a-f]{24}").matches(it.optString("transaction_id")) && Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt) &&
+                    runCatching { LocalDate.parse(date) }.isSuccess) putDate(it.optString("transaction_id"), date, changedAt)
+            }
+            applyDates()
+        }
         setSetting(SYNCED_IMPORT, lastImport().toString())
         // Subcategories as the laptop now has them (it has taken any made here).
         reply.optJSONObject("categoryParents")?.let { map ->
@@ -902,8 +952,10 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             setSetting(GIFT_ACTIONS, org.json.JSONArray(giftActionsJson().let { a -> (done until a.length()).map { a.get(it) } }).toString())
             reply.optJSONArray("giftFailed")?.let { f -> for (i in 0 until f.length()) giftNotes += f.getString(i) }
         }
-        // Bills the laptop was told were not paid by gift card.
+        // Bills the laptop was told were, or were not, paid by gift card.
         reply.optJSONObject("giftMoved")?.let { moved ->
+            for (id in moved.keys()) if (moved.optString(id) == GIFT_ACCOUNT)
+                db.execSQL("UPDATE transactions SET account = ? WHERE id = ? AND account IN (?, 'Cash')", arrayOf<Any>(GIFT_ACCOUNT, id, AWAITING))
             for (id in moved.keys()) moved.optString(id).takeIf { it == "Cash" || it == AWAITING }?.let {
                 db.execSQL("UPDATE transactions SET account = ? WHERE id = ? AND account = ?", arrayOf<Any>(it, id, GIFT_ACCOUNT))
             }
@@ -1040,6 +1092,20 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         db.execSQL("UPDATE transactions SET account = ? WHERE id = ?", arrayOf<Any>(account, payment.id))
         queue(GiftAction("paid", payment = payment.id, label = account))
         retryBills() // the bank's payment may be here already
+        refresh()
+    }
+
+    /**
+     * What a bill calls a card was a gift card, such as a one4all Visa: no bank statement will show it, so it no longer
+     * waits for one. With a part already paid by gift card it stays one payment, all of it by gift card.
+     */
+    fun paidByGiftCard(paymentId: String) = transaction {
+        val payment = entries().firstOrNull { it.id == paymentId } ?: throw IllegalArgumentException("Unknown payment.")
+        if (payment.account == GIFT_ACCOUNT) return@transaction
+        if (payment.account != AWAITING && payment.account != "Cash")
+            throw IllegalArgumentException("This payment is on a bank statement, so your bank paid it, not a gift card.")
+        db.execSQL("UPDATE transactions SET account = ? WHERE id = ?", arrayOf<Any>(GIFT_ACCOUNT, paymentId))
+        queue(GiftAction("paid", payment = paymentId, label = GIFT_ACCOUNT))
         refresh()
     }
 

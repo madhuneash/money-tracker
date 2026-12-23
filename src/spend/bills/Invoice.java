@@ -243,6 +243,10 @@ public final class Invoice {
             // No table, or one that does not add up: an order page, where each item is a name with a price below it.
             List<Bill.Item> loose = loose(rows, summary, total);
             if (items.isEmpty() || loose.stream().mapToLong(Bill.Item::pence).sum() == total) items = loose;
+            // A payment line with a stray figure on it, such as the clock in a photo of a screen, is not an item.
+            List<Bill.Item> bought = items.stream().filter(i -> !GIFT.matcher(i.name()).find() && !BY_CARD.matcher(i.name()).matches()).toList();
+            if (!bought.isEmpty() && items.stream().mapToLong(Bill.Item::pence).sum() != total
+                    && bought.stream().mapToLong(Bill.Item::pence).sum() == total) items = bought;
         }
 
         // A till receipt saved as a PDF has no table: the reader for photos knows those.

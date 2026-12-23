@@ -38,9 +38,13 @@ public final class Store {
             "\\b(tesco|lidl|waitrose|iceland|amazon|amzn|argos|sainsbury|asda|aldi|morrisons)");
 
     /** The columns the dashboard shows for a transaction. */
+    /** A payment no bank statement gave its date to, so the date may be corrected: from a bill, or typed in on the phone. */
+    private static final String OWN_DATE = "(s.pence <= 0 AND (s.account IN ('Awaiting statement', 'Gift card', 'Cash') OR EXISTS (SELECT 1 FROM "
+            + "transactions t JOIN imports i ON i.id = t.import_id WHERE t.id = s.id AND i.kind IN ('phone', 'bill'))))";
     private static final String VIEW = "SELECT s.id, s.date, s.account, s.description, s.pence, s.category, "
             + "s.categorised_by = 'user' AS manual, "
-            + "EXISTS (SELECT 1 FROM transfers x WHERE s.id IN (x.out_id, x.in_id)) AS matched FROM spend_lines s ";
+            + "EXISTS (SELECT 1 FROM transfers x WHERE s.id IN (x.out_id, x.in_id)) AS matched, "
+            + "EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = s.id) AS listed, " + OWN_DATE + " AS dated FROM spend_lines s ";
 
     private final Database db;
     private final Extras extras;
@@ -102,6 +106,8 @@ public final class Store {
         // the gift card payment ("part") that paid the rest of the bill.
         db.run("CREATE TABLE IF NOT EXISTS bill_orders (transaction_id TEXT PRIMARY KEY, dates TEXT NOT NULL, "
                 + "bills INTEGER NOT NULL, part TEXT NOT NULL, changed TEXT NOT NULL)");
+        // Dates you corrected, and when, so the newer of the phone's and this laptop's wins.
+        db.run("CREATE TABLE IF NOT EXISTS payment_dates (transaction_id TEXT PRIMARY KEY, date TEXT NOT NULL, changed TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS done_once (name TEXT PRIMARY KEY)");
         Purchases.createTables(db);
         Extras.createTables(db);
@@ -1164,7 +1170,10 @@ public final class Store {
         var waiting = unlinkedGiftPayments().stream().filter(p -> !kept.contains(p.get("id"))).toList();
         if (waiting.isEmpty()) return;
         Set<Object> parts = new HashSet<>();
-        for (var p : giftParts().values()) parts.add(p.get("id"));
+        giftParts().forEach((main, p) -> {
+            parts.add(main); // what was left of a bill, when that was a gift card too
+            parts.add(p.get("id"));
+        });
         for (var p : waiting) {
             var card = exactCard(giftCards(), (String) p.get("shop"), (String) p.get("date"), (Long) p.get("value"), parts.contains(p.get("id")));
             if (card != null) link((String) p.get("id"), (String) card.get("id"));
@@ -1185,13 +1194,13 @@ public final class Store {
                 + "-s.pence) AS value, COALESCE((SELECT SUM(cost) FROM gift_uses u WHERE u.transaction_id = s.id), -s.pence) AS cost, t.import_id IS NOT NULL AS read FROM spend_lines s JOIN transactions t ON t.id = s.id WHERE s.account = ? ";
         Set<Object> noted = new HashSet<>();
         for (var o : db.rows("SELECT o.transaction_id AS main, o.part FROM bill_orders o JOIN spend_lines s ON s.id = o.transaction_id "
-                + "WHERE o.part <> '' AND s.pence < 0 AND s.account <> ?", GIFT_ACCOUNT))
+                + "WHERE o.part <> '' AND s.pence < 0 AND s.id <> o.part"))
             for (var g : db.rows(gifts + "AND s.id = ?", GIFT_ACCOUNT, o.get("part")))
                 if (noted.add(g.get("id"))) parts.put((String) o.get("main"), part(g));
         List<Map<String, Object>> alone = new ArrayList<>();
         for (var g : db.rows(gifts + "AND " + listed + " IS NULL ORDER BY s.date, s.id", GIFT_ACCOUNT)) {
             long value = (Long) g.get("value");
-            if (value <= 0 || noted.contains(g.get("id"))) continue;
+            if (value <= 0 || noted.contains(g.get("id")) || parts.containsKey((String) g.get("id"))) continue;
             String word = shopWord((String) g.get("description"));
             LocalDate day = LocalDate.parse((String) g.get("date"));
             Object best = null;
@@ -1284,7 +1293,87 @@ public final class Store {
         });
     }
 
-    /** Bills said not to be paid by gift card, for the phone: payment id to the account they moved to. */
+    /**
+     * What a bill calls a card was a gift card, such as a one4all Visa: no bank statement will show it, so it no longer
+     * waits for one. With a part already paid by gift card it stays one payment, all of it by gift card.
+     */
+    public synchronized void paidByGiftCard(String paymentId) throws IOException {
+        change(() -> {
+            var p = db.rows("SELECT account FROM spend_lines WHERE id = ? AND pence < 0", paymentId).stream().findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown payment."));
+            if (GIFT_ACCOUNT.equals(p.get("account"))) return null;
+            if (!AWAITING.equals(p.get("account")) && !"Cash".equals(p.get("account")))
+                throw new IllegalArgumentException("This payment is on a bank statement, so your bank paid it, not a gift card.");
+            db.run("UPDATE transactions SET account_id = ? WHERE id = ?", account(GIFT_ACCOUNT), paymentId);
+            db.run("INSERT OR REPLACE INTO gift_moved (transaction_id, account) VALUES (?, ?)", paymentId, GIFT_ACCOUNT);
+            refresh();
+            return null;
+        });
+    }
+
+    /**
+     * Corrects the date of a payment. One from a bill, or typed in, is moved to it with its gift card part. The bank's
+     * own payment stays on the bank's date, and the date its bill was ordered is corrected. Returns what was done.
+     */
+    public synchronized String setDate(String paymentId, String date) throws IOException {
+        LocalDate day = LocalDate.parse(date);
+        if (day.isAfter(LocalDate.now().plusDays(1)) || day.getYear() < 2015) throw new IllegalArgumentException("Choose a date up to today.");
+        return change(() -> {
+            var p = db.rows(VIEW + "WHERE s.id = ?", paymentId).stream().findFirst().map(Store::view)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown payment."));
+            if ((Boolean) p.get("dated")) {
+                var part = giftParts().get(paymentId);
+                for (String id : part == null ? List.of(paymentId) : List.of(paymentId, (String) part.get("id"))) {
+                    db.run("INSERT OR REPLACE INTO payment_dates (transaction_id, date, changed) VALUES (?, ?, ?)", id, day.toString(), now());
+                    moveDate(id, day.toString());
+                }
+                refresh();
+                return "Moved to " + day + ".";
+            }
+            if (!(Boolean) p.get("listed")) throw new IllegalArgumentException("This date is from your bank's statement.");
+            if (db.number("SELECT COALESCE(MAX(bills), 1) FROM bill_orders WHERE transaction_id = ?", paymentId) > 1)
+                throw new IllegalArgumentException("This payment covers several bills, each with its own date.");
+            putOrder(paymentId, List.of(day.toString()), 1);
+            return "Marked as ordered on " + day + ". It stays on the day the bank took the money.";
+        });
+    }
+
+    private void moveDate(String id, String date) {
+        if (db.run("UPDATE transactions SET date = ? WHERE id = ? AND date <> ?", date, id, date) == 0) return;
+        db.run("UPDATE receipts SET date = ? WHERE transaction_id = ?", date, id);
+        // Put on cards by itself, and one of them was bought later than this: it is put on others.
+        if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ? AND import_id IS NOT NULL", id) > 0
+                && db.number("SELECT COUNT(*) FROM gift_uses u JOIN transactions c ON c.id = u.card_id WHERE u.transaction_id = ? AND c.date > ?", id, date) > 0)
+            db.run("DELETE FROM gift_uses WHERE transaction_id = ?", id);
+    }
+
+    public synchronized List<Map<String, Object>> datesForPhone() {
+        return db.rows("SELECT transaction_id, date, changed FROM payment_dates");
+    }
+
+    /** Takes the phone's corrected dates; the newer change to each payment wins. */
+    public synchronized void mergeDates(List<?> list) throws IOException {
+        if (list.size() > 20_000) throw new IllegalArgumentException("Too much to sync at once.");
+        change(() -> {
+            for (Object o : list)
+                if (o instanceof Map<?, ?> m && m.get("transaction_id") instanceof String id && SYNC_ID.matcher(id).matches()
+                        && m.get("date") instanceof String date && date.matches("20\\d\\d-\\d\\d-\\d\\d")
+                        && m.get("changed") instanceof String changed && changed.matches("20\\d\\d-[0-9T:.Z-]{6,30}")) {
+                    LocalDate.parse(date);
+                    db.run("INSERT INTO payment_dates (transaction_id, date, changed) VALUES (?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET "
+                            + "date = excluded.date, changed = excluded.changed WHERE excluded.changed > payment_dates.changed", id, date, changed);
+                }
+            applyDates();
+            return null;
+        });
+    }
+
+    private void applyDates() {
+        for (var d : db.rows("SELECT d.transaction_id AS id, d.date FROM payment_dates d JOIN transactions t ON t.id = d.transaction_id WHERE t.date <> d.date"))
+            moveDate((String) d.get("id"), (String) d.get("date"));
+    }
+
+    /** Bills said to be, or not to be, paid by gift card, for the phone: payment id to the account they moved to. */
     public synchronized Map<String, Object> giftMoved() {
         Map<String, Object> moved = new LinkedHashMap<>();
         for (var r : db.rows("SELECT transaction_id, account FROM gift_moved"))
@@ -1299,7 +1388,7 @@ public final class Store {
     /**
      * Changes to gift cards made on the phone, in the order they were made: "rename" (card, label), "value" (card, label: its worth in pence),
      * "link" (payment, card), "unlink" (payment), "category" (card, label: this one payment is, or is not,
-     * a gift card) and "paid" (payment, label: a bill not paid by gift card). One that can no longer be
+     * a gift card) and "paid" (payment, label: what a bill was paid with: cash, a bank card or a gift card). One that can no longer be
      * made is skipped, and the reason is returned for the phone to show.
      */
     public synchronized List<String> applyGiftActions(List<?> actions) throws IOException {
@@ -1337,7 +1426,11 @@ public final class Store {
                     }
                     case "paid" -> {
                         // Already gone or moved: the bank's payment has taken its place, or it arrived corrected.
-                        if (db.number("SELECT COUNT(*) FROM spend_lines WHERE id = ? AND account = ?", payment, GIFT_ACCOUNT) > 0)
+                        if (GIFT_ACCOUNT.equals(a.get("label"))) {
+                            if (db.number("SELECT COUNT(*) FROM spend_lines WHERE id = ? AND account IN (?, 'Cash')", payment, AWAITING) > 0) paidByGiftCard(payment);
+                            else if (db.number("SELECT COUNT(*) FROM spend_lines WHERE id = ? AND account = ?", payment, GIFT_ACCOUNT) > 0)
+                                db.run("INSERT OR REPLACE INTO gift_moved (transaction_id, account) VALUES (?, ?)", payment, GIFT_ACCOUNT);
+                        } else if (db.number("SELECT COUNT(*) FROM spend_lines WHERE id = ? AND account = ?", payment, GIFT_ACCOUNT) > 0)
                             notByGiftCard(payment, "Cash".equals(a.get("label")));
                     }
                     default -> throw new IllegalArgumentException("Unknown change.");
@@ -1421,6 +1514,9 @@ public final class Store {
         if (total <= 0 || total > 100_000_000) throw new IllegalArgumentException("The bill's total could not be read.");
         return change(() -> {
             String id = hash("bill-payment|" + shop + "|" + date + "|" + total + "|" + lines.size());
+            // Read again after its date was corrected to this one: it is the same bill.
+            if (db.value("SELECT s.id FROM payment_dates d JOIN spend_lines s ON s.id = d.transaction_id WHERE s.date = ? AND s.description = ? "
+                    + "AND COALESCE((SELECT SUM(value) FROM gift_uses u WHERE u.transaction_id = s.id), -s.pence) = ?", date, mask(shop), total) instanceof String here) return here;
             long importId = newImport("bill", null, "bill");
             finishImport(importId, insert(id, date, -total, mask(shop), account(account),
                     categoryId(Categories.OTHER), importId, "prediction"));
@@ -1547,6 +1643,7 @@ public final class Store {
     }
 
     private void dropWaiting(String id, String real) {
+        db.run("DELETE FROM payment_dates WHERE transaction_id = ?", id);
         db.run("DELETE FROM bill_orders WHERE transaction_id = ?", id);
         db.run("DELETE FROM receipts WHERE transaction_id = ?", id);
         db.run("DELETE FROM transactions WHERE id = ?", id);
@@ -2022,7 +2119,7 @@ public final class Store {
                 if (mine == null) {
                     boolean byHand = "manual".equals(t.get("source"));
                     if (!byHand && repeats.contains(id)) continue;
-                    if (account.equals(GIFT_ACCOUNT) && db.value("SELECT account FROM gift_moved WHERE transaction_id = ?", id)
+                    if (List.of(GIFT_ACCOUNT, AWAITING, "Cash").contains(account) && db.value("SELECT account FROM gift_moved WHERE transaction_id = ?", id)
                             instanceof String moved) account = moved;
                     int n = insert(id, date, pence, mask(description), account(account),
                             categoryId(manual ? category : Categories.OTHER), byHand ? typedImport : statementImport,
@@ -2037,6 +2134,7 @@ public final class Store {
                     }
                 }
             }
+            applyDates();
             finishImport(typedImport, typed);
             finishImport(statementImport, counts[0] - typed);
             for (var e : rules.entrySet())
@@ -2617,6 +2715,8 @@ public final class Store {
     private static Map<String, Object> view(Map<String, Object> row) {
         row.put("manual", (Long) row.get("manual") != 0);
         row.put("matched", (Long) row.get("matched") != 0);
+        row.put("listed", (Long) row.get("listed") != 0);
+        row.put("dated", (Long) row.get("dated") != 0);
         return row;
     }
 

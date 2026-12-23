@@ -1897,6 +1897,42 @@ function renderUnmatched(bills) {
   }));
 }
 
+// Under a payment from a bill: correct its date, or say that its card was a gift card.
+function billLinks(t) {
+  const box = el('div'), rest = money(t.gift ? -t.gift.rest : -t.pence);
+  const change = async (path, body, said) => {
+    try {
+      const r = await post(path, body);
+      await load();
+      $('changed').textContent = r.note || said;
+    } catch (e) { $('changed').textContent = e.message; }
+  };
+  const link = (text, action) => {
+    const b = el('button', text);
+    b.type = 'button';
+    b.className = 'link';
+    b.style.marginRight = '14px';
+    b.onclick = action;
+    box.append(b);
+  };
+  link(t.dated ? 'Change date' : 'Change order date', () => {
+    const line = el('div', undefined, 'row'), save = el('button', 'Save date'), cancel = el('button', 'Cancel');
+    const day = field('date', t.dated ? 'Date' : 'Order date', t.dated ? t.date : t.ordered[0] || t.date);
+    day.max = iso(new Date());
+    save.onclick = () => day.value && change('/api/date', { id: t.id, date: day.value });
+    cancel.onclick = () => box.replaceWith(billLinks(t));
+    line.append(day, save, cancel);
+    box.replaceChildren(line);
+    day.focus();
+  });
+  if (t.pence < 0 && (t.account === 'Awaiting statement' || t.account === 'Cash' && t.listed))
+    link(t.gift ? 'The ' + rest + ' was a gift card too' : 'Paid by gift card', () => change('/api/giftcard/paid', { id: t.id, how: 'gift' },
+      rest + ' is now counted as paid by gift card.'));
+  if (t.account === 'Gift card' && t.gift) link('The ' + rest + ' was not a gift card', () => change('/api/giftcard/paid', { id: t.id, how: 'card' },
+    rest + ' waits for your bank statement again.'));
+  return box;
+}
+
 // A bill paid part by gift card is one row, at its full value; its gift card part goes into it.
 function joinParts(d) {
   const byId = new Map(d.transactions.map(t => [t.id, t])), gone = new Set();
@@ -2173,7 +2209,9 @@ function renderTransactions() {
     what.append(el('div', t.date + ' · ' + t.account + ' · ' + how, 'muted'));
     if (t.ordered.length) what.append(el('div', 'Ordered ' + t.ordered.map(longDay).join(' and '), 'muted'));
     if (t.gift) what.append(el('div', money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
-      + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement' : ' by ' + t.account), 'muted'));
+      + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement'
+        : t.account === 'Gift card' ? ' by another gift card' : ' by ' + t.account), 'muted'));
+    if (t.dated || t.listed) what.append(billLinks(t));
     const tick = el('input');
     tick.type = 'checkbox';
     tick.setAttribute('aria-label', 'Pick ' + t.description + ', ' + t.date);

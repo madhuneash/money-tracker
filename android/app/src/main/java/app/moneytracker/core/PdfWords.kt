@@ -60,42 +60,85 @@ object PdfWords {
      * The ways a photo of a page may be laid out, likeliest first: as it stands, levelled, and levelled with what is
      * printed side by side (an order beside its summary) read one after the other. The figures decide which is right.
      */
-    fun views(boxes: List<Box>): List<List<Row>> = listOf(placed(boxes), placed(level(boxes))) + gutters(boxes).map { at ->
-        val left = level(boxes.filter { (it.x + it.end) / 2 < at })
-        val right = level(boxes.filter { (it.x + it.end) / 2 >= at })
+    fun views(boxes: List<Box>): List<List<Row>> {
+        val levelled = level(boxes)
+        // Each side by its own slope, or by the whole page's where a side has too few words to tell.
+        return listOf(placed(boxes), placed(levelled)) + gutters(boxes).flatMap { at ->
+            val (left, right) = boxes.partition { (it.x + it.end) / 2 < at }
+            val (l, r) = levelled.partition { (it.x + it.end) / 2 < at }
+            listOf(sides(level(left), level(right)), sides(l, r))
+        }
+    }
+
+    private fun sides(left: List<Box>, right: List<Box>): List<Row> {
         val down = (left.maxOfOrNull { it.bottom } ?: 0.0) - (right.minOfOrNull { it.top } ?: 0.0) + 100
-        placed(left + right.map { it.copy(top = it.top + down, bottom = it.bottom + down) })
+        return placed(left + right.map { it.copy(top = it.top + down, bottom = it.bottom + down) })
     }
 
     private fun height(boxes: List<Box>) = maxOf(1.0, boxes.map { it.bottom - it.top }.sorted()[boxes.size / 2])
 
-    /** Turned by the slope that puts most words level with the one before them, up to about three degrees. */
+    /**
+     * Turned by the slope that puts most words level with the one before them, up to about three degrees. Taken at an
+     * angle, a page slopes one way at its top and the other at its foot, so the slope may change down the page.
+     */
     private fun level(boxes: List<Box>): List<Box> {
         if (boxes.size < 2) return boxes
-        val near = height(boxes) * 0.55
-        var best = Double.MAX_VALUE
-        var slope = 0.0
-        for (step in 0..48) {
-            val s = (if (step % 2 == 0) 1 else -1) * ((step + 1) / 2) * 0.0025
-            var cost = 0.0
-            for (b in boxes) {
-                var off = near
-                for (a in boxes) if (a.end <= b.x + 2) off = minOf(off, kotlin.math.abs(b.middle - s * b.x - a.middle + s * a.x))
-                cost += off
-            }
-            if (cost < best - 1e-6) { best = cost; slope = s }
+        val top = boxes.minOf { it.middle }
+        val tall = boxes.maxOf { it.middle } - top
+        var slope = steepest(boxes, 0.0, 0.0, false, top, tall)
+        var turn = 0.0
+        if (tall > 0 && boxes.size <= 600) repeat(2) {
+            turn = steepest(boxes, slope, turn, true, top, tall)
+            slope = steepest(boxes, slope, turn, false, top, tall)
         }
-        return boxes.map { it.copy(top = it.top - slope * it.x, bottom = it.bottom - slope * it.x) }
+        return boxes.map { b -> (lean(b, slope, turn, top, tall) * b.x).let { b.copy(top = b.top - it, bottom = b.bottom - it) } }
     }
 
-    /** The middles of the widest blank strips running down the page, which at most one stray word crosses. */
+    private fun lean(b: Box, slope: Double, turn: Double, top: Double, tall: Double) =
+        if (tall <= 0) slope else slope + turn * ((b.middle - top) / tall - 0.5)
+
+    /** The best slope for the turn given or, with [turning], the best turn for the slope given. The least that will do. */
+    private fun steepest(boxes: List<Box>, slope: Double, turn: Double, turning: Boolean, top: Double, tall: Double): Double {
+        val near = height(boxes) * 0.55
+        val reach = height(boxes) * 15
+        var best = Double.MAX_VALUE
+        var found = 0.0
+        val x = DoubleArray(boxes.size) { boxes[it].x + 2 }
+        val end = DoubleArray(boxes.size) { boxes[it].end }
+        val y = DoubleArray(boxes.size)
+        for (step in 0..48) {
+            val tried = (if (step % 2 == 0) 1 else -1) * ((step + 1) / 2) * (if (turning) 0.005 else 0.0025)
+            for ((i, b) in boxes.withIndex()) y[i] = b.middle - lean(b, if (turning) slope else tried, if (turning) tried else turn, top, tall) * b.x
+            var cost = 0.0
+            for (i in y.indices) {
+                // Only words nearby: a price far to the right could as well belong to the line above or below.
+                var off = near
+                for (j in y.indices) if (end[j] <= x[i] && x[i] - end[j] < reach) off = minOf(off, kotlin.math.abs(y[i] - y[j]))
+                cost += off
+            }
+            if (cost < best - 1e-6) { best = cost; found = tried }
+        }
+        return found
+    }
+
+    /**
+     * The middles of the widest blank strips running down the page, which at most one stray word crosses. In a photo of
+     * a screen the browser's own tabs and bookmarks run right across, so there a few words more are allowed as well.
+     */
     private fun gutters(boxes: List<Box>): List<Double> {
         if (boxes.size !in 6..2000) return emptyList()
+        val out = gutters(boxes, 1).toMutableList()
+        if (boxes.size >= 60) for (at in gutters(boxes, minOf(5, boxes.size / 30)))
+            if (out.none { kotlin.math.abs(it - at) < height(boxes) }) out += at
+        return out
+    }
+
+    private fun gutters(boxes: List<Box>, stray: Int): List<Double> {
         val wide = height(boxes) * 1.5
         val strips = boxes.map { it.end }.sorted().mapNotNull { from ->
-            // Up to the second word that is over this point or starts after it.
+            // Up to the first word too many that is over this point or starts after it.
             val next = boxes.filter { it.end > from }.map { maxOf(from, it.x) }.sorted()
-            if (next.size >= 3 && next[1] - from > wide) from to next[1] else null
+            if (next.size >= stray + 2 && next[stray] - from > wide) from to next[stray] else null
         }.sortedBy { it.first - it.second }
         val out = mutableListOf<Pair<Double, Double>>()
         for (s in strips) if (out.size < 4 && out.none { s.first < it.second && it.first < s.second }) out += s

@@ -2,6 +2,7 @@ package app.moneytracker.core
 
 import java.time.DateTimeException
 import java.time.LocalDate
+import java.time.YearMonth
 
 /**
  * The day something was bought, from the rows of a bill or an order page. The same rules as the laptop
@@ -20,6 +21,8 @@ object BillDate {
     private val DATED = Regex("(?i)\\b(paid|date|dated|invoiced?)\\b")
     private val DELIVERED = Regex("(?i)\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|estimated)\\b")
     private val NOT_BOUGHT = Regex("(?i)\\b(returns?|returned|refund\\w*|expir\\w*|valid|until|due|before|by|warranty|guarantee\\w*|since)\\b")
+    /** The day of the week just before a date, as in "Tue 2 Dec". */
+    private val WEEKDAY = Regex("(?i)\\b(mon|tue|wed|thu|fri|sat|sun)[a-z]{0,6}[\\s,.]*$")
     private const val MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec"
 
     private class Found(val at: Int, val end: Int, val year: Int?, val month: Int, val day: Int)
@@ -42,7 +45,7 @@ object BillDate {
                 val dated = !delivered && DATED.containsMatchIn(label)
                 if (f.year == null && !bought && !dated) continue
                 val rank = when { delivered -> 5; bought -> 0; dated -> 2; else -> 4 } + if (f.year == null && (bought || dated)) 1 else 0
-                val day = day(f, today) ?: continue
+                val day = day(f, today, weekday(row.substring(0, f.at))) ?: continue
                 if (rank < bestRank) { best = day; bestRank = rank }
             }
         }
@@ -61,10 +64,18 @@ object BillDate {
         return out.sortedBy { it.at }
     }
 
-    /** Reference numbers can look like dates, so only believable ones count. With no year, it is the last such day. */
-    private fun day(f: Found, today: LocalDate): LocalDate? = try {
+    /** 1 for Monday to 7 for Sunday, or 0 when none is printed. */
+    private fun weekday(before: String) = WEEKDAY.find(before)?.let { "montuewedthufrisatsun".indexOf(it.groupValues[1].lowercase()) / 3 + 1 } ?: 0
+
+    /**
+     * Reference numbers can look like dates, so only believable ones count. With no year, it is the last such day, or
+     * the last that fell on the [weekday] printed with it: "Tue 2 Dec" was in 2025, not 2026.
+     */
+    private fun day(f: Found, today: LocalDate, weekday: Int): LocalDate? = try {
         val last = today.plusDays(1)
         if (f.year != null) LocalDate.of(f.year, f.month, f.day).takeIf { it.year >= 2015 && !it.isAfter(last) }
-        else LocalDate.of(last.year, f.month, f.day).let { if (it.isAfter(last)) LocalDate.of(last.year - 1, f.month, f.day) else it }
+        else (last.year downTo last.year - 5).takeIf { weekday > 0 }?.filter { YearMonth.of(it, f.month).isValidDay(f.day) }
+            ?.map { LocalDate.of(it, f.month, f.day) }?.firstOrNull { !it.isAfter(last) && it.dayOfWeek.value == weekday }
+            ?: LocalDate.of(last.year, f.month, f.day).let { if (it.isAfter(last)) LocalDate.of(last.year - 1, f.month, f.day) else it }
     } catch (_: DateTimeException) { null }
 }

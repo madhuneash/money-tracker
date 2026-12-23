@@ -211,7 +211,13 @@ public class ApiTest {
         web.post("/api/giftcard/paid", "{\"id\":\"" + perks + "\",\"how\":\"card\"}");
         t.eq("Unknown gift card payment.", web.error(), "only a gift card payment can be paid another way");
         web.post("/api/giftcard/paid", "{\"id\":\"" + perks + "\",\"how\":\"magic\"}");
-        t.eq("Choose bank card or cash.", web.error(), "how it was paid is checked");
+        t.eq("Choose bank card, cash or gift card.", web.error(), "how it was paid is checked");
+        web.post("/api/giftcard/paid", "{\"id\":\"" + perks + "\",\"how\":\"gift\"}");
+        t.eq("This payment is on a bank statement, so your bank paid it, not a gift card.", web.error(), "the bank's own payment is not a gift card's");
+        web.post("/api/date", "{\"id\":\"" + perks + "\",\"date\":\"2026-11-01\"}");
+        t.eq("This date is from your bank's statement.", web.error(), "nor is its date changed");
+        web.post("/api/date", "{\"id\":\"" + perks + "\",\"date\":\"soon\"}");
+        t.eq(400, web.status, "a date is needed");
         web.post("/api/giftcard/points", "{\"date\":\"2026-11-20\",\"face\":1000,\"label\":\"Points card\",\"ref\":\"IOC-1234-123456\"}");
         t.eq(200, web.status, "points card added " + web.text);
         web.post("/api/giftcard/points", "{\"date\":\"2026-11-20\",\"face\":1000,\"label\":\"Points card\",\"ref\":\"IOC-1234-123456\"}");
