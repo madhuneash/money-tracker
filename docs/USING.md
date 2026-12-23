@@ -307,7 +307,11 @@ statement** and are saved by themselves when the payment is imported.
 
 ## 6. Savings, goals and net worth
 
-- **Current savings** (Overview) is income less UK spending, money sent abroad and unused gift card
+- **Current savings** is what is in savings now: payments in the **Savings** category, put in less taken out.
+  They are neither spending nor income, so they have their own dark yellow colour and their own **SAVINGS** filter
+  in Transactions. On the phone, see **Stats → Savings**; on the laptop, Overview and **Goals & net worth**. Interest,
+  and money saved before your first statement, are not included.
+- **Left over so far** (Overview) is income less UK spending, money sent abroad and unused gift card
   money, up to the latest day every account in use is imported to. Hover over it to see the sum. It is
   not a bank balance.
 - **Money carried forward:** what was left over in earlier months is shown on each month. Gift cards count

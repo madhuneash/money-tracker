@@ -1994,7 +1994,7 @@ public final class Store {
         String previous = YearMonth.parse(month).minusMonths(1).toString();
 
         String total = "SELECT -SUM(pence) FROM spend_lines WHERE kind = 'spend' AND month = ?";
-        return map("month", month, "months", months, "overview", overview(), "savings", savings(LocalDate.now()),
+        return map("month", month, "months", months, "overview", overview(), "savings", savings(LocalDate.now()), "savingsPot", savingsPot(),
                 "suspects", suspects(), "giftCards", giftCards(), "giftUnlinked", unlinkedGiftPayments(), "giftParts", giftParts(),
                 "orders", orders(), "orderedIn", orderedIn(month),
                 "pendingCards", extras.pending(), "unmatchedBills", purchases.unmatched(), "toConfirm", purchases.toConfirm(), "autoNamed", purchases.autoNamed(), "reminders", extras.reminders(LocalDate.now()),
@@ -2275,6 +2275,24 @@ public final class Store {
                 + "JOIN accounts a ON a.id = t.account_id LEFT JOIN imports i ON i.id = t.import_id "
                 + "WHERE a.name NOT IN (?, ?, ?) AND (i.kind IS NULL OR i.kind NOT IN ('phone', 'bill')) GROUP BY a.name ORDER BY a.name",
                 GIFT_ACCOUNT, POINTS_ACCOUNT, AWAITING);
+    }
+
+    /**
+     * What is in savings now: every payment in the Savings category, put in less taken out, newest month
+     * first with what was held at its end. The phone's Savings tab works it out the same way.
+     */
+    public synchronized Map<String, Object> savingsPot() {
+        long in = 0, out = 0;
+        List<Object> months = new ArrayList<>();
+        for (var r : db.rows("SELECT month, SUM(CASE WHEN pence < 0 THEN -pence ELSE 0 END) AS putIn, "
+                + "SUM(CASE WHEN pence > 0 THEN pence ELSE 0 END) AS takenOut FROM spend_lines WHERE category = ? "
+                + "GROUP BY month ORDER BY month", SAVINGS)) {
+            in += (Long) r.get("putIn");
+            out += (Long) r.get("takenOut");
+            r.put("held", in - out);
+            months.add(0, r);
+        }
+        return map("held", in - out, "putIn", in, "takenOut", out, "months", months);
     }
 
     /**

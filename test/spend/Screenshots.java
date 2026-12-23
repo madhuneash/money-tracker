@@ -100,6 +100,7 @@ public class Screenshots {
             line(current, m.atDay(8), "NETFLIX.COM", -1099);
             line(current, m.atDay(9), "SPOTIFY", -1199);
             line(current, m.atDay(12), "PUREGYM", -2499);
+            line(current, m.atDay(13), "TO SAVINGS ACCOUNT", m.getMonthValue() == 9 ? 15000 : -(20000 + 2500 * m.getMonthValue() % 10000));
             line(current, m.atDay(14), "HSBC CARD PYMT", -60000);
             line(card, m.atDay(15), "PAYMENT RECEIVED THANK YOU", 60000);
             for (int week = 0; week < 4; week++) {
@@ -133,6 +134,11 @@ public class Screenshots {
             if (!match.isEmpty()) store.setItems((String) match.get(0).get("id"), lines, false);
         }
         store.weeklyDone();
+        for (Map<String, Object> l : store.allLines()) // money put aside, and taken out once
+            if ("TO SAVINGS ACCOUNT".equals(l.get("description"))) {
+                @SuppressWarnings("unchecked") var month = (List<Map<String, Object>>) store.summary((String) l.get("month")).get("transactions");
+                for (var t : month) if ("TO SAVINGS ACCOUNT".equals(t.get("description"))) store.setCategory((String) t.get("id"), "Savings", null);
+            }
         // A bill from after the latest statement, waiting for its payment.
         store.addAwaiting("2026-12-02", "Tesco", 2385, List.of(
                 new Receipts.Line(LocalDate.of(2026, 12, 2), "Tesco", "Bananas", 1, 115, null, 0),

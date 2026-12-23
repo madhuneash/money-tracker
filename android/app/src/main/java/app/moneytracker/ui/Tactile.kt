@@ -146,10 +146,11 @@ fun LedgerLine(label: String, amount: String, color: Color = Palette.Text, stron
 
 /** Money in above money out, both ending at the right edge. */
 @Composable
-fun InOut(income: Long, outcome: Long, style: androidx.compose.ui.text.TextStyle) {
+fun InOut(income: Long, outcome: Long, style: androidx.compose.ui.text.TextStyle, saved: Long = 0) {
     Column(horizontalAlignment = Alignment.End) {
         Text(Money.format(income), color = if (income > 0) Palette.Green else Palette.Muted, style = style, maxLines = 1)
         Text(Money.format(-outcome), color = if (outcome > 0) Palette.Red else Palette.Muted, style = style, maxLines = 1)
+        if (saved != 0L) Text(Money.format(-saved), color = Palette.Savings, style = style, maxLines = 1)
     }
 }
 

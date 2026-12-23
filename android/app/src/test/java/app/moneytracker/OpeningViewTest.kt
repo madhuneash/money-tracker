@@ -63,7 +63,20 @@ class CarryForwardTest {
     @Test fun calendarShowsEveryPayment() {
         val days = Ledger.calendarDays(listOf(e("2026-10-26", 300000, "Income", "HSBC debit"),
             e("2026-10-26", -300000, "Savings", "HSBC debit")), YearMonth.of(2026, 10))
-        assertEquals(Ledger.Day(300000, 300000, 2), days[26])
+        assertEquals(Ledger.Day(300000, 0, 2, savings = -300000), days[26])
+    }
+
+    /** Savings are added up on their own: what went in, less what came back out, up to a day. */
+    @Test fun currentSavings() {
+        val list = listOf(e("2026-10-26", -50000, "Savings"), e("2026-11-03", 12000, "Savings"), e("2026-11-20", -20000, "Savings"),
+            e("2026-11-21", -9900, "Groceries"), e("2026-11-28", 300000, "Income"))
+        val pot = Ledger.savings(list)
+        assertEquals(listOf(58000L, 70000L, 12000L), listOf(pot.held, pot.putIn, pot.takenOut))
+        assertEquals("newest first", listOf(-20000L, 12000L, -50000L), pot.payments.map { it.pence })
+        assertEquals(38000L, Ledger.savings(list, LocalDate.of(2026, 11, 3)).held)
+        assertEquals(0L, Ledger.savings(emptyList()).held)
+        val nov = Ledger.totals(Ledger.within(list, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
+        assertEquals("neither income nor spending", listOf(300000L, 9900L, 8000L), listOf(nov.income, nov.outcome, nov.saved))
     }
 
     /** Money already in an account when its statements begin counts from that statement's month on. */

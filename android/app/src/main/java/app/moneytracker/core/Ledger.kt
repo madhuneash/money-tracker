@@ -74,7 +74,12 @@ data class CategoryShare(val name: String, val pence: Long, val share: Double, v
                          val parts: List<CategoryShare> = emptyList())
 
 /** A run of days inside a month, as the monthly view shows them. */
-data class Stretch(val number: Int, val from: LocalDate, val to: LocalDate, val count: Int, val income: Long, val outcome: Long)
+data class Stretch(val number: Int, val from: LocalDate, val to: LocalDate, val count: Int, val income: Long, val outcome: Long, val saved: Long = 0)
+
+/** Money put into savings and taken back out, up to a day. [held] is what should be there now, before any interest. */
+data class SavingsPot(val putIn: Long, val takenOut: Long, val payments: List<Entry>) {
+    val held: Long get() = putIn - takenOut
+}
 
 data class MonthBlock(val month: YearMonth, val totals: Totals, val stretches: List<Stretch>)
 
@@ -91,6 +96,14 @@ object Ledger {
         india = -entries.filter { it.category == Categories.INDIA }.sumOf { it.pence },
         saved = -entries.filter { it.category == Categories.SAVINGS }.sumOf { it.pence },
     )
+
+    fun isSaving(e: Entry) = e.category == Categories.SAVINGS
+
+    /** Every payment in the Savings category up to the end of [day], newest first, and what they add up to. */
+    fun savings(entries: List<Entry>, day: LocalDate = LocalDate.MAX): SavingsPot {
+        val mine = entries.filter { isSaving(it) && !it.date.isAfter(day) }.sortedWith(compareByDescending<Entry> { it.date }.thenBy { it.pence })
+        return SavingsPot(-mine.filter { it.pence < 0 }.sumOf { it.pence }, mine.filter { it.pence > 0 }.sumOf { it.pence }, mine)
+    }
 
     /** The day to open on: today if it has payments, else the latest day that has any (never a future one). */
     fun lastActiveDay(entries: List<Entry>, today: LocalDate): LocalDate =
@@ -170,13 +183,14 @@ object Ledger {
         return Opening(account, if (known != null && known.isBefore(first)) known else first, held - mine.filter { !it.date.isAfter(day) }.sumOf { it.pence })
     }
 
-    /** One calendar day: all money in, all money out, and how many payments. */
-    data class Day(val moneyIn: Long, val moneyOut: Long, val count: Int)
+    /** One calendar day: all money in, all money out, how many payments, and savings apart (below zero when put in). */
+    data class Day(val moneyIn: Long, val moneyOut: Long, val count: Int, val savings: Long = 0)
 
-    /** Every payment counts on the calendar, savings and transfers included, so no payment is hidden. */
+    /** Every payment counts on the calendar, transfers included, so no payment is hidden. */
     fun calendarDays(entries: List<Entry>, month: YearMonth): Map<Int, Day> =
         entries.filter { YearMonth.from(it.date) == month }.groupBy { it.date.dayOfMonth }.mapValues { (_, list) ->
-            Day(list.filter { it.pence > 0 }.sumOf { it.pence }, -list.filter { it.pence < 0 }.sumOf { it.pence }, list.size)
+            val (saving, other) = list.partition(::isSaving)
+            Day(other.filter { it.pence > 0 }.sumOf { it.pence }, -other.filter { it.pence < 0 }.sumOf { it.pence }, list.size, saving.sumOf { it.pence })
         }
 
     fun within(entries: List<Entry>, from: LocalDate, to: LocalDate) =
@@ -232,7 +246,7 @@ object Ledger {
                 if (list.isEmpty()) null
                 else {
                     val t = totals(list)
-                    Stretch(i + 1, month.atDay(a), month.atDay(b), list.size, t.income, t.outcome)
+                    Stretch(i + 1, month.atDay(a), month.atDay(b), list.size, t.income, t.outcome, t.saved)
                 }
             }
             MonthBlock(month, totals(inMonth), stretches)

@@ -55,8 +55,10 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
             (query.isBlank() || (e.description + " " + e.category + " " + e.paidWith + " " + e.note + app.moneytracker.core.Orders.words(e.ordered)).contains(query, ignoreCase = true)) &&
                 when (filter) {
                     Filter.ALL -> true
-                    Filter.DEBITS -> e.pence < 0
-                    Filter.CREDITS -> e.pence > 0
+                    // Savings are neither money spent nor money earned, so they are listed on their own.
+                    Filter.DEBITS -> e.pence < 0 && !Ledger.isSaving(e)
+                    Filter.CREDITS -> e.pence > 0 && !Ledger.isSaving(e)
+                    Filter.SAVINGS -> Ledger.isSaving(e)
                     Filter.REGULAR -> Quick.payeeKey(e.description) in regular
                 }
         }
@@ -104,7 +106,9 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
             // The balance is of all the accounts, whatever the search shows, at the end of the period (or today).
             val balanceDay = minOf(period.to, maxOf(LocalDate.now(), entries.maxOfOrNull { it.date } ?: LocalDate.now()))
             val balance = remember(accounts, openings, balanceDay) { Ledger.balanceAt(accounts, balanceDay, openings) }
-            SummaryStrip(Ledger.totals(inPeriod), balance)
+            val pot = remember(accounts, balanceDay) { Ledger.savings(accounts, balanceDay) }
+            val saves = remember(accounts) { accounts.any(Ledger::isSaving) }
+            SummaryStrip(Ledger.totals(inPeriod), balance, if (saves) pot.held else null)
         }
         FilterRow(filter) { filter = it }
     }
@@ -157,9 +161,10 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
                 val t = Ledger.totals(items)
                 EdgeRow(Modifier.background(Palette.Background).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
                     MicroHeader(Quick.dayLabel(day, today))
-                    Row { if (t.income > 0) Text(Money.format(t.income, true), color = Palette.Green, style = MaterialTheme.typography.labelMedium)
-                    if (t.income > 0 && t.outcome != 0L) Spacer(Modifier.width(10.dp))
-                    if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Muted, style = MaterialTheme.typography.labelMedium) }
+                    // Wraps when a day has income, spending and savings and the text is large.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) { if (t.income > 0) Text(Money.format(t.income, true), color = Palette.Green, style = MaterialTheme.typography.labelMedium)
+                    if (t.outcome != 0L) Text(Money.format(-t.outcome), color = Palette.Muted, style = MaterialTheme.typography.labelMedium)
+                    if (t.saved != 0L) Text(Money.format(-t.saved), color = Palette.Savings, style = MaterialTheme.typography.labelMedium) }
                 }
             }
             // Long-press a payment to pick it, then more, for sharing or deleting together. Swipe right
@@ -178,9 +183,10 @@ private fun DayList(list: List<Entry>, showDayHeads: Boolean, itemized: Set<Stri
     }
 }
 
-/** Which payments the list shows: all, money out, money in, or the ones that come round every month. */
+/** Which payments the list shows: all, money out, money in, savings, or the ones that come round every month. */
 private enum class Filter(val label: String, val short: String, val shortest: String) {
-    ALL("ALL", "ALL", "ALL"), DEBITS("DEBITS", "DEBITS", "OUT"), CREDITS("CREDITS", "CREDITS", "IN"), REGULAR("RECURRING", "REPEAT", "REPEAT")
+    ALL("ALL", "ALL", "ALL"), DEBITS("DEBITS", "DEBITS", "OUT"), CREDITS("CREDITS", "CREDITS", "IN"),
+    SAVINGS("SAVINGS", "SAVINGS", "SAVED"), REGULAR("RECURRING", "REPEAT", "REPEAT")
 }
 
 @Composable
@@ -205,7 +211,7 @@ private fun YearList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalD
                         Text("${m.month.atDay(1).format(DM)} – ${m.month.atEndOfMonth().format(DM)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     // Ends where the amounts in the cards below it end.
-                    Box(Modifier.padding(end = 12.dp)) { InOut(m.totals.income, m.totals.outcome, MaterialTheme.typography.labelLarge) }
+                    Box(Modifier.padding(end = 12.dp)) { InOut(m.totals.income, m.totals.outcome, MaterialTheme.typography.labelLarge, m.totals.saved) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.height(IntrinsicSize.Min)) {
@@ -225,7 +231,7 @@ private fun YearList(entries: List<Entry>, year: Int, onPick: (LocalDate, LocalD
                                 Text("${s.from.format(DM)} – ${s.to.format(DM)}", style = MaterialTheme.typography.bodySmall)
                                 Text("${s.count} transactions", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                             }
-                            InOut(s.income, s.outcome, MaterialTheme.typography.labelMedium)
+                            InOut(s.income, s.outcome, MaterialTheme.typography.labelMedium, s.saved)
                         }
                     }
                 }
@@ -243,7 +249,10 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val wide = maxWidth
     // Every week fits on the screen where it can; on a short screen the month scrolls instead.
-    val square = ((maxHeight - 46.dp) / weeks).coerceIn(textColumn(50.dp), 88.dp)
+    // A day with money in, money out and savings needs room for all three.
+    val full = days.values.any { it.moneyIn > 0 && it.moneyOut > 0 && it.savings != 0L }
+    val least = textColumn(if (full) 72.dp else 50.dp)
+    val square = ((maxHeight - 46.dp) / weeks).coerceIn(least, maxOf(least, 88.dp))
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp)) {
         val names = listOf(TextStyle.SHORT, TextStyle.NARROW).map { long -> DayOfWeek.entries.map { it.getDisplayName(long, Locale.UK) } }
         val fit = rememberEqualFit(names, MaterialTheme.typography.bodySmall, wide - 28.dp, 4.dp)
@@ -273,6 +282,7 @@ private fun CalendarView(entries: List<Entry>, month: YearMonth, onDay: (LocalDa
                             Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (t != null && t.moneyIn > 0) FitText(short(t.moneyIn), brief(t.moneyIn), color = Palette.Green, style = Tiny)
                                 if (t != null && t.moneyOut > 0) FitText(short(-t.moneyOut), brief(-t.moneyOut), color = Palette.Red, style = Tiny)
+                                if (t != null && t.savings != 0L) FitText(short(t.savings), brief(t.savings), color = Palette.Savings, style = Tiny)
                             }
                         }
                     }

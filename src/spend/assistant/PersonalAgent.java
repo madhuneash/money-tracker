@@ -342,7 +342,7 @@ public final class PersonalAgent {
                             "limit", Store.map("type", "integer", "description", "Lines to show, 1 to 100, default 50. Totals always cover every match."))),
             tool("month_summary", "Income, spending, (UK) money sent to India and the largest categories for one month.",
                     Map.of("month", prop("string", "YYYY-MM"))),
-            tool("savings", "Current savings: income less spending, (UK) money sent to India and unused gift card money, up to the latest day all accounts in use are imported to.",
+            tool("savings", "current_savings is what is in savings now: payments in the Savings category, put in less taken out. left_over is a different figure: income less spending, (UK) money sent to India and unused gift card money, up to the latest day all accounts in use are imported to.",
                     Map.of()),
             tool("regular_payments", "Regular monthly payments (subscriptions and bills): each one's monthly and yearly cost, "
                             + "price rises and ones that seem to have stopped, plus the bills still to come this month and the money "
@@ -442,8 +442,12 @@ public final class PersonalAgent {
             case "savings" -> {
                 Map<String, Object> s = store().savings(LocalDate.now());
                 Map<String, Object> out = new LinkedHashMap<>();
-                out.put("savings", store().money((Long) s.get("total")));
-                out.put("up_to", s.get("to"));
+                Map<String, Object> pot = store().savingsPot();
+                out.put("current_savings", store().money((Long) pot.get("held")));
+                out.put("put_into_savings", store().money((Long) pot.get("putIn")));
+                out.put("taken_out_of_savings", store().money((Long) pot.get("takenOut")));
+                out.put("left_over", store().money((Long) s.get("total")));
+                out.put("left_over_up_to", s.get("to"));
                 out.put("income", store().money((Long) s.get("income")));
                 out.put("spending", store().money((Long) s.get("spent")));
                 if (store().country == Country.UK) out.put("sent_to_india", store().money((Long) s.get("india")));

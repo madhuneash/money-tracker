@@ -191,6 +191,11 @@ public class WebTest {
         t.eq(1L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "credits only");
         page.eval("document.querySelector('[data-kind=debits]').click()");
         t.eq(4L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "debits only");
+        page.eval("latest.transactions[0].keep = latest.transactions[0].category; latest.transactions[0].category = 'Savings'; document.querySelector('[data-kind=savings]').click()");
+        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "savings are listed on their own");
+        t.eq(1L, page.eval("$('transactions').querySelectorAll('td.saving, td .saving').length"), "savings have their own colour");
+        t.yes(page.eval("$('txnSummary').textContent").toString().contains("savings"), "savings are added up apart from money in and out");
+        page.eval("latest.transactions[0].category = latest.transactions[0].keep; document.querySelector('[data-kind=debits]').click()");
         page.eval("""
                 (() => { const click = (i, shiftKey) => document.querySelectorAll('#transactions tr[data-id] input[type=checkbox]')[i]
                     .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey }));

@@ -102,19 +102,36 @@ fun <T> Pills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T)
     }
 }
 
-/** Credits (money in) and debits (money out) in the period, and the balance in the accounts at its end. */
+/**
+ * Credits (money in) and debits (money out) in the period, and the balance in the accounts at its end. Savings are
+ * neither, so they have a line of their own: what moved in the period, and what is [held] there (null: never used).
+ */
 @Composable
-fun SummaryStrip(t: Totals, balance: Long) {
+fun SummaryStrip(t: Totals, balance: Long, held: Long? = null) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
         // The three amounts, and the three names, are each one size: the size at which the longest fits.
         val amounts = listOf(t.income, -t.outcome, balance).map { Money.format(it) }
         val money = rememberEqualFit(listOf(amounts), MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxWidth, 12.dp).scale
         val names = rememberEqualFit(listOf(listOf("CREDITS", "DEBITS", "BALANCE")), MaterialTheme.typography.labelSmall, maxWidth, 12.dp).scale
-        Row(Modifier.fillMaxWidth().moneyCard().height(IntrinsicSize.Min)) {
+        Column(Modifier.fillMaxWidth().moneyCard()) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Cell("CREDITS", t.income, Palette.Green, money, names, Modifier.weight(1f))
             Cell("DEBITS", -t.outcome, Palette.Red, money, names, Modifier.weight(1f))
             Cell("BALANCE", balance, if (balance < 0) Palette.Red else Palette.Text, money, names,
                 Modifier.weight(1f).fillMaxHeight().background(Palette.Platinum.copy(alpha = 0.08f)))
+        }
+        if (held != null) {
+            HorizontalDivider(color = Palette.Line)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                MicroHeader("Savings", color = Palette.Savings)
+                Spacer(Modifier.width(12.dp))
+                val total = Money.format(held)
+                val moved = if (t.saved > 0) Money.format(t.saved) + " added · " else if (t.saved < 0) Money.format(-t.saved) + " taken out · " else ""
+                Box(Modifier.weight(1f), Alignment.CenterEnd) {
+                    FitText(moved + total + " held", total, color = Palette.Savings, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
         }
     }
 }
@@ -163,6 +180,7 @@ fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false, onBadge: (() -> U
 
 @Composable
 fun amountColour(e: Entry) = when {
+    app.moneytracker.core.Ledger.isSaving(e) -> Palette.Savings
     e.matched || e.category == app.moneytracker.core.Categories.TRANSFER -> Palette.Muted
     e.pence > 0 -> Palette.Green
     else -> Palette.Red

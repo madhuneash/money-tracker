@@ -38,7 +38,7 @@ import kotlin.math.sin
 
 private val DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.UK)
 
-private enum class StatsTab(val label: String) { STATS("Spending"), BUDGET("Budget"), GIFTS("Gift cards") }
+private enum class StatsTab(val label: String) { STATS("Spending"), BUDGET("Budget"), GIFTS("Gift cards"), SAVINGS("Savings") }
 
 @Composable
 fun StatsScreen(
@@ -53,10 +53,10 @@ fun StatsScreen(
     val inMonth = remember(entries, month) { Ledger.within(entries, ym.atDay(1), ym.atEndOfMonth()) }
 
     Column(Modifier.fillMaxSize()) {
-        // Spending, Budget and Gift cards: Material tabs under the title.
+        // Spending, Budget, Gift cards and Savings: Material tabs under the title.
         BoxWithConstraints {
         val style = MaterialTheme.typography.titleSmall
-        val words = listOf(listOf("Spending", "Budget", "Gift cards"), listOf("Spend", "Budget", "Gifts"))
+        val words = listOf(listOf("Spending", "Budget", "Gift cards", "Savings"), listOf("Spend", "Budget", "Gifts", "Savings"), listOf("Spend", "Budget", "Gifts", "Saved"))
         val fit = rememberEqualFit(words, style, maxWidth, 34.dp)
         SecondaryTabRow(tab.ordinal, containerColor = Palette.Background, contentColor = Palette.Text, divider = { HorizontalDivider(color = Palette.Line) }) {
             for (t in StatsTab.entries) Tab(t == tab, { tab = t }, text = { val shown = words[fit.form][t.ordinal]; Text(shown, Modifier.spoken(shown, t.label), style = style.scaled(fit.scale), maxLines = 1, softWrap = false) },
@@ -64,6 +64,7 @@ fun StatsScreen(
         }
         }
         if (tab == StatsTab.GIFTS) { gifts(); return@Column }
+        if (tab == StatsTab.SAVINGS) { SavingsPage(entries, onOpen); return@Column }
         PeriodHeader(Period(Mode.CALENDAR, ym.atDay(1)), step)
         val totals = Ledger.totals(inMonth)
         // Money left at the end of each month carries on, until it is spent, saved or sent to India. It
@@ -81,11 +82,12 @@ fun StatsScreen(
                 if (now.waiting != 0L) add("Awaiting statement" to Money.format(-now.waiting))
             }
             if (totals.india > 0) add("Sent to India this month" to Money.format(totals.india))
-            if (totals.saved > 0) add("Moved to savings this month" to Money.format(totals.saved))
         }
         val warnings = remember(entries, month, budgets) { BudgetCheck.warnings(Ledger.budgetUse(entries, ym, budgets, parents)) }
         // The chart comes first; how the month flows on from the last is at the end of the page.
-        val foot: @Composable () -> Unit = { MonthFlow(brought, moneyIn, brought + moneyIn - carried, carried, details) }
+        // Savings left the accounts too, but were not spent: they have their own line.
+        val saved = Ledger.totals(inMonth.filter(Ledger::inBank)).saved
+        val foot: @Composable () -> Unit = { MonthFlow(brought, moneyIn, brought + moneyIn - carried - saved, saved, carried, details) }
         val head: @Composable () -> Unit = {
             Column {
                 // A reminder when a category has gone over its budget this month; tap to see the budgets.
@@ -103,7 +105,7 @@ fun StatsScreen(
             when (tab) {
                 StatsTab.STATS -> Breakdown(head, foot, remember(shown, month) { Ledger.within(shown, ym.atDay(1), ym.atEndOfMonth()) }, ym, onOpen, available = brought + totals.income, parents = parents)
                 StatsTab.BUDGET -> Budgets(head, foot, entries, ym, budgets, categories, onSetBudget, parents)
-                StatsTab.GIFTS -> {}
+                StatsTab.GIFTS, StatsTab.SAVINGS -> {}
             }
         }
     }
@@ -325,16 +327,17 @@ fun AmountDialog(title: String, initial: Long, onDismiss: () -> Unit, onSave: (L
 
 /**
  * One month as part of a continuous flow: what was in the accounts as it began, plus income, less everything
- * that left them (spending, savings, money sent abroad, gift cards bought), is what they hold at its end,
- * which the next month starts from.
+ * that left them (spending, money sent abroad, gift cards bought) and what moved into savings, is what they
+ * hold at its end, which the next month starts from. [saved] is below zero when savings were taken out.
  */
 @Composable
-private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long, details: List<Pair<String, String>>) {
-    val available = brought + moneyIn
+private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, saved: Long, carried: Long, details: List<Pair<String, String>>) {
+    val available = brought + moneyIn + maxOf(0, -saved)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).moneyCard().padding(horizontal = 16.dp, vertical = 12.dp)) {
         LedgerLine("Brought forward", Money.format(brought), if (brought < 0) Palette.Red else Palette.Text)
         LedgerLine("In", Money.format(moneyIn, sign = true), Palette.Green)
         LedgerLine("Out", Money.format(-out), Palette.Red)
+        if (saved != 0L) LedgerLine(if (saved > 0) "To savings" else "From savings", Money.format(-saved, sign = true), Palette.Savings)
         HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 6.dp))
         LedgerLine("Carried forward", Money.format(carried), if (carried < 0) Palette.Red else Palette.Green)
         // How much of the money there was this month went out, and how much is carried on.
@@ -342,15 +345,66 @@ private fun MonthFlow(brought: Long, moneyIn: Long, out: Long, carried: Long, de
             val spent = (out.toDouble() / available).coerceIn(0.0, 1.0).toFloat()
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(Palette.Green.copy(alpha = 0.35f))) {
-                if (spent > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(spent).background(Palette.Red))
+                val kept = (maxOf(0, saved).toDouble() / available).coerceIn(0.0, 1.0 - spent).toFloat()
+                if (spent > 0f) Box(Modifier.fillMaxHeight().weight(spent).background(Palette.Red))
+                if (kept > 0f) Box(Modifier.fillMaxHeight().weight(kept).background(Palette.Savings))
+                if (1f - spent - kept > 0.001f) Spacer(Modifier.weight(1f - spent - kept))
             }
             Spacer(Modifier.height(6.dp))
-            Text("${Money.percent(spent.toDouble())} of ${Money.format(available)} went out",
+            Text("${Money.percent(spent.toDouble())} of ${Money.format(available)} went out" + if (saved > 0) ", ${Money.percent(saved.toDouble() / available)} to savings" else "",
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
         if (details.isNotEmpty()) {
             HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
             for ((label, amount) in details) LedgerLine(label, amount, strong = false)
+        }
+    }
+}
+
+/** What is in savings now, what went in and came out, and every payment behind it, month by month. */
+@Composable
+private fun SavingsPage(entries: List<Entry>, onOpen: (Entry) -> Unit) {
+    val pot = remember(entries) { Ledger.savings(entries) }
+    val months = remember(pot) { pot.payments.groupBy { YearMonth.from(it.date) }.toList() }
+    LazyColumn(Modifier.testTag("savings list"), contentPadding = PaddingValues(bottom = 96.dp)) {
+        if (pot.payments.isEmpty()) item {
+            Empty(Icons.Rounded.Savings, "No savings yet", "Open a payment to your savings account and choose the Savings category. It is then added up here.")
+        } else item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).moneyCard().padding(16.dp)) {
+                MicroHeader("Current savings", color = Palette.Savings)
+                Spacer(Modifier.height(4.dp))
+                FitText(Money.format(pot.held), Money.format(pot.held), color = Palette.Savings, style = MaterialTheme.typography.displaySmall)
+                Spacer(Modifier.height(8.dp))
+                LedgerLine("Put in", Money.format(pot.putIn, sign = true), Palette.Savings)
+                LedgerLine("Taken out", Money.format(-pot.takenOut), Palette.Text)
+                Text("Added up from payments in the Savings category. Interest, and money saved before your first statement, are not included.",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+        for ((month, payments) in months) {
+            item(key = "m$month") {
+                val net = -payments.sumOf { it.pence }
+                EdgeRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) {
+                    MicroHeader(month.month.getDisplayName(TextStyle.FULL, Locale.UK) + " " + month.year)
+                    Text(Money.format(net, sign = true), color = Palette.Savings, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            items(payments, key = { it.id }) { e ->
+                Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CategoryBadge(e.category)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(e.note.ifBlank { e.description }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text((if (e.pence < 0) "Put in" else "Taken out") + " · " + e.date.format(DAY) + " · " + e.account, color = Palette.Muted,
+                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    // Seen from the savings: a payment into them adds.
+                    Text(Money.format(-e.pence, sign = true), color = if (e.pence < 0) Palette.Savings else Palette.Text, maxLines = 1, softWrap = false,
+                        fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
     }
 }

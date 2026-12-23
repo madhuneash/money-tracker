@@ -80,6 +80,7 @@ class DocsPicturesTest {
             val repo = app.session.repo!!
             repo.add("Monzo", Csv.parse(current()), "statement")
             repo.add("HSBC Rewards credit card", Csv.parse(card()), "statement")
+            for (e in repo.entries().filter { it.description == "TO SAVINGS ACCOUNT" }) repo.setCategory(e.id, "Savings", similar = false)
             repo.setBudget("Groceries", 30000)
             repo.setBudget("Eating out", 12000)
             repo.setBudget("Transport", 8000)
@@ -102,6 +103,8 @@ class DocsPicturesTest {
             compose.onNodeWithTag("spending list").performScrollToNode(androidx.compose.ui.test.hasText("CARRIED FORWARD"))
             compose.onNodeWithTag("spending list").performTouchInput { swipeUp() }
             shot("phone-month")
+            tap("Savings"); see("CURRENT SAVINGS")
+            shot("phone-savings")
             tap("Budget"); see("OVER BUDGET") // the pace line under an over-spent budget
             shot("phone-budget")
             // Invented gift cards, as a sync would bring them, and a bill paid by gift card waiting for its card.
@@ -118,7 +121,7 @@ class DocsPicturesTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
             tap("Gift cards"); see("YOUR CARDS"); see("Morrisons card")
             shot("phone-gifts")
-            compose.onAllNodesWithText("Not a gift card").onLast().performClick()
+            compose.onAllNodesWithText("Not a gift card").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) // the Add button may cover it
             shot("phone-notgift", having = "Not a gift card?")
             tap("Cancel")
             compose.onAllNodesWithText("Morrisons", substring = false).onFirst().performClick()
@@ -184,6 +187,7 @@ class DocsPicturesTest {
             line(b, m.atDay(3), "OCTOPUS ENERGY", -(7800L + r.nextInt(2500)))
             line(b, m.atDay(5), "EE LIMITED", -2000)
             line(b, m.atDay(8), "NETFLIX.COM", -1099)
+            line(b, m.atDay(9), "TO SAVINGS ACCOUNT", if (m.monthValue == 9) 15000L else -(20000L + 2500 * m.monthValue % 10000))
             line(b, m.atDay(12), "PUREGYM", -2499)
         }
     }.toString()

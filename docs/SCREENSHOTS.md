@@ -10,7 +10,7 @@ visits. None of it is anyone's real spending. To take them again after changing 
 
 ### Overview
 Money brought forward from earlier months, this month's income and expenses, what is carried forward,
-the savings rate, and six months of spending at a glance. Click a bar to open that month.
+what is in savings, the savings rate, and six months of spending at a glance. Click a bar to open that month.
 
 ![Overview page of the dashboard](images/laptop-overview.png)
 
@@ -83,6 +83,7 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 </tr>
 <tr>
 <td align="center"><img src="images/phone-gifts.png" alt="Gift cards" width="200"><br><b>Gift cards</b><br>What is left on each card. Name a card, and choose which card paid a gift card payment.</td>
+<td align="center"><img src="images/phone-savings.png" alt="Savings" width="200"><br><b>Savings</b><br>What is in savings now, what went in and came out, and every payment behind it.</td>
 </tr>
 </table>
 

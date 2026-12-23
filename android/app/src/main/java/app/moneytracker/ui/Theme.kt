@@ -119,6 +119,8 @@ object Palette {
     val Green: Color @Composable @ReadOnlyComposable get() = if (SchemeIsDark) Color(0xFF10B981) else Color(0xFF047857)
     val Red: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.error
     val Amber: Color @Composable @ReadOnlyComposable get() = if (SchemeIsDark) Color(0xFFF59E0B) else Color(0xFFB45309)
+    /** Money in savings: a dark, quiet yellow, apart from the green and red of money in and out. */
+    val Savings: Color @Composable @ReadOnlyComposable get() = if (SchemeIsDark) Color(0xFFCBA135) else Color(0xFF856404)
     /** Neutral progress and information: a cool silver-blue. */
     val Steel: Color @Composable @ReadOnlyComposable get() = if (SchemeIsDark) Color(0xFF7DA2D6) else Color(0xFF3B5B94)
     /** The reveal behind a row swiped right. */

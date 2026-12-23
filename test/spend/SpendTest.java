@@ -1823,6 +1823,19 @@ public final class SpendTest {
         eq(50000L, oct.get("saved"), "moved to savings in October");
         eq(300000L - 10000 - 40000 - 50000, nov.get("broughtForward"), "October's salary, less spending, India and savings, carries into November");
         eq(0L, nov.get("saved"), "nothing saved in November");
+        flow.add("Monzo", Csv.parse("""
+                Transaction ID,Date,Name,Amount,Description
+                f7,07/11/2026,Savings pot,120.00,FROM SAVINGS ACCOUNT
+                """, false));
+        String fromSavings = ((List<?>) flow.summary("2026-11").get("transactions")).stream().map(o -> (Map<?, ?>) o)
+                .filter(t -> Long.valueOf(12000L).equals(t.get("pence"))).map(t -> (String) t.get("id")).findFirst().orElseThrow();
+        flow.setCategory(fromSavings, "Savings", null);
+        Map<String, Object> pot = flow.savingsPot();
+        eq("38000 50000 12000", pot.get("held") + " " + pot.get("putIn") + " " + pot.get("takenOut"), "current savings: put in less taken out");
+        eq("[2026-11 38000, 2026-10 50000]", ((List<?>) pot.get("months")).stream().map(o -> (Map<?, ?>) o)
+                .map(m -> m.get("month") + " " + m.get("held")).toList().toString(), "savings at the end of each month, newest first");
+        eq(-12000L, flow.summary("2026-11").get("saved"), "a month that took savings out");
+        eq(8000L, flow.summary("2026-11").get("income"), "money back from savings is not income");
         eq(false, flow.categoryList().stream().anyMatch(c -> "Savings".equals(c.get("name")) && "spend".equals(c.get("kind"))),
                 "Savings is not spending");
 

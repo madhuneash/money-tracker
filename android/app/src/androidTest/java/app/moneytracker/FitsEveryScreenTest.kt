@@ -138,7 +138,8 @@ class FitsEveryScreenTest {
             compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
             val repo = app.session.repo!!
             val m = LocalDate.now().withDayOfMonth(1)
-            repo.add("Monzo", Csv.parse("Date,Description,Amount\n$m,ACME LTD SALARY,12850.00\n$m,RENT LANDLORD SO,-1950.00\n$m,NETFLIX.COM,-10.99\n$m,COUNCIL TAX,-154.00"), "statement")
+            repo.add("Monzo", Csv.parse("Date,Description,Amount\n$m,ACME LTD SALARY,12850.00\n$m,RENT LANDLORD SO,-1950.00\n$m,NETFLIX.COM,-10.99\n$m,COUNCIL TAX,-154.00\n$m,TO SAVINGS ACCOUNT,-10500.00"), "statement")
+            repo.setCategory(repo.entries().first { it.description == "TO SAVINGS ACCOUNT" }.id, "Savings", similar = false)
             repo.add("HSBC Rewards credit card", Csv.parse("Date,Description,Amount\n$m,TESCO STORES,-1234.56\n$m,A SHOP WITH A VERY LONG NAME INDEED LTD,-19.99"), "statement")
             repo.setBudget("Groceries", 30000); repo.setBudget("Bills", 500000)
             repo.saveBill(BillDraft("Morrisons", m.toString(), 1840, "gift", listOf(BillItem("Groceries", 1, 1840))))
@@ -155,6 +156,9 @@ class FitsEveryScreenTest {
             tap(if (has("Budget")) "Budget" else "Budgets"); at("budget")
             compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle(); at("gifts")
             compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle(); at("gifts lower")
+            compose.onAllNodes(hasText("Savings") or hasContentDescription("Savings")).onFirst().performClick(); see("CURRENT SAVINGS"); at("savings")
+            compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle()
+            compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle()
             compose.onAllNodes(hasScrollAction()).onLast().swipeTo("Not a gift card"); compose.onAllNodesWithText("Not a gift card").onFirst().performClick(); see("Not a gift card?"); at("not a gift")
             back()
             compose.onAllNodesWithText("Edit card").onFirst().performClick(); see("What the card is worth"); at("edit gift card")
