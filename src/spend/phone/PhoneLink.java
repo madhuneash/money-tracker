@@ -167,6 +167,7 @@ public final class PhoneLink {
                 // Before the payments: it says which waiting bills were already paid together.
                 store.mergeOrders(body.get("orders") instanceof List<?> o ? o : none);
                 store.mergeDates(body.get("dates") instanceof List<?> d ? d : none);
+                store.mergeRuleChanges(body.get("ruleChanges") instanceof List<?> r ? r : none);
                 Map<String, Object> reply = new LinkedHashMap<>(store.syncWithPhone(
                         body.get("transactions") instanceof List<?> t ? t : none,
                         body.get("rules") instanceof Map<?, ?> r ? r : Map.of(),

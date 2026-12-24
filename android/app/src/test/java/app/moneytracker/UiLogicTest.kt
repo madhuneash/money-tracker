@@ -27,6 +27,26 @@ class UiLogicTest {
         assertEquals("", Calculator.press("", "+"))
     }
 
+    @Test fun oldGiftCardsAreMarkedAsUsedUp() {
+        val day = { d: String -> LocalDate.parse(d) }
+        fun card(id: String, bought: String) = GiftCard(id, day(bought), "VOUCHERSTORE", 8000, 10000, "one4all", false, emptyList())
+        fun paid(id: String, on: String, pence: Long) = Entry(id, day(on), GiftCards.ACCOUNT, "Boots", -pence, "Health")
+        val cards = listOf(card("new", "2026-11-05"), card("b", "2026-10-05"), card("a", "2026-09-05"))
+        val old = GiftCards.old(cards, day("2026-11-01"))
+        assertEquals(listOf("b", "a"), old.map { it.id })
+        val closed = GiftCards.view(cards, old.map { GiftAction("used", card = it.id, label = "2026-10-31") }, emptyList())
+        assertEquals(listOf(10000L, 0L, 0L), closed.map { it.left })
+        // A bill from before then came off the old cards; a later one off the new card.
+        val bills = listOf(paid("p1", "2026-10-20", 3000), paid("p2", "2026-11-20", 2000))
+        val t = GiftCards.tally(closed, bills)
+        assertEquals("worth, spent, used up, left", listOf(30000L, 5000L, 17000L, 8000L), listOf(t.worth, t.spent, t.gone, t.left))
+        assertEquals("an old bill can still be put on one", listOf("a", "b"), GiftCards.fitting(closed, bills[0]).map { it.id })
+        assertEquals(listOf("new"), GiftCards.fitting(closed, bills[1]).map { it.id })
+        assertEquals("This card was marked as used up by then. Put it back first.", GiftCards.linkProblem(closed, bills[1], "a"))
+        val back = GiftCards.view(closed, listOf(GiftAction("used", card = "a")), emptyList())
+        assertEquals("put back", listOf(10000L, 0L, 10000L), back.map { it.left })
+    }
+
     @Test fun giftCardsWithChangesMadeOnThePhone() {
         val day = { d: String -> LocalDate.parse(d) }
         val argos = GiftCard("c1", day("2026-10-01"), "VOUCHERSTORE", 4000, 5000, "Argos card", false,

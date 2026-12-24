@@ -101,6 +101,11 @@ public final class Store {
         db.run("CREATE TABLE IF NOT EXISTS gift_refs (ref TEXT PRIMARY KEY, transaction_id TEXT NOT NULL)");
         // Cards you moved by hand to the grocery cards or the shopping ones.
         db.run("CREATE TABLE IF NOT EXISTS gift_kinds (transaction_id TEXT PRIMARY KEY, kind TEXT NOT NULL)");
+        // Cards you said are used up, and the last day a bill can still have been paid with them.
+        db.run("CREATE TABLE IF NOT EXISTS gift_closed (transaction_id TEXT PRIMARY KEY, until TEXT NOT NULL)");
+        // Rules that were removed, so that a phone still holding one does not bring it back at the next sync.
+        db.run("CREATE TABLE IF NOT EXISTS removed_rules (keyword TEXT PRIMARY KEY)");
+
         // Bills read as paid by gift card that you said were not, so a phone still holding the old reading is corrected.
         db.run("CREATE TABLE IF NOT EXISTS gift_moved (transaction_id TEXT PRIMARY KEY, account TEXT NOT NULL)");
         // Payments taken off their card by hand: never put on one again by themselves.
@@ -122,6 +127,7 @@ public final class Store {
             // Something bought with a card counts at its full value; earlier versions kept what it cost you instead.
             db.run("UPDATE transactions SET pence = -(SELECT SUM(value) FROM gift_uses WHERE transaction_id = transactions.id) "
                     + "WHERE id IN (SELECT transaction_id FROM gift_uses GROUP BY transaction_id HAVING SUM(value) > 0)");
+            noteRemovedRules();
             separateCategories();
             if (country == Country.UK) mergeIndiaNames();
             splitBills();
@@ -137,6 +143,7 @@ public final class Store {
                 for (String table : List.of("transactions", "items", "rules", "budgets"))
                     db.run("DROP TABLE " + table);
             db.createSchema();
+            noteRemovedRules();
             seed();
             separateCategories();
             migrate(old);
@@ -745,6 +752,14 @@ public final class Store {
         });
     }
 
+    /** However a rule is removed or made, [removed_rules] follows. */
+    private void noteRemovedRules() {
+        db.run("CREATE TRIGGER IF NOT EXISTS rule_removed AFTER DELETE ON category_rules BEGIN "
+                + "INSERT OR IGNORE INTO removed_rules (keyword) VALUES (OLD.keyword); END");
+        db.run("CREATE TRIGGER IF NOT EXISTS rule_added AFTER INSERT ON category_rules BEGIN "
+                + "DELETE FROM removed_rules WHERE keyword = NEW.keyword; END");
+    }
+
     private void separateCategories() {
         // Money sent to India is tracked on its own, apart from UK spending.
         if (country == Country.UK) {
@@ -825,9 +840,36 @@ public final class Store {
         });
     }
 
+    /**
+     * Says cards are used up without saying on what: nothing more is left on them, and no spending is added.
+     * Bills up to the day [until] can still be put on them. Empty puts what is left back.
+     */
+    public synchronized void setCardsUsed(List<?> ids, String until) throws IOException {
+        if (ids.isEmpty() || ids.size() > 2000) throw new IllegalArgumentException("Choose some cards.");
+        change(() -> {
+            for (Object id : ids) closeCard(id instanceof String s ? s : "", until);
+            return null;
+        });
+    }
+
+    private void closeCard(String id, String until) {
+        if (db.number("SELECT COUNT(*) FROM spend_lines WHERE id = ? AND category = ?", id, GIFT_CARDS) == 0)
+            throw new IllegalArgumentException("Unknown gift card.");
+        db.run("DELETE FROM gift_closed WHERE transaction_id = ?", id);
+        if (!until.isEmpty())
+            db.run("INSERT INTO gift_closed (transaction_id, until) VALUES (?, ?)", id, LocalDate.parse(until).toString());
+    }
+
+    /** What a card can still pay on [day]: one marked as used up only pays for what was bought by then. */
+    public static long leftOn(Map<String, Object> card, String day) {
+        String until = (String) card.get("closed");
+        return until.isEmpty() || day.compareTo(until) <= 0 ? (Long) card.get("rest") : 0;
+    }
+
     public synchronized List<Map<String, Object>> giftCards() {
         List<Map<String, Object>> cards = db.rows("SELECT s.id, s.date, s.description, -s.pence AS paid, "
-                + "g.face, g.label, COALESCE((SELECT kind FROM gift_kinds k WHERE k.transaction_id = s.id), '') AS kind "
+                + "g.face, g.label, COALESCE((SELECT kind FROM gift_kinds k WHERE k.transaction_id = s.id), '') AS kind, "
+                + "COALESCE((SELECT until FROM gift_closed x WHERE x.transaction_id = s.id), '') AS closed "
                 + "FROM spend_lines s LEFT JOIN gift_cards g ON g.transaction_id = s.id "
                 + "WHERE s.category = ? AND (s.pence < 0 OR s.account = ?) ORDER BY s.date DESC, s.id",
                 GIFT_CARDS, POINTS_ACCOUNT);
@@ -852,7 +894,8 @@ public final class Store {
             card.put("assumed", assumed);
             card.put("label", card.get("label") == null ? "" : card.get("label"));
             card.put("used", used);
-            card.put("left", face - used);
+            card.put("rest", face - used); // not accounted for, though nothing is left on one marked as used up
+            card.put("left", "".equals(card.get("closed")) ? face - used : 0L);
             card.put("saved", used - cost);
             card.put("uses", uses);
             card.put("group", cardGroup((String) card.get("kind"), (String) card.get("label"), perks, uses));
@@ -1017,6 +1060,7 @@ public final class Store {
                 throw new IllegalArgumentException("Unknown points card.");
             db.run("DELETE FROM gift_cards WHERE transaction_id = ?", id);
             db.run("DELETE FROM gift_refs WHERE transaction_id = ?", id);
+            db.run("DELETE FROM gift_closed WHERE transaction_id = ?", id);
             return null;
         });
     }
@@ -1047,7 +1091,9 @@ public final class Store {
      * never loses a penny. The card is fixed as it stands, so later rules cannot move it or change its value.
      */
     private long takeFromCard(Map<String, Object> card, String day, long value) {
-        long face = (Long) card.get("face"), paid = (Long) card.get("paid"), left = (Long) card.get("left");
+        long face = (Long) card.get("face"), paid = (Long) card.get("paid"), left = leftOn(card, day);
+        if (value > left && left < (Long) card.get("rest"))
+            throw new IllegalArgumentException("This card was marked as used up by then. Put it back first.");
         if (value > left)
             throw new IllegalArgumentException("Only " + money(left) + " is left on this card.");
         if (day.compareTo((String) card.get("date")) < 0)
@@ -1089,7 +1135,7 @@ public final class Store {
         // Its value was only a guess, and this payment is exactly what it was bought for: that is its value.
         if ((Boolean) card.get("assumed") && ((List<?>) card.get("uses")).isEmpty() && value == (Long) card.get("paid")) {
             card.put("face", value);
-            card.put("left", value);
+            card.put("rest", value);
         }
         long cost = takeFromCard(card, (String) payment.get("date"), value);
         use(payment, card, value, cost);
@@ -1118,16 +1164,16 @@ public final class Store {
         String from = (value > ONE_CARD ? month.minusMonths(1) : month).atDay(1).toString(), start = month.atDay(1).toString();
         java.util.function.Predicate<Map<String, Object>> own = c -> ((String) c.get("label")).toLowerCase(Locale.UK).contains(word);
         List<Map<String, Object>> cards = giftCards().stream()
-                .filter(c -> (Long) c.get("left") > 0 && ((String) c.get("date")).compareTo(day) <= 0 && ((String) c.get("date")).compareTo(from) >= 0
+                .filter(c -> leftOn(c, day) > 0 && ((String) c.get("date")).compareTo(day) <= 0 && ((String) c.get("date")).compareTo(from) >= 0
                         && (own.test(c) || ANY_SHOP.matcher(((String) c.get("label")).toLowerCase(Locale.UK).replaceAll("[^a-z0-9]", "")).find()))
                 .sorted(java.util.Comparator.comparing((Map<String, Object> c) -> !own.test(c))
                         .thenComparing(c -> ((String) c.get("date")).compareTo(start) < 0)
                         .thenComparing(c -> (String) c.get("date")).thenComparing(c -> (String) c.get("id"))).toList();
-        if (cards.stream().mapToLong(c -> (Long) c.get("left")).sum() < value) return;
+        if (cards.stream().mapToLong(c -> leftOn(c, day)).sum() < value) return;
         long rest = value;
         for (var card : cards) {
             if (rest == 0) break;
-            long take = Math.min(rest, (Long) card.get("left")), share = takeFromCard(card, day, take);
+            long take = Math.min(rest, leftOn(card, day)), share = takeFromCard(card, day, take);
             use(payment, card, take, share);
             rest -= take;
         }
@@ -1152,6 +1198,7 @@ public final class Store {
         String word = shopWord(shop);
         List<Map<String, Object>> fit = cards.stream()
                 .filter(c -> ((List<?>) c.get("uses")).isEmpty() && ((String) c.get("date")).compareTo(date) <= 0
+                        && leftOn(c, date) > 0
                         && (value == (Long) c.get("face") || (Boolean) c.get("assumed") && value == (Long) c.get("paid")))
                 .sorted(java.util.Comparator.comparing((Map<String, Object> c) -> (String) c.get("date"))).toList();
         for (var c : fit) if (((String) c.get("label")).toLowerCase(Locale.UK).contains(word)) return c;
@@ -1406,6 +1453,12 @@ public final class Store {
                     case "rename" -> setGiftCard(card, (Long) card(card).get("face"),
                             a.get("label") instanceof String l ? l : "");
                     case "kind" -> setCardKind(card, a.get("label") instanceof String l ? l : "");
+                    // Used up by the day in "label", or not after all when that is empty.
+                    case "used" -> {
+                        String until = a.get("label") instanceof String l ? l : "";
+                        if (!until.isEmpty() && !until.matches("\\d{4}-\\d\\d-\\d\\d")) throw new IllegalArgumentException("Unknown date.");
+                        closeCard(card, until);
+                    }
                     // What the card is worth, in pence.
                     case "value" -> setGiftCard(card, a.get("label") instanceof String l && l.matches("\\d{1,9}") ? Long.parseLong(l) : 0,
                             (String) card(card).get("label"));
@@ -2038,6 +2091,12 @@ public final class Store {
                         .map(Store::view).toList());
     }
 
+    /** Every payment there is, as [summary] gives one month's, for searching. */
+    public synchronized Map<String, Object> payments() {
+        return map("transactions", db.rows(VIEW + "ORDER BY s.date DESC, s.id").stream().map(Store::view).toList(),
+                "giftParts", giftParts(), "orders", orders());
+    }
+
     // ---------------------------------------------------------------- phone sync
 
     private static final java.util.regex.Pattern SYNC_ID = java.util.regex.Pattern.compile("[0-9a-f]{24}");
@@ -2051,6 +2110,22 @@ public final class Store {
     public synchronized Map<String, Object> syncWithPhone(List<?> transactions, Map<?, ?> rules, Map<?, ?> budgets,
                                                           List<?> deleted) throws IOException {
         return syncWithPhone(transactions, rules, budgets, deleted, List.of());
+    }
+
+    /**
+     * Rules made or removed on the phone since its last sync, taken before the rest: a removed one goes here
+     * too, and one made again there may come back.
+     */
+    public synchronized void mergeRuleChanges(List<?> changes) throws IOException {
+        if (changes.size() > 2_000) throw new IllegalArgumentException("Too much to sync at once.");
+        if (changes.isEmpty()) return;
+        change(() -> {
+            for (Object o : changes)
+                if (o instanceof Map<?, ?> c && c.get("keyword") instanceof String keyword)
+                    if (Boolean.TRUE.equals(c.get("removed"))) db.run("DELETE FROM category_rules WHERE keyword = ?", keyword);
+                    else db.run("DELETE FROM removed_rules WHERE keyword = ?", keyword);
+            return null;
+        });
     }
 
     /** [items]: what was bought, per payment, read from bills on the phone. A payment with items here keeps them. */
@@ -2142,7 +2217,8 @@ public final class Store {
             finishImport(statementImport, counts[0] - typed);
             for (var e : rules.entrySet())
                 if (e.getKey() instanceof String keyword && e.getValue() instanceof String category
-                        && keyword.length() >= 3 && keyword.length() <= 40) {
+                        && keyword.length() >= 3 && keyword.length() <= 40
+                        && db.number("SELECT COUNT(*) FROM removed_rules WHERE keyword = ?", keyword.toLowerCase(Locale.UK)) == 0) {
                     validCategory(category);
                     db.run("INSERT OR IGNORE INTO category_rules (keyword, category_id) VALUES (?, ?)",
                             keyword.toLowerCase(Locale.UK), categoryId(category));
@@ -2209,6 +2285,7 @@ public final class Store {
         return map("added", counts[0], "recategorised", counts[1], "conflicts", counts[2], "removed", counts[3],
                 "transactions", linesForPhone(),
                 "rules", rulesForPhone(),
+                "rulesRemoved", db.rows("SELECT keyword FROM removed_rules").stream().map(r -> r.get("keyword")).toList(),
                 // Phones before 1.4 read "budgets": only the ones running this month.
                 "budgets", db.rows("SELECT c.name AS category, b.pence FROM budgets b JOIN categories c ON c.id = b.category_id "
                         + "WHERE " + Budgets.activeIn("b"), YearMonth.now().toString(), YearMonth.now().toString()),

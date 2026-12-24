@@ -269,6 +269,8 @@ public final class App {
                 send(x, 200, "application/json", Json.write(Map.of("countries", stores.keySet().stream()
                         .map(c -> Store.map("code", c.code, "label", c.label, "currency", c.currency, "symbol", c.symbol))
                         .toList())));
+            } else if (path.equals("/api/payments")) {
+                send(x, 200, "application/json", Json.write(store.payments()));
             } else if (path.equals("/api/summary")) {
                 send(x, 200, "application/json", Json.write(store.summary(query.get("month"))));
             } else send(x, 404, "text/plain", "Not found");
@@ -427,6 +429,11 @@ public final class App {
                     throw new IllegalArgumentException("Choose the date of the purchase.");
                 store.useGiftCard(text(m, "id"), date, text(m, "shop"), whole(m, "value"),
                         text(m, "category"));
+            }
+            case "/api/giftcard/used" -> {
+                Map<?, ?> m = object(body);
+                if (!(m.get("ids") instanceof List<?> ids)) throw new IllegalArgumentException("Choose some cards.");
+                store.setCardsUsed(ids, text(m, "until"));
             }
             case "/api/giftcard/link" -> {
                 Map<?, ?> m = object(body);

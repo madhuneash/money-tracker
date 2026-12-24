@@ -6,6 +6,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,6 +41,8 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     var renaming by remember { mutableStateOf<GiftCard?>(null) }
     var linking by remember { mutableStateOf<Entry?>(null) }
     var notGift by remember { mutableStateOf<GiftCard?>(null) }
+    var closing by remember { mutableStateOf(false) }
+    var showDone by remember { mutableStateOf(false) }
     val repo = session.repo
     val cards = remember(session.entries, version, repo) { runCatching { repo?.giftCards() }.getOrNull() ?: emptyList() }
     val waiting = remember(cards, session.entries) { GiftCards.unlinked(cards, session.entries) }
@@ -50,16 +56,18 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)) {
         // All cards against everything paid with them: which card paid what makes no difference here.
         if (cards.isNotEmpty() || waiting.isNotEmpty()) item {
-            val t = remember(cards, session.entries) { GiftCards.tally(cards, session.entries) }
-            val left = remember(t) { CardKind.entries.associateWith { k -> GiftCards.tally(cards.filter { it.group == k }, waiting.filter { GiftCards.kindOf(it) == k }) } }
+            val left = remember(cards, waiting) { CardKind.entries.associateWith { k -> GiftCards.tally(cards.filter { it.group == k }, waiting.filter { GiftCards.kindOf(it) == k }) } }
+            val t = left.values.reduce { a, b -> a + b }
             SectionCard {
                 TallyRow(if (t.count == 1) "1 gift card bought, worth" else "${t.count} gift cards bought, worth", Money.format(t.worth))
                 TallyRow("Paid by gift card", "-" + Money.format(t.spent))
+                if (t.gone > 0) TallyRow("Marked as used up", "-" + Money.format(t.gone))
                 HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Palette.Line)
                 TallyRow(if (t.left < 0) "Spent beyond the cards here" else "Left on your cards", Money.format(kotlin.math.abs(t.left)), bold = true)
                 for ((k, own) in left) if (own.count > 0 || own.spent > 0)
                     TallyRow(k.words[0] + if (own.left < 0) ", overspent" else "", Money.format(kotlin.math.abs(own.left)))
                 Text("The cards cost you ${Money.format(t.paid)}.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                if (cards.any { it.left > 0 }) TextLink("Mark old cards as used up", onClick = { closing = true })
             }
         }
         item {
@@ -99,12 +107,57 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
             Empty(Icons.Rounded.CardGiftcard, "No gift cards here yet",
                 "Gift cards come from your laptop. Pair it in Settings, under Laptop, then sync.")
         }
+        val cardRow: @Composable (GiftCard) -> Unit = { c ->
+            CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } },
+                onUsed = { change { repo?.setCardsUsed(listOf(c.id), if (c.closed == null) java.time.LocalDate.now() else null) } })
+        }
         for (kind in CardKind.entries) {
-            val mine = cards.filter { it.group == kind }
+            val mine = cards.filter { it.group == kind && it.closed == null }
             if (mine.isEmpty()) continue
             item(key = kind.key) { SectionHead("Your cards: ${kind.words[0]}") }
-            items(mine, key = { "c" + it.id }) { c -> CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } }) }
+            items(mine, key = { "c" + it.id }) { cardRow(it) }
         }
+        // Out of the way, but there to be put back.
+        val done = cards.filter { it.closed != null }
+        if (done.isNotEmpty()) {
+            item(key = "used up") {
+                EdgeRow(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    TextLink("${done.size} used up", onClick = { showDone = !showDone },
+                        trailing = if (showDone) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore)
+                    if (showDone) TextLink("Put all back", onClick = { change { repo?.setCardsUsed(done.map { it.id }, null) } }, color = Palette.Muted)
+                }
+            }
+            if (showDone) items(done, key = { "c" + it.id }) { cardRow(it) }
+        }
+    }
+
+    if (closing) {
+        var first by remember { mutableStateOf(java.time.LocalDate.now().withDayOfMonth(1)) }
+        val old = remember(first, cards) { GiftCards.old(cards, first) }
+        FormSheet(onDismissRequest = { closing = false },
+            title = { Text("Mark old cards as used up") },
+            text = {
+                Column {
+                    Text("Cards bought before", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { first = first.minusMonths(1) }) { Icon(Icons.Rounded.ChevronLeft, "Earlier") }
+                        FitText(first.format(DAY), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        IconButton(enabled = first.isBefore(java.time.LocalDate.now().withDayOfMonth(1)), onClick = { first = first.plusMonths(1) }) { Icon(Icons.Rounded.ChevronRight, "Later") }
+                    }
+                    Text(when (old.size) {
+                        0 -> "No cards from before then have anything left."
+                        1 -> "1 card with ${Money.format(old[0].left)} left on it."
+                        else -> "${old.size} cards with ${Money.format(old.sumOf { it.left })} left on them."
+                    }, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
+                    Text("Nothing is added to your spending. Bills from before then can still be put on them, and you can put the cards back.",
+                        color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = { PopButton(enabled = old.isNotEmpty(), onClick = {
+                change { repo?.setCardsUsed(old.map { it.id }, first.minusDays(1)) }
+                closing = false
+            }) { ButtonText("Mark as used up", "Used up") } },
+            dismissButton = { TextButton(onClick = { closing = false }) { Text("Cancel") } })
     }
 
     notGift?.let { c ->
@@ -173,7 +226,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                         RadioButton(selected = chosen == c.id, onClick = { chosen = c.id })
                         Column {
                             Text(c.name)
-                            Text("bought ${c.date.format(DAY)} · ${Money.format(c.left)} left", color = Palette.Muted,
+                            Text("bought ${c.date.format(DAY)} · " + if (c.closed == null) "${Money.format(c.left)} left" else "used up", color = Palette.Muted,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -194,7 +247,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
 }
 
 @Composable
-private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, onUnlink: (String) -> Unit) {
+private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, onUnlink: (String) -> Unit, onUsed: () -> Unit) {
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -207,11 +260,12 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
             Spacer(Modifier.width(12.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(Money.format(c.left), fontWeight = FontWeight.SemiBold)
-                Text("left", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Text(if (c.closed == null) "left" else "used up", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
         EdgeRow {
             TextLink("Edit card", onRename)
+            if (c.closed != null) TextLink("Put back", onUsed) else if (c.left > 0) TextLink("Used up", onUsed)
             if (c.paid > 0) TextLink("Not a gift card", onNotGift, color = Palette.Muted) // points cards are not payments
         }
         for (u in c.uses) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {

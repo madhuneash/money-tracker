@@ -1478,6 +1478,15 @@ public final class SpendTest {
         eq(3, syncById.size(), "no duplicates");
         eq(true, syncBack.get("rules").toString().contains("pret a"), "phone rule added");
         eq(true, syncBack.get("budgets").toString().contains("15000"), "phone budget added");
+        // A rule removed on one side stays removed, though the other still has it.
+        synced.removeRule("pret a");
+        Map<String, Object> ruleBack = synced.syncWithPhone(List.of(), Map.of("pret a", "Work lunches"), Map.of(), List.of());
+        eq("[] [pret a]", ruleBack.get("rules") + " " + ruleBack.get("rulesRemoved"), "the phone's copy does not bring it back");
+        synced.mergeRuleChanges(List.of(Map.of("keyword", "pret a", "removed", false)));
+        ruleBack = synced.syncWithPhone(List.of(), Map.of("pret a", "Health"), Map.of(), List.of());
+        eq("Health []", ((Map<?, ?>) ((List<?>) ruleBack.get("rules")).get(0)).get("category") + " " + ruleBack.get("rulesRemoved"), "made again on the phone");
+        synced.mergeRuleChanges(List.of(Map.of("keyword", "pret a", "removed", true)));
+        eq(List.of(), synced.rulesForPhone(), "removed on the phone");
         Map<String, Object> syncAgain = synced.syncWithPhone(List.of(), Map.of(), Map.of(), List.of(syncTyped, syncTesco));
         eq(1, syncAgain.get("removed"), "deleted on the phone: only the typed-in payment goes");
         eq(2, ((List<?>) syncAgain.get("transactions")).size(), "statement payment stays");
@@ -2087,6 +2096,20 @@ public final class SpendTest {
         eq(1, kinds.applyGiftActions(List.of(Store.map("kind", "kind", "card", fifth, "label", "other"))).size(), "only the two kinds");
         kinds.setCardKind(fifth, "");
         eq("[g, s, s, g, s]", groups.get(), "and back to working it out");
+        // Old cards marked as used up: nothing left on them, and nothing added to spending.
+        String third = (String) cardOn.apply(3).get("id"), oldest = (String) cardOn.apply(1).get("id");
+        long rest = (Long) cardOn.apply(3).get("left"), count = kinds.linesForPhone().size();
+        kinds.setCardsUsed(List.of(oldest, third), "2026-11-20");
+        eq("0 and " + rest, cardOn.apply(3).get("left") + " and " + cardOn.apply(3).get("rest"), "used up, though not on what");
+        eq(count, (long) kinds.linesForPhone().size(), "no payment is made up");
+        String late = "";
+        try { kinds.useGiftCard(third, "2026-11-21", "Argos", 100, "Shopping"); } catch (IllegalArgumentException e) { late = e.getMessage(); }
+        eq("This card was marked as used up by then. Put it back first.", late, "a purchase after it was used up");
+        kinds.useGiftCard(third, "2026-11-20", "Argos", 100, "Shopping");
+        eq(rest - 100, cardOn.apply(3).get("rest"), "one from before then still comes off it");
+        eq(List.of(), kinds.applyGiftActions(List.of(Store.map("kind", "used", "card", third, "label", ""), Store.map("kind", "used", "card", fifth, "label", "2026-11-30"))), "from the phone");
+        eq(rest - 100 + " and 0", cardOn.apply(3).get("left") + " and " + cardOn.apply(5).get("left"), "one put back, one used up");
+        eq(2, kinds.applyGiftActions(List.of(Store.map("kind", "used", "card", fifth, "label", "soon"), Store.map("kind", "used", "card", "nope", "label", ""))).size(), "neither is possible");
         // A database from before payments could take several cards.
         Path old = Files.createTempDirectory("spend-cards").resolve("spend.db");
         Store before = made.apply(old);

@@ -75,7 +75,7 @@ public class ApiTest {
         int checked = 0;
         while (paths.find()) {
             String path = paths.group(1);
-            boolean get = List.of("/api/summary", "/api/purchases", "/api/product", "/api/bill/payments", "/api/layouts").contains(path);
+            boolean get = List.of("/api/summary", "/api/payments", "/api/purchases", "/api/product", "/api/bill/payments", "/api/layouts").contains(path);
             if (get) web.get(path);
             else web.post(path, "{}");
             t.yes(web.status != 404, "page calls a path the server has: " + path);
@@ -209,6 +209,12 @@ public class ApiTest {
         String use = (String) list(card.get("uses")).get(0).get("id");
         web.post("/api/giftcard/undo", "{\"id\":\"" + use + "\"}");
         t.eq(5000L, find(summary(web).get("giftCards"), "id", perks).get("left"), "use undone");
+        web.post("/api/giftcard/used", "{\"ids\":[\"" + perks + "\"],\"until\":\"2026-11-30\"}");
+        t.eq(0L, find(summary(web).get("giftCards"), "id", perks).get("left"), "used up " + web.text);
+        web.post("/api/giftcard/used", "{\"ids\":[],\"until\":\"\"}");
+        t.eq("Choose some cards.", web.error(), "which cards is needed");
+        web.post("/api/giftcard/used", "{\"ids\":[\"" + perks + "\"],\"until\":\"\"}");
+        t.eq(5000L, find(summary(web).get("giftCards"), "id", perks).get("left"), "put back");
         web.post("/api/giftcard/mark", "{\"id\":\"" + perks + "\",\"gift\":false}");
         t.eq(200, web.status, "not a gift card " + web.text);
         t.eq(null, find(summary(web).get("giftCards"), "id", perks), "off the gift card list");

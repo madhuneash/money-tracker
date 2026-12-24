@@ -78,6 +78,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 manual INTEGER NOT NULL DEFAULT 0, paired TEXT, source TEXT NOT NULL, import_id INTEGER)""")
             db.execSQL("CREATE INDEX IF NOT EXISTS transactions_date ON transactions(date)")
             db.execSQL("CREATE TABLE IF NOT EXISTS rules (keyword TEXT PRIMARY KEY, category TEXT NOT NULL)")
+            // Rules made or removed here since the last sync.
+            db.execSQL("CREATE TABLE IF NOT EXISTS rule_changes (keyword TEXT PRIMARY KEY, removed INTEGER NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, pence INTEGER NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)")
             // File names are not kept: they often contain account numbers.
@@ -821,6 +823,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 .put("recurring", c.getInt(4)).put("changed", c.getString(5)))
         }
         return org.json.JSONObject().put("transactions", transactions).put("rules", org.json.JSONObject(rules() as Map<*, *>))
+            .put("ruleChanges", ruleChangesJson())
             .put("budgets", org.json.JSONObject(budgets() as Map<*, *>)).put("budgetList", budgetList)
             .put("deleted", deleted).put("items", items).put("country", country.code).put("giftActions", giftActionsJson())
             .put("itemsEdited", org.json.JSONArray(editedItems()))
@@ -880,6 +883,11 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                     changed++
                 }
             }
+        }
+        // Rules removed on the laptop go here too. One without this list has not heard of this phone's changes.
+        reply.optJSONArray("rulesRemoved")?.let { gone ->
+            for (i in 0 until gone.length()) db.execSQL("DELETE FROM rules WHERE keyword = ?", arrayOf<Any>(gone.getString(i)))
+            db.execSQL("DELETE FROM rule_changes")
         }
         // The laptop's rules and budgets win where both have one.
         reply.optJSONArray("rules")?.let { r ->
@@ -997,9 +1005,10 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         }
     }
 
-    private fun queue(action: GiftAction) {
+    private fun queue(vararg actions: GiftAction) {
         val a = giftActionsJson()
-        a.put(org.json.JSONObject().put("kind", action.kind).put("card", action.card).put("payment", action.payment).put("label", action.label))
+        for (action in actions)
+            a.put(org.json.JSONObject().put("kind", action.kind).put("card", action.card).put("payment", action.payment).put("label", action.label))
         setSetting(GIFT_ACTIONS, a.toString())
     }
 
@@ -1015,7 +1024,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                     (0 until uses.length()).map { uses.getJSONObject(it) }.map { u ->
                         GiftUse(u.getString("id"), LocalDate.parse(u.getString("date")), u.optString("shop"), u.getLong("value"),
                             u.optLong("cost"), u.optBoolean("unlink"))
-                    }, CardKind.entries.firstOrNull { it.key == c.optString("kind") })
+                    }, CardKind.entries.firstOrNull { it.key == c.optString("kind") },
+                    runCatching { LocalDate.parse(c.optString("closed")) }.getOrNull())
             }.getOrNull()
         }
     }
@@ -1041,6 +1051,20 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     /** What the gift card bought by payment [id] is worth, or null while that is not known. */
     fun giftValue(id: String): Long? = cardOf(id)?.takeIf { !it.assumed }?.face
         ?: giftActions().lastOrNull { it.kind == "value" && it.card == id }?.label?.toLongOrNull()
+
+    /**
+     * Says cards are used up, without saying on what: no spending is added. Bills up to [until] can still be put on
+     * them; null puts back what is left. The laptop takes it at the next sync.
+     */
+    fun setCardsUsed(ids: List<String>, until: LocalDate?) = transaction {
+        val known = giftCards().map { it.id }.toSet()
+        if (ids.isEmpty() || !known.containsAll(ids)) throw IllegalArgumentException("Unknown gift card.")
+        // Your last word on each is enough, and a sync takes only so many changes.
+        val left = giftActionsJson().let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+            .filterNot { it.optString("kind") == "used" && it.optString("card") in ids }
+        setSetting(GIFT_ACTIONS, org.json.JSONArray(left).toString())
+        queue(*ids.map { GiftAction("used", card = it, label = until?.toString().orEmpty()) }.toTypedArray())
+    }
 
     /** Moves a card to the grocery cards or the shopping ones. */
     fun setCardKind(id: String, kind: CardKind) = transaction {
@@ -1148,8 +1172,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             if (gift) { checkNotUsed(id, name); queue(GiftAction("category", card = id, label = name)) }
             db.execSQL("UPDATE transactions SET category = ?, manual = 1, paired = NULL WHERE id = ?", arrayOf<Any>(name, id))
         }
-        if (keyword.length >= 3 && (!gift || Categories.giftShop(keyword)))
-            db.execSQL("INSERT OR REPLACE INTO rules (keyword, category) VALUES (?, ?)", arrayOf<Any>(keyword, name))
+        if (keyword.length >= 3 && (!gift || Categories.giftShop(keyword))) putRule(keyword, name)
         refresh()
         ids.size
     }
@@ -1172,7 +1195,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         val keyword = if (similar) Categories.keyOf(description).takeUnless { gift && !Categories.giftShop(it) }.orEmpty() else ""
         var others = 0
         if (keyword.isNotEmpty()) {
-            db.execSQL("INSERT OR REPLACE INTO rules (keyword, category) VALUES (?, ?)", arrayOf<Any>(keyword, name))
+            putRule(keyword, name)
             // The rule is your latest word on these payments, so it also replaces earlier hand-set ones,
             // except those marked as gift cards one by one.
             db.rawQuery("SELECT id, description FROM transactions WHERE id <> ? AND NOT (manual = 1 AND category = ?)",
@@ -1187,8 +1210,21 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         Moved(name, keyword, others)
     }
 
+    private fun putRule(keyword: String, category: String) {
+        db.execSQL("INSERT OR REPLACE INTO rules (keyword, category) VALUES (?, ?)", arrayOf<Any>(keyword, category))
+        db.execSQL("INSERT OR REPLACE INTO rule_changes (keyword, removed) VALUES (?, 0)", arrayOf<Any>(keyword))
+    }
+
+    private fun ruleChangesJson() = org.json.JSONArray().also { a ->
+        db.rawQuery("SELECT keyword, removed FROM rule_changes", emptyArray<String>()).use { c ->
+            while (c.moveToNext()) a.put(org.json.JSONObject().put("keyword", c.getString(0)).put("removed", c.getInt(1) == 1))
+        }
+    }
+
     fun removeRule(keyword: String) = transaction {
         db.execSQL("DELETE FROM rules WHERE keyword = ?", arrayOf<Any>(keyword))
+        // The laptop has it too, and would send it back.
+        db.execSQL("INSERT OR REPLACE INTO rule_changes (keyword, removed) VALUES (?, 1)", arrayOf<Any>(keyword))
         refresh()
     }
 

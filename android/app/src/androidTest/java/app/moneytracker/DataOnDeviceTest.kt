@@ -414,6 +414,40 @@ class DataOnDeviceTest {
         assertEquals(listOf(LocalDate.of(2026, 8, 8)), r.entries().single { it.id == paid.id }.ordered)
     }
 
+    @Test fun removedRulesStayRemoved() {
+        val r = open()
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n2026-03-05,CORNER CAFFE,-3.00"), "statement")
+        r.setCategory(r.entries().single().id, "Eating out", similar = true)
+        val keyword = r.rules().keys.single()
+        fun sent() = r.syncPayload().getJSONArray("ruleChanges").toString()
+        assertEquals("""[{"keyword":"$keyword","removed":false}]""", sent())
+        fun reply(gone: String?) = org.json.JSONObject().put("transactions", org.json.JSONArray()).put("rules", org.json.JSONArray())
+            .also { if (gone != null) it.put("rulesRemoved", org.json.JSONArray(if (gone.isEmpty()) emptyList<String>() else listOf(gone))) }
+        r.mergeFromLaptop(reply(null))
+        assertEquals("a laptop that has not been updated: tell it again", 1, r.syncPayload().getJSONArray("ruleChanges").length())
+        r.mergeFromLaptop(reply(""))
+        assertEquals("told", "[]", sent())
+        assertEquals(setOf(keyword), r.rules().keys)
+        r.mergeFromLaptop(reply(keyword))
+        assertTrue("removed on the laptop", r.rules().isEmpty())
+        r.removeRule(keyword)
+        assertEquals("""[{"keyword":"$keyword","removed":true}]""", sent())
+    }
+
+    @Test fun oldCardsAreMarkedAsUsedUp() {
+        val r = open()
+        fun card(n: Int, closed: String = "") = org.json.JSONObject().put("id", "$n".repeat(24)).put("date", "2026-0$n-05").put("description", "VOUCHERSTORE")
+            .put("paid", 8000L).put("face", 10000L).put("label", "").put("assumed", false).put("closed", closed).put("uses", org.json.JSONArray())
+        r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("giftCards", org.json.JSONArray().put(card(3, "2026-03-31")).put(card(2)).put(card(1))))
+        assertEquals("closed on the laptop", listOf(0L, 10000L, 10000L), r.giftCards().map { it.left })
+        val ids = r.giftCards().map { it.id }
+        r.setCardsUsed(ids.drop(1), LocalDate.parse("2026-02-28"))
+        r.setCardsUsed(ids.take(2), null)
+        assertEquals(listOf(10000L, 10000L, 0L), r.giftCards().map { it.left })
+        assertEquals("one change for each card is sent", listOf("", "", "2026-02-28"), r.giftActions().filter { it.kind == "used" }.sortedByDescending { it.card }.map { it.label })
+        assertEquals("nothing is spent", 0, r.entries().size)
+    }
+
     @Test fun giftCardPartIsJoinedThoughItemsAreMisread() {
         val r = open()
         r.add("Monzo", Csv.parse("Date,Description,Amount\n21/11/2026,GADGETSHOP ONLINE,-4.50"), "statement")

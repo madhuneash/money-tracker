@@ -113,7 +113,7 @@ public final class BillMatch {
         }
         // Otherwise that shop's oldest card with enough left.
         var own = store.giftCards().stream().filter(c -> ((String) c.get("label")).toLowerCase(Locale.UK).contains(word)
-                        && ((String) c.get("date")).compareTo(date) <= 0 && (Long) c.get("left") >= gift)
+                        && ((String) c.get("date")).compareTo(date) <= 0 && Store.leftOn(c, date) >= gift)
                 .min(Comparator.comparing((Map<String, Object> c) -> (String) c.get("date")));
         if (own.isPresent()) {
             String part = store.addGiftPayment(date, shop, gift, List.of());
@@ -255,12 +255,12 @@ public final class BillMatch {
                 .filter(c -> ((String) c.get("label")).toLowerCase(Locale.UK).contains(word)
                         && ((String) c.get("date")).compareTo(date) <= 0)
                 // One of exactly this value first, then the oldest.
-                .sorted(Comparator.comparing((Map<String, Object> c) -> (Long) c.get("left") != total)
+                .sorted(Comparator.comparing((Map<String, Object> c) -> Store.leftOn(c, date) != total)
                         .thenComparing(c -> (String) c.get("date")))
                 .toList();
         // Oldest card with enough money left on it.
         for (var card : cards) {
-            if ((Long) card.get("left") >= total) {
+            if (Store.leftOn(card, date) >= total) {
                 String use = record(card, date, word, total);
                 store.setItems(use, lines, false);
                 return saved("Paid from the gift card bought on " + card.get("date") + ".");

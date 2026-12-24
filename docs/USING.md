@@ -116,7 +116,9 @@ Enter.
 
 - With **Also group similar payments** ticked, the payee's first words become a rule of your own. It
   moves matching payments now and in later imports, and wins over the built-in rules. Your rules are
-  listed under **Your category rules**, where they can be removed.
+  listed under **Your category rules**, where they can be removed. One removed on the laptop or the phone
+  goes from the other at the next sync.
+- The search box on **Transactions** looks through every date. Type a name, a category or an amount.
 - **Group categories** puts categories one level under another (Groceries and Eating out start under
   Food). A parent's total and budget include its subcategories.
 - **Bills** starts with subcategories: Electricity, Gas, Water, Rent, Wifi & broadband, Mobile, Council
@@ -289,6 +291,11 @@ any purchases on it first).
 
 **The total:** at the top, everything your gift cards are worth, less everything paid by gift card, is what is left.
 Bills count there whether or not it is known which card paid them, so choosing a card is optional.
+
+**Old cards:** cards you used up without recording on what still count as money left. Under **Your cards**, choose a day
+beside **Cards bought before** and press **Mark as used up** (on the phone, **Mark old cards as used up**). Nothing is added to
+your spending. Bills from before that day can still be put on them, and **Undo**, or **Not used up** on a card, puts it back.
+**Record as spent** is different: it adds what is left on the cards to your spending.
 
 **Groceries and shopping apart:** cards are listed in two groups, each with what is left. A card belongs where the shop
 in its name does (Tesco, Waitrose: groceries; Amazon, one4all: shopping & electronics), else where it was used; a

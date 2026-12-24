@@ -23,13 +23,18 @@ data class GiftCard(
     val label: String, val assumed: Boolean, val uses: List<GiftUse>,
     /** Chosen by hand; null works it out. */
     val kind: CardKind? = null,
+    /** You said it is used up: the last day a bill can still have been paid with it. */
+    val closed: LocalDate? = null,
 ) {
     /** The laptop's rule (Store.cardGroup): your choice, the shop in its name, where it was used, then where it was bought. */
     val group: CardKind get() = kind ?: CardKind.of(label) ?: uses.firstNotNullOfOrNull { CardKind.of(it.shop) }
         ?: if (GiftCards.PERKS.containsMatchIn(description.lowercase())) CardKind.GROCERIES else CardKind.SHOPPING
     val name: String get() = label.ifBlank { description }
     val used: Long get() = uses.sumOf { it.value }
-    val left: Long get() = face - used
+    /** Not accounted for by its purchases, though nothing is left on a card marked as used up. */
+    val rest: Long get() = face - used
+    val left: Long get() = if (closed == null) rest else 0
+    fun leftOn(day: LocalDate): Long = if (closed == null || !day.isAfter(closed)) rest else 0
 }
 
 /**
@@ -41,7 +46,7 @@ data class GiftUse(val paymentId: String, val date: LocalDate, val shop: String,
 
 /**
  * A change made on the phone, sent to the laptop at the next sync. "value": what [card] is worth, in pence. "kind": what it is for. "category": the payment [card] is now in
- * the category [label], so it is, or no longer is, a gift card. "paid": the bill [payment] was not paid by
+ * the category [label], so it is, or no longer is, a gift card. "used": [card] is used up since the day [label], or not after all when empty. "paid": the bill [payment] was not paid by
  * gift card but from the account [label].
  */
 data class GiftAction(val kind: String, val card: String = "", val payment: String = "", val label: String = "")
@@ -65,6 +70,7 @@ object GiftCards {
             when {
                 a.kind == "rename" && c.id == a.card -> c.copy(label = a.label)
                 a.kind == "kind" && c.id == a.card -> c.copy(kind = CardKind.entries.firstOrNull { it.key == a.label })
+                a.kind == "used" && c.id == a.card -> c.copy(closed = runCatching { LocalDate.parse(a.label) }.getOrNull())
                 a.kind == "value" && c.id == a.card -> c.copy(face = a.label.toLongOrNull() ?: c.face, assumed = false)
                 a.kind == "link" && c.id == a.card -> byId[a.payment]?.let { p ->
                     c.copy(uses = c.uses + GiftUse(p.id, p.date, p.description, -p.pence, null, canUnlink = true, pending = true))
@@ -161,18 +167,31 @@ object GiftCards {
      * shop's name. The oldest where several are alike; null when there is none, or their prices differ.
      */
     fun exact(cards: List<GiftCard>, shop: String, date: LocalDate, value: Long): GiftCard? {
-        val fit = cards.filter { it.uses.isEmpty() && !it.date.isAfter(date) && (it.face == value || it.assumed && it.paid == value) }.sortedBy { it.date }
+        val fit = cards.filter { it.uses.isEmpty() && !it.date.isAfter(date) && it.leftOn(date) > 0 && (it.face == value || it.assumed && it.paid == value) }.sortedBy { it.date }
         fit.firstOrNull { shopWord(shop) in it.label.lowercase() }?.let { return it }
         val plain = fit.filter { !it.assumed && it.label.lowercase().replace(Regex("unknown shop|e-?gift|gift|cards?|vouchers?|[^a-z]"), "").isEmpty() }
         return plain.firstOrNull()?.takeIf { plain.map { c -> c.paid }.distinct().size == 1 }
     }
 
     /** All gift cards together: what you [paid] for them, what they are [worth], and what has been [spent] with them. */
-    data class Tally(val count: Int, val paid: Long, val worth: Long, val spent: Long) { val left: Long get() = worth - spent }
+    data class Tally(val count: Int, val paid: Long, val worth: Long, val spent: Long, val gone: Long = 0) {
+        val left: Long get() = worth - spent - gone
+        operator fun plus(o: Tally) = Tally(count + o.count, paid + o.paid, worth + o.worth, spent + o.spent, gone + o.gone)
+    }
 
-    /** Every payment made by gift card counts, whether or not it is known which card paid it. */
-    fun tally(cards: List<GiftCard>, entries: List<Entry>): Tally =
-        Tally(cards.size, cards.sumOf { it.paid }, cards.sumOf { it.face }, cards.sumOf { it.used } - unlinked(cards, entries).sumOf { it.pence })
+    /**
+     * Every payment made by gift card counts, whether or not it is known which card paid it. What went on cards marked
+     * as used up is [Tally.gone], less the bills of those days whose card is not known: they must have come off them.
+     */
+    fun tally(cards: List<GiftCard>, entries: List<Entry>): Tally {
+        val unlinked = unlinked(cards, entries)
+        val until = cards.mapNotNull { it.closed }.maxOrNull()
+        val gone = if (until == null) 0 else maxOf(0, cards.filter { it.closed != null }.sumOf { it.rest } + unlinked.filter { !it.date.isAfter(until) }.sumOf { it.pence })
+        return Tally(cards.size, cards.sumOf { it.paid }, cards.sumOf { it.face }, cards.sumOf { it.used } - unlinked.sumOf { it.pence }, gone)
+    }
+
+    /** Cards bought before [day] with something left on them. */
+    fun old(cards: List<GiftCard>, day: LocalDate): List<GiftCard> = cards.filter { it.left > 0 && it.date.isBefore(day) }
 
     /** Payments made by gift card that no card is chosen for yet. */
     fun unlinked(cards: List<GiftCard>, entries: List<Entry>): List<Entry> {
@@ -183,7 +202,7 @@ object GiftCards {
 
     /** Cards that can pay for [payment]: bought by then with enough left, the oldest first. */
     fun fitting(cards: List<GiftCard>, payment: Entry): List<GiftCard> =
-        cards.filter { !it.date.isAfter(payment.date) && it.left >= -payment.pence }.sortedBy { it.date }
+        cards.filter { !it.date.isAfter(payment.date) && it.leftOn(payment.date) >= -payment.pence }.sortedBy { it.date }
 
     /** The shop's own card if one fits, otherwise the oldest that does. */
     fun suggested(cards: List<GiftCard>, payment: Entry): GiftCard? {
@@ -198,7 +217,8 @@ object GiftCards {
         if (payment.account != ACCOUNT) return "Only payments made by gift card can be linked to a card."
         if (cards.any { c -> c.uses.any { it.paymentId == payment.id } }) return "That payment is already linked to a card."
         if (payment.date.isBefore(card.date)) return "That payment is before the card was bought."
-        if (card.left < -payment.pence) return "Only ${Money.format(card.left)} is left on this card."
+        if (card.leftOn(payment.date) < -payment.pence) return if (card.rest >= -payment.pence) "This card was marked as used up by then. Put it back first."
+            else "Only ${Money.format(card.leftOn(payment.date))} is left on this card."
         return null
     }
 

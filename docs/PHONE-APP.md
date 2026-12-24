@@ -139,6 +139,8 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   is worth, beside what you paid; bills come off what it is worth.
   Buying a card is listed here, with its date, and not under **Transactions**; what you buy with it is listed
   there at its full value.
+  **Mark old cards as used up** closes every card bought before a month you choose, and **Used up** closes one. Nothing is
+  added to your spending. They move to the end of the list, where **Put back** undoes it.
   Grocery cards and shopping & electronics cards are listed apart, and **Edit card** moves one to the other.
   At the top, all cards are totalled against everything paid by gift card, whichever card it was.
   Under **Card not known (optional)**, **Link** says which card paid a gift card payment (the

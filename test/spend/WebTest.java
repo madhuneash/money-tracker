@@ -80,6 +80,7 @@ public class WebTest {
         page.eval("$('transactions').querySelector('button.link').click()");
         page.waitFor("$('month').value === '2026-09' && $('transactions').innerText.includes('Ordered 31 August 2026')");
         page.eval("$('txnSearch').value = '31 aug'; $('txnSearch').oninput()");
+        page.waitFor("$('txnSummary').textContent.includes('found, in all dates')");
         t.yes(page.eval("$('transactions').innerText").toString().contains("AMAZON") && !page.eval("$('transactions').innerText").toString().contains("CORNER"),
                 "found by the day it was ordered");
         page.eval("$('txnSearch').value = ''; $('txnSearch').oninput()");
@@ -109,6 +110,21 @@ public class WebTest {
         page.waitFor("[...$('month').options].some(o => o.value === '2025-11') && !$('transactions').innerText.includes('Gadgetshop')");
         page.eval("$('month').value = '2025-11'; $('month').onchange()");
         page.waitFor("$('transactions').innerText.includes('Gadgetshop') && $('transactions').innerText.includes('2025-11-20')");
+
+        // ---- old gift cards marked as used up, and put back
+        store.add("Monzo", Csv.parse("02/10/2025,VOUCHERSTORE,-80.00\n03/12/2025,VOUCHERSTORE,-80.00\n", false));
+        long spent = store.linesForPhone().size();
+        page.go(base);
+        page.waitFor("$('giftCards').querySelectorAll('details').length === 2");
+        page.eval("$('usedBefore').value = '2025-12-01'; $('usedBefore').oninput()");
+        t.eq("1 card with £100.00 left on it.", page.eval("$('usedNote').textContent"), "says what it will close");
+        page.eval("$('markUsed').click()");
+        page.waitFor("$('giftCards').textContent.includes('1 used up')");
+        t.eq(spent, (long) store.linesForPhone().size(), "no spending made up");
+        t.eq("2025-11-30", store.giftCards().get(1).get("closed"), "bills until then can still go on it");
+        page.eval("[...$('toast').querySelectorAll('button')].find(b => b.textContent === 'Undo').click()");
+        page.waitFor("!$('giftCards').textContent.includes('1 used up')");
+        t.eq(10000L, store.giftCards().get(1).get("left"), "put back");
     }
 
     static final List<String> TABS = List.of("overview", "spending", "transactions", "groceries", "gifts", "goals",
@@ -168,8 +184,10 @@ public class WebTest {
         page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click()");
         t.eq(5L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "five payments listed");
         page.eval("$('txnSearch').value = 'tesco'; $('txnSearch').dispatchEvent(new Event('input'))");
-        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "search narrows the list");
-        t.yes(page.eval("$('txnSummary').textContent").toString().startsWith("1 of 5 payments"), "search summary");
+        page.waitFor("$('txnSummary').textContent.startsWith('2 payments found, in all dates')");
+        t.eq(2L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "last month's is found too");
+        page.eval("$('txnSearch').value = '£30'; $('txnSearch').dispatchEvent(new Event('input'))");
+        t.eq(1L, page.eval("$('transactions').querySelectorAll('tr[data-id]').length"), "found by its amount");
         page.eval("$('txnSearch').value = 'zzzz'; $('txnSearch').dispatchEvent(new Event('input'))");
         t.eq("No payments match the search.", page.eval("$('transactions').innerText.trim()"), "nothing found says so");
         page.eval("$('txnSearch').value = ''; $('txnSearch').dispatchEvent(new Event('input'))");

@@ -183,7 +183,16 @@ class FitsEveryScreenTest {
             compose.onAllNodes(hasScrollAction()).onLast().swipeTo("Not a gift card"); compose.onAllNodesWithText("Not a gift card").onFirst().performClick(); see("Not a gift card?"); at("not a gift")
             back()
             compose.onAllNodesWithText("Edit card").onFirst().performClick(); see("What the card is worth"); at("edit gift card")
-            back()
+            back(); compose.waitUntil(5_000) { !has("What the card is worth") }
+            compose.onAllNodesWithText("Used up").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitForIdle()
+            compose.onAllNodes(hasScrollAction()).onLast().swipeTo("1 used up"); compose.onAllNodesWithText("1 used up").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            see("Put all back"); at("used up cards")
+            compose.onAllNodesWithText("Put all back").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.waitUntil(5_000) { !has("Put all back") }
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Mark old cards as used up"))
+            compose.onAllNodesWithText("Mark old cards as used up").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            see("Cards bought before"); at("old cards")
+            back(); compose.waitUntil(5_000) { !has("Cards bought before") }
             press("Transactions"); at("day")
             press("Search"); compose.onNodeWithText("Search all payments").performTextInput("e"); see("in all dates"); Thread.sleep(400); at("search")
             press("Search"); compose.waitForIdle()
