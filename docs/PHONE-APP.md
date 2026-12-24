@@ -76,7 +76,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   any other place) in Android's save screen. On the new phone, install the app, tap **Restore a backup** on the first
   screen, pick the file from Drive, type its password and choose a new PIN. Nobody can reset the backup password.
 - **What a figure is made of:** on **Stats**, tap any category to list its payments. Under **Accounts**, tap an account to
-  scroll through all its payments of the month, and use the arrows for other months. Tap a payment to open it.
+  scroll through all its payments of the month, and use the arrows for other months. Under **Budget**, tap a budget
+  for its payments or to change it. Tap a payment to open it.
+- **The + button** steps aside while you scroll down, so it covers no amounts. Pull the page down a little to bring it back.
 - **Getting about:** swipe sideways, or use the bar at the bottom, for Stats, Transactions and Accounts. Settings is
   behind the gear at the top.
 - **PIN:** the app opens on the last digit, with no OK to press. Only choosing a new PIN needs a button.
@@ -87,6 +89,12 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   **Colours from your wallpaper** uses your phone's own colours in place of the app's navy and silver.
 - **Adding quickly:** tap a recent payee to fill it in with its usual category, or type "450 Dinner" as the payee to
   fill the amount too. Shops you have paid before drop down as you type. The keypad does sums with + - × ÷.
+- **Searching:** the magnifying glass on Transactions looks through every payment, whatever its date, by payee, category,
+  account, note, order date or amount.
+- **Payments with no category:** when there are any, **Stats** shows how many below the chart. Tap it for a list by payee,
+  choose a category and save. Only the payments listed are filed, unless you switch on
+  **Do the same for new payments to them**.
+- **Backup reminder:** Stats suggests a backup when the last one is over a month old. The ✕ puts it off for two weeks.
 - **Finding payments:** **All**, **Debits**, **Credits** and **Recurring** narrow the list. Pull down to sync.
 - **Swiping a payment:** right shows a **Copy** button (to copy it to today); left shows **Delete** for one you added
   on the phone. Nothing happens until you tap the button and say yes, and both can be undone. Tap

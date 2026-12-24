@@ -20,7 +20,7 @@ import app.moneytracker.Session
 
 @Composable
 fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (String) -> Unit) {
-    val activity = LocalContext.current as FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as FragmentActivity
     var bio by remember { mutableStateOf(session.vault.biometricEnabled) }
     var changing by remember { mutableStateOf(false) }
     var backingUp by remember { mutableStateOf(false) }

@@ -150,6 +150,19 @@ object Transfers {
     fun match(all: Collection<Txn>) {
         pass(all, false)
         pass(all, true)
+        cardRepayments(all)
+    }
+
+    /**
+     * A payment out that names one of your own credit cards is a repayment, even before that card's
+     * statement is imported: what was bought with the card is counted there. It pairs up as usual once it is.
+     */
+    private fun cardRepayments(all: Collection<Txn>) {
+        // Each card and the words a bank statement calls it by. One word, such as a bank's name, says too little.
+        val cards = all.map { it.account }.distinct().filter { it.endsWith(" credit card", ignoreCase = true) }
+            .associateWith { it.lowercase(Locale.UK).removeSuffix(" credit card").trim() }.filterValues { ' ' in it }
+        for (t in all) if (t.pence < 0 && !t.manual && t.pairedWith == null && t.category == Categories.OTHER && !t.description.contains("P2P") &&
+            cards.any { (account, name) -> account != t.account && name in t.description.lowercase(Locale.UK) }) t.category = Categories.TRANSFER
     }
 
     private fun pass(all: Collection<Txn>, oneSideKnown: Boolean) {

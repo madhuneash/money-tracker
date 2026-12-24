@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo in one colour, for Android's themed icons: a tree on a coin, with the spending arrow round it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54,27A27,27 0 1,0 81,54" android:strokeColor="#000000" android:strokeWidth="5" android:strokeLineCap="round" />
+    <path android:fillColor="#000000" android:pathData="M53,19L66,27L53,35Z" />
+    <path android:fillColor="#000000" android:pathData="M54,38a8,8 0 0,1 8,7a7,7 0 0,1 1,13.500h-6.500v7.500h5v3h-15v-3h5v-7.500h-6.500a7,7 0 0,1 1,-13.500a8,8 0 0,1 8,-7Z" />
+</vector>

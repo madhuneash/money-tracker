@@ -57,8 +57,27 @@ object Quick {
     fun dayLabel(day: LocalDate, today: LocalDate): String = when (day) {
         today -> "TODAY"
         today.minusDays(1) -> "YESTERDAY"
-        else -> day.format(DAY).uppercase(Locale.UK)
+        // Another year's days name it, or a search would show two of the same.
+        else -> (day.format(DAY) + if (day.year != today.year) " ${day.year}" else "").uppercase(Locale.UK)
     }
+
+    /** Payments with no category yet, from one payee. [key] is what a rule for them would look for; it may be empty. */
+    class Unsorted(val key: String, val name: String, val payments: List<Entry>) {
+        val pence: Long get() = payments.sumOf { it.pence }
+    }
+
+    /** Everything without a category, by payee, the most money first. */
+    fun unsorted(entries: List<Entry>): List<Unsorted> =
+        entries.filter { it.category == Categories.OTHER }
+            .groupBy { Categories.keyOf(it.description).ifEmpty { payeeKey(it.description).ifEmpty { it.description } } }
+            .map { (_, list) ->
+                val newest = list.sortedByDescending { it.date }
+                Unsorted(Categories.keyOf(newest.first().description), newest.first().description, newest)
+            }.sortedByDescending { kotlin.math.abs(it.pence) }
+
+    /** Whether to suggest a backup: enough payments to miss, none made for a month, and not put off until [later]. */
+    fun backupDue(payments: Int, last: LocalDate?, later: LocalDate?, today: LocalDate): Boolean =
+        payments >= 30 && (last == null || last.plusDays(30) < today) && (later == null || later <= today)
 
     /** A payee name without numbers and spacing that change from month to month. */
     fun payeeKey(description: String): String =

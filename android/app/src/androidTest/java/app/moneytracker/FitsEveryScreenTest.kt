@@ -152,8 +152,20 @@ class FitsEveryScreenTest {
             scenario.recreate(); compose.waitForIdle()
 
             press("Stats"); at("spending")
+            fun adding() = compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty()
+            fun pullBack() { compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipe(Offset(centerX, height * 0.4f), Offset(centerX, height * 0.4f + 120f), 300) }; compose.waitUntil(5_000) { adding() } }
+            // The Add button covers nothing while the page is read, and is back when it is pulled down.
             compose.onNodeWithTag("spending list").swipeTo("CARRIED FORWARD"); at("month figures")
+            compose.onNodeWithTag("spending list").performTouchInput { swipeDown() }; compose.waitForIdle()
+            compose.onNodeWithTag("spending list").performTouchInput { swipeUp() }; compose.waitUntil(5_000) { !adding() }
+            pullBack()
+            compose.onNodeWithTag("spending list").performScrollToNode(hasText("no category", substring = true)); compose.onAllNodesWithText("no category", substring = true).onFirst().performClick()
+            see("Tap a payee to choose"); Thread.sleep(400); at("no category")
+            compose.onAllNodesWithText("A SHOP WITH A VERY", substring = true).onLast().performClick(); see("Do the same for new payments"); Thread.sleep(400); at("file payments")
+            back(); compose.waitUntil(5_000) { !has("Do the same for new payments") }; Thread.sleep(400)
+            back(); compose.waitUntil(5_000) { !has("Tap a payee to choose") }
             tap(if (has("Budget")) "Budget" else "Budgets"); at("budget")
+            press("Show Groceries budget payments"); at("budget open")
             compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle(); at("gifts")
             compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle(); at("gifts lower")
             compose.onAllNodes(hasText("Savings") or hasContentDescription("Savings")).onFirst().performClick(); see("CURRENT SAVINGS"); at("savings")
@@ -173,6 +185,8 @@ class FitsEveryScreenTest {
             compose.onAllNodesWithText("Edit card").onFirst().performClick(); see("What the card is worth"); at("edit gift card")
             back()
             press("Transactions"); at("day")
+            press("Search"); compose.onNodeWithText("Search all payments").performTextInput("e"); see("in all dates"); Thread.sleep(400); at("search")
+            press("Search"); compose.waitForIdle()
             for (mode in listOf("Week", "Month", "Year")) { tap(mode); at(mode.lowercase()) }
             press("Calendar"); at("calendar"); press("Calendar")
             tap("Month")
@@ -194,6 +208,7 @@ class FitsEveryScreenTest {
             compose.onNodeWithText("Change date").performScrollTo().performClick(); see("Cancel"); Thread.sleep(400); at("change date")
             compose.onNodeWithText("Cancel").performClick(); compose.waitForIdle()
             back()
+            if (!adding()) pullBack()
             press("Add a payment"); see("Amount debited"); at("add")
             for (k in "1234567.89") compose.onAllNodesWithText(k.toString()).onLast().performClick()
             at("add typed"); back()

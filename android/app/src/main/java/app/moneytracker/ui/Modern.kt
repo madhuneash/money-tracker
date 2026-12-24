@@ -91,6 +91,8 @@ object Ui {
     var openRow by mutableStateOf<Any?>(null)
     /** The calendar fills the screen to its last week, so the Add button steps aside for it. */
     var hideAdd by mutableStateOf(false)
+    /** Reading down a list: the Add button would cover its amounts, so it goes until the list is pulled back. */
+    var readingDown by mutableStateOf(false)
 
     val hidden = mutableStateListOf<String>()
     var snack: SnackbarHostState? = null

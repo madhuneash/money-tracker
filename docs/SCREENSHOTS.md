@@ -72,13 +72,13 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 <tr>
 <td align="center" width="25%"><img src="images/phone-pin.png" alt="Choosing a PIN" width="200"><br><b>PIN lock</b><br>A 6–12 digit PIN, with fingerprint or face as an option. The database is encrypted.</td>
 <td align="center" width="25%"><img src="images/phone-stats.png" alt="Stats with ring chart" width="200"><br><b>Stats</b><br>Spending by category, then what was brought forward, came in, went out and carries on. Swipe for other months.</td>
-<td align="center" width="25%"><img src="images/phone-budget.png" alt="Budgets" width="200"><br><b>Budget</b><br>Each budget's progress and pace. Tap one to change it, or add another.</td>
+<td align="center" width="25%"><img src="images/phone-budget.png" alt="Budgets" width="200"><br><b>Budget</b><br>Each budget's progress and pace. Tap one for its payments or to change it, or add another.</td>
 <td align="center" width="25%"><img src="images/phone-transactions.png" alt="Weekly transactions" width="200"><br><b>Transactions</b><br>Who was paid, day by day, with week, month, year and calendar views and search.</td>
 </tr>
 <tr>
 <td align="center"><img src="images/phone-calendar.png" alt="Calendar view" width="200"><br><b>Calendar</b><br>Each day's total. Tap a day to see its payments.</td>
 <td align="center"><img src="images/phone-add.png" alt="Adding a payment" width="200"><br><b>Add a payment</b><br>A keypad for cash spending, with simple sums.</td>
-<td align="center"><img src="images/phone-accounts.png" alt="Accounts and import" width="200"><br><b>Accounts</b><br>Import statements or CSVs, and photograph bills. Nothing is uploaded.</td>
+<td align="center"><img src="images/phone-accounts.png" alt="Accounts and import" width="200"><br><b>Accounts</b><br>Each account's payments, month by month, then importing statements and bills. Nothing is uploaded.</td>
 <td align="center"><img src="images/phone-settings.png" alt="Settings" width="200"><br><b>Settings</b><br>Security, how your data is protected, and pairing with the laptop.</td>
 </tr>
 <tr>

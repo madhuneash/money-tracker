@@ -46,12 +46,17 @@ fun StatsScreen(
     onSetBudget: (String, Long) -> Unit, gifts: @Composable () -> Unit, onOpen: (Entry) -> Unit = {},
     openings: List<app.moneytracker.core.Opening> = emptyList(), parents: Map<String, String> = emptyMap(), shown: List<Entry> = entries,
     savingsStart: Long = 0, onSavingsStart: (Long) -> Unit = {},
+    /** How many payments have no category yet, and what opens the page to file them. */
+    unsorted: Int = 0, onSort: () -> Unit = {},
+    /** Something to say above the chart, such as that a backup is due. */
+    notice: @Composable () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(StatsTab.STATS) }
     var month by rememberSaveable { mutableStateOf(Ledger.lastActiveMonth(entries, LocalDate.now()).toString()) }
     val ym = YearMonth.parse(month)
     val step: (Long) -> Unit = { month = ym.plusMonths(it).toString() }
     val inMonth = remember(entries, month) { Ledger.within(entries, ym.atDay(1), ym.atEndOfMonth()) }
+    LaunchedEffect(tab, month) { Ui.readingDown = false }
 
     Column(Modifier.fillMaxSize()) {
         // Spending, Budget, Gift cards and Savings: Material tabs under the title.
@@ -90,7 +95,9 @@ fun StatsScreen(
         val saved = Ledger.totals(inMonth.filter(Ledger::inBank)).saved
         val foot: @Composable () -> Unit = { MonthFlow(brought, moneyIn, brought + moneyIn - carried - saved, saved, carried, details) }
         val head: @Composable () -> Unit = {
-            Column {
+            // Never quite empty: the list would settle past nothing, and hide what comes to be said here later.
+            Column(Modifier.fillMaxWidth().heightIn(min = 1.dp)) {
+                notice()
                 // A reminder when a category has gone over its budget this month; tap to see the budgets.
                 if (warnings.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
                     .clickable { tab = StatsTab.BUDGET }.background(Palette.Red.copy(alpha = 0.15f)).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -104,8 +111,8 @@ fun StatsScreen(
         }
         Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
             when (tab) {
-                StatsTab.STATS -> Breakdown(head, foot, remember(shown, month) { Ledger.within(shown, ym.atDay(1), ym.atEndOfMonth()) }, ym, onOpen, available = brought + totals.income, parents = parents)
-                StatsTab.BUDGET -> Budgets(head, foot, entries, ym, budgets, categories, onSetBudget, parents)
+                StatsTab.STATS -> Breakdown(head, foot, remember(shown, month) { Ledger.within(shown, ym.atDay(1), ym.atEndOfMonth()) }, ym, onOpen, available = brought + totals.income, parents = parents, unsorted = unsorted, onSort = onSort)
+                StatsTab.BUDGET -> Budgets(head, foot, entries, ym, budgets, categories, onSetBudget, parents, shown, onOpen)
                 StatsTab.GIFTS, StatsTab.SAVINGS -> {}
             }
         }
@@ -114,7 +121,7 @@ fun StatsScreen(
 
 @Composable
 private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit, inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0,
-                      parents: Map<String, String> = emptyMap()) {
+                      parents: Map<String, String> = emptyMap(), unsorted: Int = 0, onSort: () -> Unit = {}) {
     val shares = remember(inMonth, parents) { Ledger.byCategory(inMonth, parents) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     // Closed again when the month changes.
@@ -125,6 +132,9 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
         item {
             if (shares.isEmpty()) Empty(Icons.Rounded.DonutLarge, "No spending this month", "Swipe sideways to see another month.")
             else Ring(shares, total, month, available)
+        }
+        if (unsorted > 0) item {
+            Nudge(Icons.Rounded.Category, if (unsorted == 1) "1 payment has no category" else "$unsorted payments have no category", "Sort", onClick = onSort)
         }
         if (shares.isNotEmpty()) item {
             Pills(listOf(true, false), ascending, { if (it) "Ascending" else "Descending" }, { ascending = it },
@@ -165,27 +175,30 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
                         Text("-" + Money.format(p.pence), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (open) {
-                    val payments = Ledger.paymentsIn(inMonth, s.name, parents)
-                    Column(Modifier.fillMaxWidth().padding(start = 60.dp, end = 28.dp, bottom = 8.dp)
-                        .clip(RoundedCornerShape(12.dp)).background(Palette.Card)) {
-                        for (e in payments) Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(e.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, modifier = Modifier.width(textColumn(48.dp)))
-                            Column(Modifier.weight(1f)) {
-                                Text(e.description, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                            }
-                            // A refund in the category shows as money back.
-                            Text(Money.format(e.pence, sign = true), color = if (e.pence > 0) Palette.Green else Palette.Text,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+                if (open) PaymentLines(remember(inMonth, s.name, parents) { Ledger.paymentsIn(inMonth, s.name, parents) }, onOpen,
+                    Modifier.padding(start = 60.dp, end = 28.dp, bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(Palette.Card), 12.dp)
             }
         }
         item { Spacer(Modifier.height(12.dp)); foot() }
+    }
+}
+
+/** The payments behind a figure, each opening its details. */
+@Composable
+private fun PaymentLines(payments: List<Entry>, onOpen: (Entry) -> Unit, modifier: Modifier = Modifier, side: androidx.compose.ui.unit.Dp = 0.dp) {
+    Column(modifier.fillMaxWidth()) {
+        for (e in payments) Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(horizontal = side, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(e.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, modifier = Modifier.width(textColumn(48.dp)))
+            Column(Modifier.weight(1f)) {
+                Text(e.description, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            // A refund in the category shows as money back.
+            Text(Money.format(e.pence, sign = true), color = if (e.pence > 0) Palette.Green else Palette.Text,
+                style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -244,7 +257,9 @@ private fun Ring(shares: List<CategoryShare>, total: Long, month: YearMonth, ava
 
 @Composable
 private fun Budgets(head: @Composable () -> Unit, foot: @Composable () -> Unit, entries: List<Entry>, month: YearMonth, budgets: List<Budget>, categories: List<String>, onSet: (String, Long) -> Unit,
-                    parents: Map<String, String> = emptyMap()) {
+                    parents: Map<String, String> = emptyMap(), shown: List<Entry> = entries, onOpen: (Entry) -> Unit = {}) {
+    // The budgets opened to list their payments; closed again when the month changes.
+    val expanded = remember(month) { mutableStateListOf<String>() }
     val use = remember(entries, month, budgets, parents) { Ledger.budgetUse(entries, month, budgets, parents) }
     var editing by remember { mutableStateOf<String?>(null) }
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -252,13 +267,14 @@ private fun Budgets(head: @Composable () -> Unit, foot: @Composable () -> Unit, 
         if (use.isEmpty()) item { Empty(Icons.Rounded.Savings, "No budgets yet", "Set a monthly limit for a category below.") }
         items(use, key = { it.category }) { (name, spent, budget, last) ->
             val fraction = spent.toFloat() / budget
-            val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(700), label = "budget")
+            val filled by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(700), label = "budget")
             // The bar's colour follows the pace: emerald on pace, silver-blue a little ahead, coral over.
             val pace = remember(spent, budget, month) { Quick.velocity(spent, budget, month, java.time.LocalDate.now()) }
             val target = when (pace.pace) { Quick.Pace.ON_PACE -> Palette.Green; Quick.Pace.A_LITTLE_OVER -> Palette.Steel; Quick.Pace.OVER -> Palette.Red }
             val colour by androidx.compose.animation.animateColorAsState(target, tween(500), label = "pace")
             val expectedShare = (pace.expected.toFloat() / budget).coerceIn(0f, 1f)
-            SectionCard(Modifier.clickable { editing = name }) {
+            val open = name in expanded
+            SectionCard(Modifier.clickable { if (open) expanded.remove(name) else expanded.add(name) }.animateContentSize()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CategoryBadge(name)
                     Spacer(Modifier.width(12.dp))
@@ -274,10 +290,12 @@ private fun Budgets(head: @Composable () -> Unit, foot: @Composable () -> Unit, 
                         Text(Money.format(spent), fontWeight = FontWeight.SemiBold)
                         Text("of ${Money.format(budget)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
+                    Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Hide $name budget payments" else "Show $name budget payments",
+                        tint = Palette.Muted, modifier = Modifier.padding(start = 4.dp).size(20.dp))
                 }
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Palette.CardHigh)) {
-                    Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colour))
+                    Box(Modifier.fillMaxWidth(filled).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colour))
                     // A thin mark where spending would be at an even pace today.
                     if (expectedShare in 0.01f..0.99f) Box(Modifier.fillMaxWidth(expectedShare).fillMaxHeight()) {
                         Box(Modifier.align(Alignment.CenterEnd).width(2.dp).fillMaxHeight().background(Palette.Platinum))
@@ -289,11 +307,18 @@ private fun Budgets(head: @Composable () -> Unit, foot: @Composable () -> Unit, 
                     Quick.Pace.A_LITTLE_OVER -> "Ahead of pace by ${Money.format(pace.difference)}"
                     Quick.Pace.OVER -> if (spent > budget) "Over budget" else "Over pace by ${Money.format(pace.difference)}"
                 }, color = colour)
+                if (open) {
+                    HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(top = 10.dp))
+                    val payments = remember(shown, name, month, parents) { Ledger.paymentsIn(Ledger.within(shown, month.atDay(1), month.atEndOfMonth()), name, parents) }
+                    if (payments.isEmpty()) Text("No payments this month.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+                    else PaymentLines(payments, onOpen)
+                    TextLink("Change budget", onClick = { editing = name })
+                }
             }
         }
         item {
             val choices = categories.filter { it !in Categories.NOT_SPENDING }
-            Text("Tap a budget to change it, or add one:", color = Palette.Muted, style = MaterialTheme.typography.bodySmall,
+            Text(if (use.isEmpty()) "Add a budget:" else "Tap a budget to see its payments or change it. Add another:", color = Palette.Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(16.dp))
             ChipFlow(Modifier.padding(horizontal = 16.dp)) {
                 for (c in choices.filter { c -> use.none { it.category == c } }) AssistChip(onClick = { editing = c }, label = { Text(c) },

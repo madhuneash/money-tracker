@@ -160,6 +160,22 @@ class CoreTest {
         assertEquals("Groceries", all[5].category)
     }
 
+    /** What was bought with the card is counted there, so paying it off is never spending, whichever statement comes first. */
+    @Test fun aRepaymentToYourOwnCardIsATransferStraightAway() {
+        val all = listOf(
+            Txn("a", "2026-05-28", "HSBC debit", "HSBC REWARDS ******1111", -15000, Categories.OTHER, false),
+            Txn("b", "2026-05-28", "HSBC debit", "HSBC REWARDS ******1111", -2000, "Health", true), // filed by hand
+            Txn("c", "2026-05-28", "HSBC debit", "MADEUP REWARDS SHOP", -600, Categories.OTHER, false),
+            Txn("d", "2026-05-02", "HSBC Rewards credit card", "TESCO STORES", -2500, "Groceries", false))
+        Transfers.match(all)
+        assertEquals(listOf(Categories.TRANSFER, "Health", Categories.OTHER, "Groceries"), all.map { it.category })
+        assertEquals("nothing to pair it with yet", listOf(null, null, null, null), all.map { it.pairedWith })
+        // Without the card's own payments, the repayment is the only sign of that spending: it stays.
+        val alone = listOf(Txn("a", "2026-05-28", "HSBC debit", "HSBC REWARDS ******1111", -15000, Categories.OTHER, false))
+        Transfers.match(alone)
+        assertEquals(Categories.OTHER, alone[0].category)
+    }
+
     @Test fun ledger() {
         fun e(day: String, pence: Long, category: String, account: String = "Monzo") =
             Entry(day + pence, LocalDate.parse(day), account, "X", pence, category)

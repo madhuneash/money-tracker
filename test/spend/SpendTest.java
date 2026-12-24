@@ -289,6 +289,16 @@ public final class SpendTest {
         eq(3400L, april.get("total"), "transfers not counted as spend");
         eq(2500L, april.get("income"), "payment from a friend stays income");
 
+        // A repayment to your own card is not spending, even while the card's statement is still to come.
+        moves.add("HSBC debit", Csv.parse("""
+                28/05/2026,HSBC REWARDS ******1111,-150.00
+                28/05/2026,MADEUP REWARDS SHOP,-6.00
+                """, false));
+        eq(600L, moves.summary("2026-05").get("total"), "card repayment is not spending before the card's statement");
+        moves.add("HSBC Rewards credit card", Csv.parse("30/05/2026,PAYMENT RECEIVED,150.00\n", false));
+        eq(600L, moves.summary("2026-05").get("total"), "nor after it");
+        eq(1, ((List<?>) moves.summary("2026-05").get("transfers")).size(), "and the two are then paired");
+
         Query q = Query.fromReply("```json\n{\"from\":\"2026-04-01\",\"to\":\"2026-04-30\","
                 + "\"categories\":[\"Groceries\"],\"direction\":\"spent\",\"groupBy\":\"month\"}\n```", Categories.ALL);
         eq(2500L, moves.find(q).get("total"), "question total");

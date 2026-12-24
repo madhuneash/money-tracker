@@ -31,6 +31,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -151,6 +152,63 @@ class GestureTest {
         rule.onNodeWithText("Window cleaner").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals("Window cleaner", opened)
+    }
+
+    @Test fun aBudgetListsWhatItWasSpentOn() {
+        val day = java.time.LocalDate.now()
+        var opened = ""
+        rule.setContent { MoneyTheme { StatsScreen(listOf(entry("Window cleaner", day, "Monzo", -1500, "Household"), entry("Bus fare", day, "Monzo", -200, "Transport")),
+            listOf(app.moneytracker.core.Budget("Household", 5000)), listOf("Household", "Transport"),
+            onSetBudget = { _, _ -> }, gifts = {}, onOpen = { opened = it.description }) } }
+        rule.onNodeWithText("Budget").performClick()
+        rule.onNodeWithContentDescription("Show Household budget payments").performClick()
+        rule.waitUntil(3000) { count("Window cleaner") == 1 }
+        assertEquals("only its own", 0, count("Bus fare"))
+        rule.onNodeWithText("Window cleaner").performClick()
+        rule.waitForIdle()
+        assertEquals("Window cleaner", opened)
+        rule.onNodeWithText("Change budget").performScrollTo().performClick()
+        rule.waitUntil(3000) { count("Monthly budget for Household") == 1 }
+    }
+
+    @Test fun whatAppearsAboveTheChartLaterIsSeen() {
+        val day = java.time.LocalDate.now()
+        var due by mutableStateOf(false)
+        rule.setContent { MoneyTheme { StatsScreen((1..12).map { entry("Shop $it", day, "Monzo", -100L * it, "Kind $it") }, emptyList(), emptyList(),
+            onSetBudget = { _, _ -> }, gifts = {}, notice = { if (due) Text("You have no backup yet") }) } }
+        rule.waitForIdle()
+        due = true
+        rule.waitUntil(3000) { count("You have no backup yet") == 1 }
+        rule.onNodeWithText("You have no backup yet").assertIsDisplayed()
+    }
+
+    @Test fun searchLooksThroughEveryDate() {
+        val day = java.time.LocalDate.now()
+        val all = listOf(entry("Window cleaner", day, "Monzo", -1500, "Household"), entry("Old bookshop", day.minusYears(1), "Monzo", -1234, "Shopping"))
+        rule.setContent { MoneyTheme { Column { androidx.compose.foundation.layout.Row { Ui.actions?.invoke(this) }
+            TransactionsScreen(all, onOpen = {}, onImport = {}) } } }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.onNodeWithText("Search all payments").performTextInput("bookshop")
+        rule.waitUntil(5000) { count("Old bookshop") == 1 && count("1 payment found, in all dates") == 1 }
+        assertEquals(0, count("Window cleaner"))
+        rule.onNodeWithText("bookshop").performTextReplacement("15.00")
+        rule.waitUntil(5000) { count("Window cleaner") == 1 && count("Old bookshop") == 0 }
+    }
+
+    @Test fun payeesWithoutACategoryAreFiledTogether() {
+        val day = java.time.LocalDate.now()
+        val all = listOf(entry("Corner caffe", day, "Monzo", -300, "Uncategorised"), app.moneytracker.core.Entry("x2", day, "Monzo", "Corner caffe", -400, "Uncategorised"))
+        var filed: Triple<Int, String, Boolean>? = null
+        rule.setContent { MoneyTheme { SortSheet(app.moneytracker.core.Quick.unsorted(all), all, listOf("Eating out", "Uncategorised"), {}) { g, c, always -> filed = Triple(g.payments.size, c, always) } } }
+        rule.onNodeWithText("2 payments").performClick()
+        rule.waitUntil(3000) { count("Save all 2") == 1 }
+        rule.onNodeWithText("Save all 2").performClick() // nothing chosen yet, so nothing happens
+        assertEquals(null, filed)
+        rule.onNodeWithText("Eating out").performClick()
+        rule.onNodeWithText("Save all 2").performClick()
+        rule.waitForIdle()
+        assertEquals("new payments are left alone unless asked", Triple(2, "Eating out", false), filed)
     }
 
     @Test fun clearButtonEmptiesTheBox() {

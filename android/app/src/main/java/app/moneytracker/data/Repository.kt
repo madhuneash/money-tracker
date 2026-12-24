@@ -1135,6 +1135,25 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     data class Moved(val category: String, val keyword: String, val others: Int)
 
+    /**
+     * Files these payments, and only these, under a category. With a [keyword], later payments that have it
+     * and no category of their own follow; ones you filed by hand are never moved.
+     */
+    fun file(ids: List<String>, category: String, keyword: String = ""): Int = transaction {
+        val name = category.trim().replace(Regex("\\s+"), " ")
+        require(name.length in 2..40 && name.any { it.isLetterOrDigit() }) { "A category name needs 2 to 40 letters or numbers." }
+        val gift = name == Categories.GIFT_CARDS
+        ensureCategory(name)
+        for (id in ids) {
+            if (gift) { checkNotUsed(id, name); queue(GiftAction("category", card = id, label = name)) }
+            db.execSQL("UPDATE transactions SET category = ?, manual = 1, paired = NULL WHERE id = ?", arrayOf<Any>(name, id))
+        }
+        if (keyword.length >= 3 && (!gift || Categories.giftShop(keyword)))
+            db.execSQL("INSERT OR REPLACE INTO rules (keyword, category) VALUES (?, ?)", arrayOf<Any>(keyword, name))
+        refresh()
+        ids.size
+    }
+
     /** With [similar], the payee's first words become a rule that moves matching payments now and later. */
     fun setCategory(id: String, category: String, similar: Boolean): Moved = transaction {
         val name = category.trim().replace(Regex("\\s+"), " ")

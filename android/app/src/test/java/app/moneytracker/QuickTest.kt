@@ -27,6 +27,27 @@ class QuickTest {
         assertEquals(Quick.Typed(300, ""), Quick.parse("3"))
     }
 
+    @Test fun paymentsWithoutACategoryAreGroupedByPayee() {
+        fun e(id: String, day: Int, what: String, pence: Long, category: String = Categories.OTHER) =
+            Entry(id, LocalDate.of(2026, 5, day), "Monzo", what, pence, category)
+        val groups = Quick.unsorted(listOf(e("1", 2, "CORNER CAFFE 0123 BATH", -500), e("2", 9, "CORNER CAFFE 0456 YORK", -700),
+            e("3", 3, "BIG TICKET", -9000), e("4", 4, "TESCO STORES", -100, "Groceries"), e("5", 5, "12345", -50)))
+        assertEquals("the most money first", listOf(-9000L, -1200L, -50L), groups.map { it.pence })
+        assertEquals("newest first", listOf("2", "1"), groups[1].payments.map { it.id })
+        assertEquals("corner caffe", groups[1].key)
+        assertEquals("nothing a rule could look for", "", groups[2].key)
+    }
+
+    @Test fun aBackupIsSuggestedMonthlyAndCanBePutOff() {
+        val today = LocalDate.of(2026, 12, 24)
+        assertTrue(Quick.backupDue(200, null, null, today))
+        assertTrue("too little to lose yet", !Quick.backupDue(5, null, null, today))
+        assertTrue(!Quick.backupDue(200, today.minusDays(30), null, today))
+        assertTrue(Quick.backupDue(200, today.minusDays(31), null, today))
+        assertTrue(!Quick.backupDue(200, null, today.plusDays(1), today))
+        assertTrue(Quick.backupDue(200, null, today, today))
+    }
+
     @Test fun paceComparesSpendingWithTheMonthGone() {
         val dec = YearMonth.of(2026, 12) // 31 days
         val day10 = LocalDate.of(2026, 12, 10)
@@ -47,6 +68,7 @@ class QuickTest {
         assertEquals("TODAY", Quick.dayLabel(today, today))
         assertEquals("YESTERDAY", Quick.dayLabel(today.minusDays(1), today))
         assertEquals("MON 14 DEC", Quick.dayLabel(LocalDate.of(2026, 12, 14), today))
+        assertEquals("another year is named", "SUN 14 DEC 2025", Quick.dayLabel(LocalDate.of(2025, 12, 14), today))
     }
 
     private fun e(id: String, d: String, what: String, p: Long, c: String = "Bills") = Entry(id, LocalDate.parse(d), "Monzo", what, p, c)

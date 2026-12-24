@@ -29,6 +29,7 @@ import app.moneytracker.core.Money
 import app.moneytracker.core.Opening
 import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -118,39 +119,53 @@ fun AccountsScreen(
     var balanceFor by remember { mutableStateOf<String?>(null) }
     var csvFor by remember { mutableStateOf(false) }
     val month = YearMonth.now()
-    LazyColumn(Modifier.testTag("accounts list"), contentPadding = PaddingValues(bottom = 96.dp)) {
-
-        item {
-            SectionCard {
-                Text("Import", style = MaterialTheme.typography.titleMedium)
+    var explain by remember { mutableStateOf(false) }
+    val importCard: @Composable () -> Unit = {
+        SectionCard {
+            Text("Import", style = MaterialTheme.typography.titleMedium)
+            Text("Read on this phone and then forgotten. Nothing is uploaded.",
+                color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PopButton(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); ButtonText("Statements", "PDFs")
+                }
+                GhostButton(onClick = { csvFor = true }, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.TableChart, null); Spacer(Modifier.width(6.dp)); ButtonText("Bank CSV", "CSV")
+                }
+            }
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostButton(onClick = onTakeBill, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.PhotoCamera, null); Spacer(Modifier.width(6.dp)); ButtonText("Take photo", "Photo")
+                }
+                GhostButton(onClick = onPickBills, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.AutoMirrored.Rounded.ReceiptLong, null); Spacer(Modifier.width(6.dp)); ButtonText("Bill photos", "Bills")
+                }
+            }
+            GhostButton(onClick = onPickBillPdfs, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); ButtonText("Bill PDFs, such as Amazon invoices", "Bill PDFs")
+            }
+            TextLink(if (explain) "Hide how files are read" else "How files are read", onClick = { explain = !explain })
+            if (explain) {
                 Text("Statements are read on this phone and then forgotten: only the transactions (date, description and amount) are kept. " +
                     "Password-protected statements ask for their password. The file, its password, and the name, address and account " +
                     "number printed on it are never saved. Nothing is uploaded.",
-                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PopButton(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); ButtonText("Statements", "PDFs")
-                    }
-                    GhostButton(onClick = { csvFor = true }, enabled = !busy, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.TableChart, null); Spacer(Modifier.width(6.dp)); ButtonText("Bank CSV", "CSV")
-                    }
-                }
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GhostButton(onClick = onTakeBill, enabled = !busy, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.PhotoCamera, null); Spacer(Modifier.width(6.dp)); ButtonText("Take photo", "Photo")
-                    }
-                    GhostButton(onClick = onPickBills, enabled = !busy, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.AutoMirrored.Rounded.ReceiptLong, null); Spacer(Modifier.width(6.dp)); ButtonText("Bill photos", "Bills")
-                    }
-                }
-                GhostButton(onClick = onPickBillPdfs, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                    Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); ButtonText("Bill PDFs, such as Amazon invoices", "Bill PDFs")
-                }
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                 Text("Bills: read on this phone and not kept (a camera photo is deleted as soon as it is read). " +
                     "A bill is saved to its payment when the shop, total and date fit.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
                 Text("Statement PDFs from any bank. The first one from a new bank is shown to you before it is imported. A statement is imported only if its payments agree with its balances.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+    }
+    val accounts = (accountsFor(Money.country) + entries.map { it.account }).distinct()
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // What is being read, and what came of it, stays at the top wherever the import was started from.
+    val news = busy || queue.isNotEmpty() || results.isNotEmpty() || bills.isNotEmpty()
+    LaunchedEffect(news) { if (news) state.scrollToItem(0) }
+    LazyColumn(Modifier.testTag("accounts list"), state = state, contentPadding = PaddingValues(bottom = 96.dp)) {
+        item { if (news) SectionCard {
                 if (busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp), strokeCap = androidx.compose.ui.graphics.StrokeCap.Round)
                     // Rows to come, while the statement or photo is read.
@@ -167,11 +182,17 @@ fun AccountsScreen(
                     if (r.importId != null && r.country != null) TextLink("Undo", onClick = { onUndoImport(r) })
                 }
                 BillOutcomes(bills)
+        } }
+        item { PendingBills(pending, onOpenBill) }
+        // With nothing in yet, bringing something in is all there is to do here.
+        if (entries.isEmpty()) item { importCard() }
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                MicroHeader("Your accounts", Modifier.weight(1f))
+                // Past the notes above, this heading and each account.
+                if (entries.isNotEmpty()) TextLink("Add files", onClick = { scope.launch { state.animateScrollToItem(3 + accounts.size) } })
             }
         }
-        item { PendingBills(pending, onOpenBill) }
-        item { SectionHead("Your accounts") }
-        val accounts = (accountsFor(Money.country) + entries.map { it.account }).distinct()
         items(accounts) { a ->
             val mine = entries.filter { it.account == a }
             val last = mine.filter { !it.typedIn }.maxOfOrNull { it.date }
@@ -228,6 +249,7 @@ fun AccountsScreen(
                 }
             }
         }
+        if (entries.isNotEmpty()) item { importCard() }
         if (layouts.isNotEmpty()) {
             item { SectionHead("Kinds of statement learned") }
             items(layouts, key = { "layout " + it.key }) { l ->

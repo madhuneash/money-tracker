@@ -57,6 +57,21 @@ private enum class Tab(val icon: ImageVector, val label: String, val short: Stri
     ACCOUNTS(Icons.Rounded.Storage, "Accounts")
 }
 
+/** The setting that holds the day until which a backup is not suggested again. */
+private const val BACKUP_LATER = "backup.later"
+
+/**
+ * The Add button steps aside while a list is read downwards, and is back as soon as it is pulled the other way.
+ * It goes by the finger, not by how far the list moved: on a page barely taller than the screen that is nothing.
+ */
+private object AddSteps : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+    override fun onPreScroll(available: androidx.compose.ui.geometry.Offset,
+                             source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+        if (available.y < -1f) Ui.readingDown = true else if (available.y > 1f) Ui.readingDown = false
+        return androidx.compose.ui.geometry.Offset.Zero
+    }
+}
+
 @Composable
 fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composable () -> Unit,
                autoSync: suspend () -> String? = { null }) {
@@ -220,9 +235,19 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var bellOpen by remember { mutableStateOf(false) }
     var swapping by remember { mutableStateOf<Entry?>(null) }
+    val unsorted = remember(session.shown) { app.moneytracker.core.Quick.unsorted(session.shown) }
+    var sortingOut by remember { mutableStateOf(false) }
+    // A backup is suggested on Stats when the last is a month old; "Later" puts it off for two weeks.
+    var backingUp by remember { mutableStateOf(false) }
+    var putOff by remember { mutableIntStateOf(0) }
+    fun dated(key: String) = session.main?.setting(key)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+    val lastBackup = remember(settingsOpen, putOff, session.main) { dated(LAST_BACKUP) }
+    val backupDue = remember(lastBackup, putOff, session.entries.size) {
+        app.moneytracker.core.Quick.backupDue(session.entries.size, lastBackup, dated(BACKUP_LATER), java.time.LocalDate.now())
+    }
     SideEffect { Ui.snack = snackbar; Ui.scope = scope }
     // A new page starts with its large title and nothing picked.
-    LaunchedEffect(tab) { Ui.clearSelection(); bar.state.heightOffset = 0f; bar.state.contentOffset = 0f }
+    LaunchedEffect(tab) { Ui.clearSelection(); Ui.readingDown = false; bar.state.heightOffset = 0f; bar.state.contentOffset = 0f }
     // Back first ends a selection, then closes Settings, then returns to Stats, then leaves.
     BackHandler(Ui.selecting) { Ui.clearSelection() }
     BackHandler(settingsOpen && !Ui.selecting) { settingsOpen = false }
@@ -337,7 +362,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         SettingsPage(session, laptop, toast, onBack = { settingsOpen = false })
     } else Scaffold(
         // Without its title bar on screen, this would swallow every swipe up.
-        modifier = if (short) Modifier else Modifier.nestedScroll(bar.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(remember { AddSteps }).then(if (short) Modifier else Modifier.nestedScroll(bar.nestedScrollConnection)),
         containerColor = Palette.Background,
         topBar = {
             AnimatedContent(Ui.selecting, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) }, label = "bar") { picking ->
@@ -402,7 +427,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             }
         },
         floatingActionButton = {
-            AnimatedVisibility((tab == Tab.HOME || tab == Tab.STATS) && !Ui.selecting && !Ui.hideAdd,
+            AnimatedVisibility((tab == Tab.HOME || tab == Tab.STATS) && !Ui.selecting && !Ui.hideAdd && !Ui.readingDown,
                 enter = scaleIn(spring(Spring.DampingRatioMediumBouncy)) + fadeIn(), exit = scaleOut() + fadeOut()) {
                 PopButton(onClick = { haptic(HapticFeedbackType.ContextClick); adding = true }, shape = MaterialTheme.shapes.large) {
                     Icon(Icons.Rounded.Add, "Add a payment")
@@ -427,6 +452,11 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
                         gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, shown = session.shown,
+                        unsorted = unsorted.sumOf { it.payments.size }, onSort = { sortingOut = true },
+                        notice = {
+                            if (backupDue) Nudge(Icons.Rounded.CloudUpload, if (lastBackup == null) "You have no backup yet" else "Your last backup is over a month old", "Back up",
+                                onClick = { backingUp = true }) { session.main?.setSetting(BACKUP_LATER, java.time.LocalDate.now().plusDays(14).toString()); putOff++ }
+                        },
                         savingsStart = session.savingsStart, onSavingsStart = { p ->
                             runCatching { session.repo!!.setSavingsStart(p); session.reload() }
                                 .onSuccess { toast(if (p == 0L) "Starting amount removed." else "Starting amount saved.") }.onFailure { toast(it.message ?: "Could not save.") }
@@ -460,6 +490,12 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         }
     }
 
+    BackupSheet(session, backingUp, onClose = { backingUp = false }, onSaved = { putOff++ }, toast)
+    if (sortingOut) SortSheet(unsorted, session.shown, session.categories, onDismiss = { sortingOut = false }) { group, category, always ->
+        runCatching { session.repo!!.file(group.payments.map { it.id }, category, if (always) group.key else "") }
+            .onSuccess { n -> session.reload(); if (n == 1) toast("Saved as $category.") else toast("$n payments saved as $category.") }
+            .onFailure { toast(it.message ?: "Could not save.") }
+    }
     if (bellOpen) NoticeSheet { bellOpen = false }
     if (askDelete.isNotEmpty()) {
         val ids = askDelete

@@ -127,12 +127,14 @@ private fun LockArt(size: androidx.compose.ui.unit.Dp) {
 
 @Composable
 fun LockScreen(session: Session) {
-    val activity = LocalContext.current as FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as FragmentActivity
     val scope = rememberCoroutineScope()
     val vault = session.vault
     // A PIN stored but no database: an earlier setup stopped part-way, so it starts again cleanly.
-    remember { if (vault.isSetUp && !app.moneytracker.data.Repository.exists(activity)) vault.destroy() }
-    var firstRun by remember { mutableStateOf(!vault.isSetUp) }
+    var firstRun by remember {
+        if (vault.isSetUp && !app.moneytracker.data.Repository.exists(activity)) vault.destroy()
+        mutableStateOf(!vault.isSetUp)
+    }
     /** Something went wrong that is not a wrong PIN: shown in full, with a way to start again. */
     var problem by remember { mutableStateOf("") }
     var confirmErase by remember { mutableStateOf(false) }

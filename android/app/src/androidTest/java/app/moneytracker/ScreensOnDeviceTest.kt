@@ -53,6 +53,10 @@ class ScreensOnDeviceTest {
             .performScrollToNode(androidx.compose.ui.test.hasText("CARRIED FORWARD")) }.isSuccess }
         see("CARRIED FORWARD")
         compose.onNodeWithTag("spending list").performScrollToIndex(0)
+        // Pulled down, as a person would: that is what brings the Add button back.
+        compose.onNodeWithTag("spending list").performTouchInput { swipeDown() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
     }
 
     private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()

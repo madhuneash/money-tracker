@@ -137,6 +137,9 @@ the amounts match, the dates are within 4 days and the wording suggests a transf
 lists possible transfers that are still counted as spending. Moves to savings pots, and transfers to
 accounts you haven't imported, need a rule.
 
+A repayment to your own credit card counts as a transfer straight away, even before that card's statement is
+imported, when the bank names the card as the account does (**HSBC Rewards** for *HSBC Rewards credit card*).
+
 ### Money sent abroad
 
 Payments in the category **Sent to India** (Remitly, Western Union, TapTap Send, Money2India,

@@ -21,6 +21,25 @@ public final class Transfers {
         // card's "payment - thank you"), so the other side counts even if it was predicted as a bill.
         pass(all, false);
         pass(all, true);
+        cardRepayments(all);
+    }
+
+    /**
+     * A payment out that names one of your own credit cards is a repayment, even before that card's
+     * statement is imported: what was bought with the card is counted there. It pairs up as usual once it is.
+     */
+    private static void cardRepayments(Collection<Store.Txn> all) {
+        Map<String, String> cards = new HashMap<>(); // account to the words a bank statement calls it by
+        for (Store.Txn t : all)
+            if (t.account.toLowerCase(Locale.UK).endsWith(" credit card")) {
+                String name = t.account.toLowerCase(Locale.UK).replace(" credit card", "").strip();
+                if (name.contains(" ")) cards.put(t.account, name); // one word, such as a bank's name, says too little
+            }
+        for (Store.Txn t : all)
+            if (t.pence < 0 && !t.manual && t.pairedWith == null && t.category.equals(Categories.OTHER) && !t.description.contains("P2P"))
+                for (var card : cards.entrySet())
+                    if (!card.getKey().equals(t.account) && t.description.toLowerCase(Locale.UK).contains(card.getValue()))
+                        t.category = Categories.TRANSFER;
     }
 
     private static void pass(Collection<Store.Txn> all, boolean oneSideKnown) {

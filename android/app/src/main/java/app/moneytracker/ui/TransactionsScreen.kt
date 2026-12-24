@@ -52,7 +52,8 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     val regular = remember(entries) { Quick.regularPayees(entries) }
     val matching = remember(entries, query, filter, regular) {
         entries.filter { e ->
-            (query.isBlank() || (e.description + " " + e.category + " " + e.paidWith + " " + e.note + app.moneytracker.core.Orders.words(e.ordered)).contains(query, ignoreCase = true)) &&
+            (query.isBlank() || (e.description + " " + e.category + " " + e.paidWith + " " + e.note + app.moneytracker.core.Orders.words(e.ordered) +
+                " " + Money.plain(kotlin.math.abs(e.pence))).contains(query.trim(), ignoreCase = true)) &&
                 when (filter) {
                     Filter.ALL -> true
                     // Savings are neither money spent nor money earned, so they are listed on their own.
@@ -72,7 +73,10 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
         else (if (by < 0) earlier else later)?.let { period = period.copy(anchor = it) }
     }
     // The whole month is on screen in the calendar, so the Add button would cover its last days.
-    val calendar = period.mode == Mode.CALENDAR && LocalPageActive.current
+    // A search looks through every payment there is, whatever period was on screen.
+    val everywhere = query.isNotBlank()
+    val calendar = period.mode == Mode.CALENDAR && !everywhere && LocalPageActive.current
+    LaunchedEffect(period, everywhere) { Ui.readingDown = false }
     DisposableEffect(calendar) { Ui.hideAdd = calendar; onDispose { Ui.hideAdd = false } }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
@@ -94,12 +98,14 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
         }
         AnimatedVisibility(searching) {
             // Filters as you type; the list below follows straight away.
-            InputField(query, { query = it }, singleLine = true, placeholder = { Text("Payee, category, account or note") },
+            InputField(query, { query = it }, singleLine = true, placeholder = { Text("Search all payments") },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = androidx.compose.foundation.shape.CircleShape,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
         // The header swipes between periods; the rows below swipe on their own.
-        Column(Modifier.swipeToStep(step)) {
+        if (everywhere) Text(if (matching.size == 1) "1 payment found, in all dates" else "${matching.size} payments found, in all dates", color = Palette.Muted,
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        else Column(Modifier.swipeToStep(step)) {
             PeriodHeader(period, step, canGoBack = period.mode != Mode.DAY || earlier != null, canGoOn = period.mode != Mode.DAY || later != null)
             Pills(Mode.entries - Mode.CALENDAR, period.mode, { it.label },
                 { period = period.copy(mode = it) })
@@ -112,8 +118,14 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
         }
         FilterRow(filter) { filter = it }
     }
+    val bulk = listOf(BulkAction(Icons.Rounded.Share, "Share", onShare), BulkAction(Icons.Rounded.Delete, "Delete", onDelete))
     val list: @Composable (Modifier) -> Unit = { place ->
-        AnimatedContent(period, transitionSpec = {
+        if (everywhere) Box(place.fillMaxSize()) {
+            val found = matching.filter { it.id !in Ui.hidden }
+            if (found.isEmpty()) Empty(Icons.Rounded.SearchOff, "No matches", "No payments match \"${query.trim()}\".")
+            else DayList(found, showDayHeads = true, itemized, onOpen, bulk, onDelete = { onDelete(listOf(it.id)) }, onDuplicate = onDuplicate, onCategory = onCategory)
+        }
+        else AnimatedContent(period, transitionSpec = {
             val sign = if (initialState.mode != targetState.mode) 0 else direction
             (slideInHorizontally(tween(260)) { it / 4 * sign } + fadeIn(tween(260))) togetherWith fadeOut(tween(120))
         }, label = "list", modifier = place) { p ->
@@ -126,16 +138,10 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                 // A stretch opens its month on the calendar, where each day can be opened.
                 p.mode == Mode.YEAR -> YearList(matching, p.anchor.year) { from, _ -> direction = 0; period = Period(Mode.CALENDAR, from) }
                 p.mode == Mode.CALENDAR -> CalendarView(matching, YearMonth.from(p.anchor)) { day -> direction = 0; period = Period(Mode.DAY, day) }
-                list.isEmpty() -> if (query.isBlank()) Empty(Icons.Rounded.EventBusy, "Nothing here", "No payments in this period. Swipe or use the arrows.", "Add a payment", onAdd)
-                    else matching.minByOrNull { kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(p.from, it.date)) }.let { near ->
-                        if (near == null) Empty(Icons.Rounded.SearchOff, "No matches", "No payments match \"$query\".")
-                        else Empty(Icons.Rounded.SearchOff, "Not in this period", "The nearest match is on ${near.date.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.UK))}.",
-                            "Show it") { direction = 0; period = Period(Mode.DAY, near.date) }
-                    }
+                list.isEmpty() -> Empty(Icons.Rounded.EventBusy, "Nothing here", "No payments in this period. Swipe or use the arrows.", "Add a payment", onAdd)
                 // Day, Week and Month list their own payments, day by day.
                 else -> PullToRefreshBox(refreshing, { scope.launch { refreshing = true; onRefresh(); refreshing = false } }) {
-                    DayList(list, showDayHeads = p.mode != Mode.DAY, itemized, onOpen, listOf(
-                        BulkAction(Icons.Rounded.Share, "Share", onShare), BulkAction(Icons.Rounded.Delete, "Delete", onDelete)),
+                    DayList(list, showDayHeads = p.mode != Mode.DAY, itemized, onOpen, bulk,
                         onDelete = { onDelete(listOf(it.id)) }, onDuplicate = onDuplicate, onCategory = onCategory)
                 }
             }

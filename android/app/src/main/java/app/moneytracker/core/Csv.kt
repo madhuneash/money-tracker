@@ -142,7 +142,7 @@ object Csv {
 
     /** @param flipSign for card exports that list purchases as positive numbers */
     fun parse(input: String, flipSign: Boolean = false): List<Row> {
-        val text = input.removePrefix("﻿")
+        val text = input.removePrefix("\uFEFF")
         val records = records(text)
         if (records.isEmpty()) throw Unreadable("The file is empty.")
 

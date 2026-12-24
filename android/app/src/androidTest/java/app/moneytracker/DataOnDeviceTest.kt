@@ -258,6 +258,18 @@ class DataOnDeviceTest {
         assertEquals(2, r.entries().count { it.category == "Hobbies" })
         r.removeRule("mystery payee")
         assertTrue(r.rules().isEmpty())
+        // Filing a payee's payments files those and no others; new ones follow only when asked to.
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n21/11/2026,CORNER CAFFE,-3.00\n22/11/2026,CORNER CAFFE,-4.00\n23/11/2026,CORNER CAFFE,-5.00"), "statement")
+        fun caffe() = r.entries().filter { it.description == "CORNER CAFFE" }.sortedBy { it.date }.map { it.category }
+        val three = r.entries().filter { it.description == "CORNER CAFFE" }.sortedBy { it.date }.map { it.id }
+        assertEquals(1, r.file(three.take(1), "Health"))
+        assertEquals(listOf("Health", "Uncategorised", "Uncategorised"), caffe())
+        assertTrue(r.rules().isEmpty())
+        assertEquals(1, r.file(three.drop(1).take(1), "Eating out", "corner caffe"))
+        assertEquals("the one filed by hand stays", listOf("Health", "Eating out", "Eating out"), caffe())
+        r.file(three, "Gift cards", "corner caffe")
+        assertEquals("only a gift card shop's rule covers what it sells", "Eating out", r.rules()["corner caffe"])
+        r.removeRule("corner caffe")
         assertThrows(IllegalArgumentException::class.java) { r.setCategory(mystery.id, "x", false) }
         assertThrows(IllegalArgumentException::class.java) { r.setCategory("nope", "Hobbies", false) }
         r.setBudget("Groceries", 20000)
