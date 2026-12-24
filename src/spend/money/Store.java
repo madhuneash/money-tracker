@@ -48,6 +48,7 @@ public final class Store {
 
     private final Database db;
     private final Extras extras;
+    private final Trips trips;
     private final Purchases purchases;
     private final Budgets budgets;
     /** Whose money this database holds; its currency and built-in rules follow from it. */
@@ -119,9 +120,11 @@ public final class Store {
         db.run("CREATE TABLE IF NOT EXISTS done_once (name TEXT PRIMARY KEY)");
         Purchases.createTables(db);
         Extras.createTables(db);
+        Trips.createTables(db);
         Budgets.addColumns(db);
         budgets = new Budgets(db, country);
         extras = new Extras(this, db);
+        trips = new Trips(this, db);
         purchases = new Purchases(this, db);
         if (db.version() == Database.VERSION) {
             // Something bought with a card counts at its full value; earlier versions kept what it cost you instead.
@@ -174,6 +177,8 @@ public final class Store {
                 Csv.Row r = rows.get(i);
                 String id = ids.get(i), description = mask(r.description());
                 if (repeats.contains(id)) continue;
+                // Also for one already held, so importing an old statement again fills these in.
+                if (r.foreign() != null) trips.putForeign(id, r.foreign().currency(), r.foreign().amount());
                 added += insert(id, r.date().toString(), r.pence(), description, accountId,
                         categoryId(Categories.OTHER), importId, "prediction"); // category set by refresh
             }
@@ -264,7 +269,7 @@ public final class Store {
         putLayout(key, label(account), auto, now());
     }
 
-    private static String now() {
+    static String now() {
         return java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString();
     }
 
@@ -1699,6 +1704,7 @@ public final class Store {
     }
 
     private void dropWaiting(String id, String real) {
+        trips.moved(id, real);
         db.run("DELETE FROM payment_dates WHERE transaction_id = ?", id);
         db.run("DELETE FROM bill_orders WHERE transaction_id = ?", id);
         db.run("DELETE FROM receipts WHERE transaction_id = ?", id);
@@ -2095,6 +2101,41 @@ public final class Store {
     public synchronized Map<String, Object> payments() {
         return map("transactions", db.rows(VIEW + "ORDER BY s.date DESC, s.id").stream().map(Store::view).toList(),
                 "giftParts", giftParts(), "orders", orders());
+    }
+
+    // ---------------------------------------------------------------- trips
+
+    public synchronized Map<String, Object> trips() {
+        return map("trips", trips.list(), "kinds", Trips.KINDS.entrySet().stream().map(k -> map("key", k.getKey(), "name", k.getValue())).toList());
+    }
+
+    public synchronized String saveTrip(String id, String name, String first, String last, long budget, String limits) throws IOException {
+        return change(() -> trips.save(id, name, first, last, budget, limits));
+    }
+
+    public synchronized void removeTrip(String id) throws IOException {
+        change(() -> { trips.remove(id); return null; });
+    }
+
+    /** Puts payments on a trip, leaves them out of every trip ("") or leaves them to the app (null). */
+    public synchronized void setTripPayments(List<?> ids, String trip, String kind) throws IOException {
+        change(() -> { trips.setPayments(ids, trip, kind); return null; });
+    }
+
+    public synchronized Map<String, Object> tripAnswer(String name, String kind) {
+        return trips.answer(name, kind);
+    }
+
+    public synchronized void mergeTrips(Object sent) throws IOException {
+        if (sent instanceof Map<?, ?> m) change(() -> { trips.merge(m); return null; });
+    }
+
+    public synchronized Map<String, Object> tripsForPhone() {
+        return trips.forPhone();
+    }
+
+    static boolean syncId(String id) {
+        return SYNC_ID.matcher(id).matches();
     }
 
     // ---------------------------------------------------------------- phone sync
@@ -2732,7 +2773,7 @@ public final class Store {
     }
 
     /** Same payee, similar amount, roughly monthly, at least three times. */
-    private List<Object> recurring() {
+    List<Object> recurring() {
         Map<String, List<Map<String, Object>>> byPayee = new TreeMap<>();
         for (var r : db.rows("SELECT date, pence, description FROM spend_lines "
                 + "WHERE kind <> 'transfer' AND pence < 0 ORDER BY date"))

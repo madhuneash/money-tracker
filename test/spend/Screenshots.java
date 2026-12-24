@@ -36,7 +36,7 @@ public class Screenshots {
             page.go(base);
             page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
             month(page, "2026-11");
-            for (String tab : List.of("overview", "spending", "transactions", "groceries", "gifts", "goals", "import")) {
+            for (String tab : List.of("overview", "spending", "transactions", "groceries", "gifts", "trips", "goals", "import")) {
                 show(page, tab);
                 shot(page, out.resolve("laptop-" + tab + ".png"));
             }
@@ -125,7 +125,18 @@ public class Screenshots {
             if (m.getMonthValue() == 9) line(card, m.atDay(10), "TRAINLINE", -8650);
         }
         line(card, LocalDate.of(2026, 11, 26), "VOUCHERSTORE UK", -4000);
+        LocalDate away = LocalDate.of(2026, 10, 19);
+        line(current, LocalDate.of(2026, 7, 8), "MADEUP AIRWAYS", -21840);
+        line(current, away, "ALPENBLICK HOTEL INNSBRUCK AUT", -38600);
+        line(current, away, "CAFE EDELWEISS INNSBRUCK AUT", -2415);
+        line(current, away.plusDays(1), "NORDKETTE CABLE CAR INNSBRUCK AUT", -4480);
+        line(current, away.plusDays(2), "GASTHAUS ADLER INNSBRUCK AUT", -5260);
+        line(current, away.plusDays(2), "SOUVENIR SHOP INNSBRUCK AUT", -1890);
+        line(current, away.plusDays(3), "TAXI TIROL INNSBRUCK AUT", -1650);
         store.add("Monzo", Csv.parse(current.toString(), false), "csv", "demo-current.csv");
+        store.saveTrip("", "Tyrol 2026", away.toString(), away.plusDays(4).toString(), 100000, "hotel:45000,food:15000");
+        String tyrol = (String) ((Map<?, ?>) ((List<?>) store.trips().get("trips")).getFirst()).get("id");
+        store.setTripPayments(store.linesForPhone().stream().filter(l -> "MADEUP AIRWAYS".equals(l.get("description"))).map(l -> l.get("id")).toList(), tyrol, "");
         store.add("HSBC Rewards credit card", Csv.parse(card.toString(), false), "csv", "demo-card.csv");
         for (int i = 0; i < bills.size() - 1; i++) { // the latest shop is left without items, as a reminder shows
             Object[] b = bills.get(i);

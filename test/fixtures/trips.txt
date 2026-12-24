@@ -1,0 +1,29 @@
+# What the laptop and the phone must both make of a payment on a trip. Every line is invented.
+# guess | payee | category | kind
+guess|MADEUP AIRWAYS 0123|Travel|flights
+guess|EASYJET 000ABC|Uncategorised|flights
+guess|BOOKING.COM AMSTERDAM|Travel|hotel
+guess|GRAND HOTEL RESTAURANT|Eating out|hotel
+guess|UBER *EATS|Eating out|food
+guess|UBER *TRIP|Transport|transport
+guess|MADEUP CAFÉ WIEN|Uncategorised|food
+guess|CITY MUSEUM|Uncategorised|activities
+guess|AIRPORT DUTY FREE|Uncategorised|shopping
+guess|BARCHESTER STORE|Uncategorised|other
+guess|PLAIN NAME|Eating out|food
+guess|PLAIN NAME|Entertainment|activities
+guess|PLAIN NAME|Travel|other
+# abroad | account | payee | yes or no | currency and hundredths printed in it
+abroad|Monzo|MADEUP CAFE INNSBRUCK AUT|yes|-
+abroad|Monzo|MADEUP CAFE LEEDS GBR|no|-
+abroad|Monzo|MADEUP PERSON (Faster Payments) Reference: PER|no|-
+abroad|HSBC debit|MADEUP CAFE AUT|no|-
+abroad|HSBC credit|OVERSEAS SHOP EUR 1,110.05 @ 1.1000|yes|EUR 111005
+abroad|HSBC credit|MADEUP SHOP GBP 10.00 @ 1.0000|no|-
+abroad|HSBC credit|MADEUP SHOP ABC 10.00 @ 1.0000|no|-
+# parts | kind | pence | result
+parts|hotel|5000|hotel=5000
+parts||5000|other=5000
+parts|hotel:3000,flights:2000|5000|hotel=3000 flights=2000
+parts|hotel:3000,flights:2000|5500|hotel=3500 flights=2000
+parts|hotel:3000,flights:2000|-5000|hotel=-7000 flights=2000

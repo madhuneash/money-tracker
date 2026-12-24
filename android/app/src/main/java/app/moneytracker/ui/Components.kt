@@ -222,6 +222,9 @@ fun TypingSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         val nobody = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        // Only resized for the keyboard: left to itself, Android may slide the window up as well, away from what is typed.
+        val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        SideEffect { @Suppress("DEPRECATION") window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
         // Pulled down by its handle, or from the top of what it holds, the sheet follows the finger and closes
         // when let go far enough down (or flicked); otherwise it slides back.
         var pulled by remember { mutableFloatStateOf(0f) }

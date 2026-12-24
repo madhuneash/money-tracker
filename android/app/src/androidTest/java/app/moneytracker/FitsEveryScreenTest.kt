@@ -19,6 +19,10 @@ import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
 import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
+import app.moneytracker.core.Entry
+import app.moneytracker.core.Foreign
+import app.moneytracker.core.Trip
+import app.moneytracker.core.Trips
 import app.moneytracker.core.Row
 import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
@@ -27,6 +31,9 @@ import app.moneytracker.ui.BalancesSheet
 import app.moneytracker.ui.LearnSheet
 import app.moneytracker.ui.MoneyTheme
 import app.moneytracker.ui.ShareSheet
+import app.moneytracker.ui.EntrySheet
+import app.moneytracker.ui.TripActions
+import app.moneytracker.ui.TripsSheet
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -233,6 +240,56 @@ class FitsEveryScreenTest {
             throw AssertionError("On ${s.name}: ${t.message}\nFound so far:\n" + problems.distinct().joinToString("\n"), t)
         } finally { scenario.close() }
         statements(s)
+        trips(s)
+    }
+
+    /** The trips' pages, with invented payments, by themselves. */
+    private fun trips(s: Shape) {
+        val first = LocalDate.of(2026, 6, 1)
+        val trip = Trip("t1", "Three weeks in the mountains with everyone", first, first.plusDays(20), 1000000, "hotel:600000,food:100000")
+        fun e(id: String, day: Long, what: String, pence: Long, category: String = "Travel") = Entry(id, first.plusDays(day), "Monzo", what, pence, category)
+        val entries = listOf(e("a", 1, "GRAND HOTEL WITH A VERY LONG NAME INNSBRUCK AUT", -734599), e("b", 2, "MADEUP CAFE WIEN AUT", -101250, "Eating out"),
+            e("c", 3, "MADEUP GROCER LEEDS GBR", -1234, "Groceries"), e("d", 4, "MADEUP SHOP LEEDS GBR", -999999, "Shopping"))
+        val trips = Trips.views(listOf(trip, Trip("t2", "Goa", first.plusYears(1), first.plusYears(1).plusDays(6))), entries, emptyMap(), mapOf("a" to Foreign("EUR", 859481)), Country.UK)
+        val at = androidx.compose.runtime.mutableStateOf("")
+        val paying = androidx.compose.runtime.mutableStateOf(false)
+        var saved: Trip? = null
+        var spent = ""
+        val scenario = ActivityScenario.launch(androidx.activity.ComponentActivity::class.java)
+        fun press(text: String) { compose.onAllNodesWithText(text).onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle() }
+        fun list(text: String) = compose.onNodeWithTag("trips list", useUnmergedTree = true).performScrollToNode(hasText(text, substring = true))
+        try {
+            scenario.onActivity { a -> a.setContent { MoneyTheme {
+                if (paying.value) EntrySheet(entries[0], listOf("Travel"), {}, { _, _ -> }, {}, {}, trips = trips, onTrip = { _, kind -> spent = kind })
+                else TripsSheet(trips, at.value, { at.value = it }, {}, TripActions(onSave = { saved = it; true },
+                    onSpend = { _, _, payee, pence, kind, foreign, rate -> spent = "$payee $pence $kind $foreign $rate"; true }), lastRate = "EUR" to "1.17")
+            } } }
+            see("Tap a trip"); Thread.sleep(400); check("${s.name} trips")
+            press("Add a trip"); see("Budget (optional)"); Thread.sleep(500); check("${s.name} add trip")
+            compose.onNodeWithTag("trip name").performScrollTo().performTextInput("Rome")
+            compose.onNodeWithTag("trip budget").performScrollTo().performTextInput("1500")
+            press("Set limits for hotels, food..."); see("Hotels limit"); compose.onNodeWithText("Cancel").performScrollTo(); Thread.sleep(400); check("${s.name} trip limits")
+            compose.onAllNodes(hasText("Save trip") or hasText("Save")).onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle()
+            assertTrue("$saved", saved?.name == "Rome" && saved!!.budget == 150000L)
+            tools.runOnMainSync { at.value = "t1" }; see("WHAT IT WENT ON"); Thread.sleep(400); check("${s.name} trip")
+            list("Is this part of the trip?".uppercase()); check("${s.name} trip maybe")
+            list("Remove this trip"); check("${s.name} trip lower")
+            compose.onNodeWithTag("trips list", useUnmergedTree = true).performScrollToIndex(0)
+            compose.onAllNodes(hasText("Add spending") or hasText("Spending")).onLast().performSemanticsAction(SemanticsActions.OnClick); see("What or where"); Thread.sleep(500); check("${s.name} trip spending")
+            compose.onNodeWithTag("trip payee").performScrollTo().performTextInput("Museum")
+            compose.onNodeWithTag("trip amount").performScrollTo().performTextInput("23.40")
+            see("= £20.00"); compose.onNodeWithText("Cancel").performScrollTo(); Thread.sleep(400); check("${s.name} trip spending lower")
+            press("Save"); assertTrue(spent, spent == "Museum 2000 activities EUR 23.40 1.17")
+            tools.runOnMainSync { paying.value = true }; see("Part of a trip"); compose.onNodeWithTag("trip switch").performScrollTo(); Thread.sleep(400); check("${s.name} payment on a trip")
+            compose.onNodeWithText("Part of it was something else").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("trip part").performScrollTo().performTextInput("100"); Thread.sleep(600); check("${s.name} trip split")
+            // Not left under the keyboard; on its side a phone has only a strip left above it, so there it is scrolled to.
+            compose.onNodeWithText("Other").let { if (s.name == "sideways") it.performScrollTo().performSemanticsAction(SemanticsActions.OnClick) else it.assertIsDisplayed().performClick() }; compose.waitForIdle()
+            assertTrue(spent, spent == "hotel:724599,other:10000")
+        } catch (t: Throwable) {
+            check("${s.name} trips stopped here")
+            throw AssertionError("On ${s.name}, trips: ${t.message}\nFound so far:\n" + problems.distinct().joinToString("\n"), t)
+        } finally { scenario.close() }
     }
 
     /** What is asked about a statement from a new bank; Android's file picker cannot be driven here, so it is shown by itself. */

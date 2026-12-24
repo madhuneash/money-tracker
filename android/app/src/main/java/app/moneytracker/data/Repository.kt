@@ -26,7 +26,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val SYNCED_IMPORT = "import.synced" // the last import the laptop has taken
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
         private const val SAVINGS_START = "savings.start" // savings from before the first statement: "pence changed"; optional
-        private const val VERSION = 10 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates
+        // Raise it with every new table or column: without that, only new installs get them.
+        private const val VERSION = 12 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -78,8 +79,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 manual INTEGER NOT NULL DEFAULT 0, paired TEXT, source TEXT NOT NULL, import_id INTEGER)""")
             db.execSQL("CREATE INDEX IF NOT EXISTS transactions_date ON transactions(date)")
             db.execSQL("CREATE TABLE IF NOT EXISTS rules (keyword TEXT PRIMARY KEY, category TEXT NOT NULL)")
-            // Rules made or removed here since the last sync.
-            db.execSQL("CREATE TABLE IF NOT EXISTS rule_changes (keyword TEXT PRIMARY KEY, removed INTEGER NOT NULL)")
+
             db.execSQL("CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, pence INTEGER NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY)")
             // File names are not kept: they often contain account numbers.
@@ -129,6 +129,14 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             db.execSQL("CREATE TABLE IF NOT EXISTS bill_orders (transaction_id TEXT PRIMARY KEY, dates TEXT NOT NULL, bills INTEGER NOT NULL, part TEXT NOT NULL, changed TEXT NOT NULL)")
             // 10: dates you corrected, and when, so the newer of the laptop's and this phone's wins.
             db.execSQL("CREATE TABLE IF NOT EXISTS payment_dates (transaction_id TEXT PRIMARY KEY, date TEXT NOT NULL, changed TEXT NOT NULL)")
+            // 11: rules made or removed here since the last sync.
+            db.execSQL("CREATE TABLE IF NOT EXISTS rule_changes (keyword TEXT PRIMARY KEY, removed INTEGER NOT NULL)")
+            // 12: trips; what was said about a payment (its trip, "" for none, and what it was for); and what a shop
+            // abroad charged. A trip taken away stays, marked as removed, so a sync does not bring it back.
+            db.execSQL("CREATE TABLE IF NOT EXISTS trips (id TEXT PRIMARY KEY, name TEXT NOT NULL, first TEXT NOT NULL, last TEXT NOT NULL, " +
+                "budget INTEGER NOT NULL, limits TEXT NOT NULL, removed INTEGER NOT NULL, changed TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS trip_payments (transaction_id TEXT PRIMARY KEY, trip TEXT NOT NULL, kind TEXT NOT NULL, changed TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS foreign_amounts (transaction_id TEXT PRIMARY KEY, currency TEXT NOT NULL, amount INTEGER NOT NULL)")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -381,6 +389,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         val importId = db.rawQuery("SELECT last_insert_rowid()", emptyArray<String>()).use { it.moveToFirst(); it.getLong(0) }
         for ((r, id) in rows.zip(ids)) {
             if (id in repeats) continue
+            // Also for one already held, so importing an old statement again fills these in.
+            r.foreign?.let { putForeign(id, it) }
             val description = mask(r.description)
             val values = ContentValues().apply {
                 put("id", id); put("date", r.date.toString()); put("account", account); put("description", description)
@@ -412,6 +422,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     fun deleteManual(id: String) = transaction {
         // Only a payment typed in here is removed, and only then is the laptop told to forget it.
         if (db.delete("transactions", "id = ? AND source = 'manual'", arrayOf(id)) > 0) {
+            forgetTrip(id)
             db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
             db.execSQL("INSERT OR IGNORE INTO deleted (id) VALUES (?)", arrayOf<Any>(id))
         }
@@ -625,6 +636,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             putOrder(real.id, listOf(bill.date.toString()), 1)
             if (bill.manual && !real.manual)
                 db.execSQL("UPDATE transactions SET category = ?, manual = 1 WHERE id = ?", arrayOf<Any>(bill.category, real.id))
+            keepTrip(bill.id, real.id)
             dropWaiting(bill.id, bill.typedIn)
             giftPart(BillDraft(bill.description, bill.date.toString(), -bill.pence, "", emptyList(), real.pence - bill.pence), real.id)
             swapped[bill.id] = real.id
@@ -634,11 +646,13 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     /** The gift card part of a waiting bill stays with the payment it is swapped for. */
     private fun keepPart(waiting: String, real: String) {
+        keepTrip(waiting, real)
         val part = order(waiting)?.third.orEmpty()
         if (part.isNotEmpty() && order(real)?.third.isNullOrEmpty()) putPart(real, part)
     }
 
     private fun dropWaiting(id: String, manual: Boolean) {
+        forgetTrip(id)
         db.execSQL("DELETE FROM payment_dates WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM bill_orders WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
@@ -653,7 +667,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     private fun joinWaiting(): Map<String, String> {
         val swapped = mutableMapOf<String, String>()
         val held = entries().filter { it.account == AWAITING }
-        for (e in held) joinedWith(e.description, e.date.toString(), itemsOf(e.id))?.let { dropWaiting(e.id, e.typedIn); swapped[e.id] = it }
+        for (e in held) joinedWith(e.description, e.date.toString(), itemsOf(e.id))?.let { keepTrip(e.id, it); dropWaiting(e.id, e.typedIn); swapped[e.id] = it }
         fun paid(e: Entry) = Orders.Paid(e.id, e.date, e.pence)
         val shops = held.filter { it.id !in swapped }.groupBy { GiftCards.shopWord(it.description) }.filter { it.value.size > 1 }
         if (shops.isEmpty()) return swapped
@@ -795,6 +809,117 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         }
     }
 
+    // ------------------------------------------------------------ trips
+
+    fun trips(): List<Trip> = db.rawQuery("SELECT id, name, first, last, budget, limits FROM trips WHERE removed = 0 ORDER BY first DESC, name", emptyArray<String>()).use { c ->
+        buildList { while (c.moveToNext()) add(Trip(c.getString(0), c.getString(1), LocalDate.parse(c.getString(2)), LocalDate.parse(c.getString(3)), c.getLong(4), c.getString(5))) }
+    }
+
+    fun tripChoices(): Map<String, TripChoice> = db.rawQuery("SELECT transaction_id, trip, kind FROM trip_payments", emptyArray<String>()).use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), TripChoice(c.getString(1), c.getString(2))) }
+    }
+
+    fun foreignAmounts(): Map<String, Foreign> = db.rawQuery("SELECT transaction_id, currency, amount FROM foreign_amounts", emptyArray<String>()).use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), Foreign(c.getString(1), c.getLong(2))) }
+    }
+
+    /** Saves a trip, a new one when its id is empty, and returns its id. */
+    fun saveTrip(t: Trip): String = transaction {
+        val name = mask(t.name.trim().replace(Regex("\\s+"), " "))
+        require(name.length in 1..40) { "Give the trip a name of up to 40 letters." }
+        require(t.last >= t.first) { "The last day is before the first." }
+        require(t.last <= t.first.plusYears(1)) { "A trip can be up to a year long." }
+        require(t.budget in 0..100_000_000_00L && Trips.fits(t.limits)) { "Enter a budget of zero or more." }
+        require(trips().none { it.id != t.id && it.name.equals(name, ignoreCase = true) }) { "You already have a trip called $name." }
+        val id = t.id.ifEmpty { sha("trip|$name|${System.nanoTime()}") }
+        putTrip(id, name, t.first.toString(), t.last.toString(), t.budget, t.limits, false, now())
+        id
+    }
+
+    /** Its payments stay; only the trip goes. */
+    fun removeTrip(id: String) = transaction {
+        trips().firstOrNull { it.id == id }?.let { putTrip(id, it.name, it.first.toString(), it.last.toString(), 0, "", true, now()) }
+    }
+
+    /** [trip]: an id, "" for none, or [Trips.AUTO]. [kind]: what it was for, "" as suggested, or a split that adds up. */
+    fun setTripPayments(ids: List<String>, trip: String, kind: String = "") = transaction {
+        require(trip.isEmpty() || trip == Trips.AUTO || trips().any { it.id == trip }) { "That trip is no longer here." }
+        require(Trips.fits(kind)) { "Choose what it was for." }
+        for (id in ids) {
+            if (':' in kind) {
+                val pence = db.rawQuery("SELECT pence FROM transactions WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.getLong(0) else 0 }
+                require(kind.split(',').sumOf { it.substringAfter(':').toLong() } == kotlin.math.abs(pence)) { "The amounts do not add up to the payment." }
+            }
+            putChoice(id, trip, kind, now())
+        }
+    }
+
+    /** Something bought on a trip and typed in: a cash payment in your own money, with what was charged beside it. */
+    fun addOnTrip(trip: String, date: LocalDate, payee: String, pence: Long, kind: String, foreign: Foreign?): String {
+        val id = addManual(date, "Cash", payee.ifBlank { Trips.KINDS.getValue(kind) }, -pence, Trips.categoryFor(kind), "")
+        transaction { foreign?.let { putForeign(id, it) }; putChoice(id, trip, kind, now()) }
+        return id
+    }
+
+    private fun putTrip(id: String, name: String, first: String, last: String, budget: Long, limits: String, removed: Boolean, changed: String) =
+        db.execSQL("INSERT INTO trips (id, name, first, last, budget, limits, removed, changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET " +
+            "name = excluded.name, first = excluded.first, last = excluded.last, budget = excluded.budget, limits = excluded.limits, " +
+            "removed = excluded.removed, changed = excluded.changed WHERE excluded.changed > trips.changed",
+            arrayOf<Any>(id, name, first, last, budget, limits, if (removed) 1 else 0, changed))
+
+    private fun putChoice(id: String, trip: String, kind: String, changed: String) =
+        db.execSQL("INSERT INTO trip_payments (transaction_id, trip, kind, changed) VALUES (?, ?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET " +
+            "trip = excluded.trip, kind = excluded.kind, changed = excluded.changed WHERE excluded.changed > trip_payments.changed", arrayOf<Any>(id, trip, kind, changed))
+
+    private fun putForeign(id: String, f: Foreign) =
+        db.execSQL("INSERT OR IGNORE INTO foreign_amounts (transaction_id, currency, amount) VALUES (?, ?, ?)", arrayOf<Any>(id, f.currency, f.amount))
+
+    private fun forgetTrip(id: String) {
+        db.execSQL("DELETE FROM trip_payments WHERE transaction_id = ?", arrayOf<Any>(id))
+        db.execSQL("DELETE FROM foreign_amounts WHERE transaction_id = ?", arrayOf<Any>(id))
+    }
+
+    /** What was said about a waiting bill stays with the bank payment it is swapped for. */
+    private fun keepTrip(waiting: String, real: String) {
+        val all = tripChoices()
+        all[waiting]?.let { if (real !in all) putChoice(real, it.trip, it.kind, now()) }
+    }
+
+    private fun tripsJson(): org.json.JSONObject {
+        fun list(sql: String, vararg names: String) = org.json.JSONArray().also { out ->
+            db.rawQuery(sql, emptyArray<String>()).use { c ->
+                while (c.moveToNext()) out.put(org.json.JSONObject().also { o ->
+                    names.forEachIndexed { i, n -> o.put(n, when (n) { "budget", "amount" -> c.getLong(i); "removed" -> c.getInt(i) == 1; else -> c.getString(i) }) }
+                })
+            }
+        }
+        return org.json.JSONObject()
+            .put("trips", list("SELECT id, name, first, last, budget, limits, removed, changed FROM trips", "id", "name", "first", "last", "budget", "limits", "removed", "changed"))
+            .put("payments", list("SELECT transaction_id, trip, kind, changed FROM trip_payments", "id", "trip", "kind", "changed"))
+            .put("foreign", list("SELECT transaction_id, currency, amount FROM foreign_amounts", "id", "currency", "amount"))
+    }
+
+    /** The laptop's trips and choices, the newer change winning. An odd one is skipped. */
+    private fun mergeTrips(sent: org.json.JSONObject) {
+        fun each(name: String, use: (org.json.JSONObject) -> Unit) = sent.optJSONArray(name)?.let { l ->
+            for (i in 0 until l.length()) l.optJSONObject(i)?.let { o -> if (Regex("[0-9a-f]{24}").matches(o.optString("id"))) runCatching { use(o) } }
+        }
+        fun stamp(o: org.json.JSONObject) = o.getString("changed").also { require(Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(it)) }
+        each("trips") { o ->
+            val first = LocalDate.parse(o.getString("first")); val last = LocalDate.parse(o.getString("last"))
+            require(last >= first && o.getString("name").length in 1..40 && o.getLong("budget") >= 0 && Trips.fits(o.getString("limits")))
+            putTrip(o.getString("id"), mask(o.getString("name")), first.toString(), last.toString(), o.getLong("budget"), o.getString("limits"), o.getBoolean("removed"), stamp(o))
+        }
+        each("payments") { o ->
+            require(Trips.fits(o.getString("kind")))
+            putChoice(o.getString("id"), o.getString("trip"), o.getString("kind"), stamp(o))
+        }
+        each("foreign") { o ->
+            require(Regex("[A-Z]{3}").matches(o.getString("currency")) && o.getLong("amount") > 0)
+            putForeign(o.getString("id"), Foreign(o.getString("currency"), o.getLong("amount")))
+        }
+    }
+
     // ------------------------------------------------------------ sync with the laptop
 
     /** Everything the laptop should know: payments, hand-set categories, rules, budgets and deletions. */
@@ -830,7 +955,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
-            })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson())
+            })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson()).put("trips", tripsJson())
             .also { sent -> savingsStartParts()?.let { (pence, changed) -> sent.put("savingsStart", org.json.JSONObject().put("pence", pence).put("changed", changed)) } }
     }
 
@@ -922,6 +1047,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             val changedAt = it.optString("changed")
             if (Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt)) runCatching { putSavingsStart(it.getLong("pence"), changedAt) }
         }
+        reply.optJSONObject("trips")?.let(::mergeTrips)
         // Kinds of statement learned on either side, so each bank is asked about only once.
         reply.optJSONArray("layouts")?.let { list ->
             for (i in 0 until list.length()) list.optJSONObject(i)?.let {

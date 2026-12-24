@@ -50,6 +50,11 @@ saving. Cards can be read from screenshots.
 
 ![Gift cards page](images/laptop-gifts.png)
 
+### Trips
+What a holiday cost and what is left of its budget. Payments made abroad are added by themselves; ones at home are only asked about.
+
+![Trips page](images/laptop-trips.png)
+
 ### Goals and net worth
 Balances and savings goals you type in yourself, with how much a month a goal needs.
 
@@ -83,6 +88,7 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 </tr>
 <tr>
 <td align="center"><img src="images/phone-gifts.png" alt="Gift cards" width="200"><br><b>Gift cards</b><br>What is left on each card. Name a card, and choose which card paid a gift card payment.</td>
+<td align="center"><img src="images/phone-trip.png" alt="A trip" width="200"><br><b>Trips</b><br>What a holiday went on, against its budget, with bookings paid earlier.</td>
 <td align="center"><img src="images/phone-savings.png" alt="Savings" width="200"><br><b>Savings</b><br>What is in savings now, what went in and came out, and every payment behind it.</td>
 </tr>
 </table>

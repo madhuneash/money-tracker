@@ -1,6 +1,7 @@
 package app.moneytracker
 
 import app.moneytracker.core.Money
+import app.moneytracker.core.Trip
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -8,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.data.Repository
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -82,7 +84,12 @@ class ScreensOnDeviceTest {
         pin("123456")
         compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
-        // ---- a cash payment typed in
+        // ---- a cash payment typed in, during a trip
+        val session = (androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>() as MoneyTrackerApp).session
+        val main = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val today = java.time.LocalDate.now()
+        val trip = session.repo!!.saveTrip(Trip("", "Madeup trip", today.minusDays(1), today.plusDays(1)))
+        main.runOnMainSync { session.reload() }
         compose.onNodeWithContentDescription("Add a payment").performClick()
         see("Amount debited")
         for (k in listOf("1", "2", ".", "5", "0")) compose.onAllNodesWithText(k).onLast().performClick()
@@ -91,10 +98,21 @@ class ScreensOnDeviceTest {
         tap("Groceries")
         compose.onNodeWithText("e.g. Corner shop", substring = true).performTextInput("Market stall")
         tap("Save")
+        see("Is this part of Madeup trip?")
+        assertEquals("asked, not assumed", 0, session.trips.single().payments.size)
+        tap("Yes, add it")
+        compose.waitUntil(5_000) { session.trips.single().payments.size == 1 }
         // Opens on the chart; the typed payment is on the Transactions tab, on its day.
         compose.onNodeWithContentDescription("Transactions").performClick()
         see("Market stall")
         see("12.50")
+        compose.onAllNodesWithText("Market stall").onFirst().performClick()
+        see("Part of a trip")
+        compose.onNodeWithTag("trip switch", useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.waitUntil(5_000) { session.trips.single().payments.isEmpty() }
+        main.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); compose.waitForIdle()
+        session.repo!!.removeTrip(trip)
+        main.runOnMainSync { session.reload() }
 
         // ---- swiping a payment only shows a button; the button asks; then Undo takes back either
         fun payments(n: Int) = compose.waitUntil(10_000) { compose.onAllNodesWithText("Market stall").fetchSemanticsNodes().size == n }

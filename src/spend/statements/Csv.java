@@ -16,7 +16,12 @@ import java.util.*;
  * file (csv.date, csv.description, csv.amount, csv.out, csv.in), so any bank's export can be read.
  */
 public final class Csv {
-    public record Row(LocalDate date, String description, long pence, String externalId) {}
+    /** [foreign]: what a shop abroad charged, where the statement prints it apart from the payee; else null. */
+    public record Row(LocalDate date, String description, long pence, String externalId, spend.money.Trips.Money foreign) {
+        public Row(LocalDate date, String description, long pence, String externalId) {
+            this(date, description, pence, externalId, null);
+        }
+    }
 
     private static final List<DateTimeFormatter> DATES = List.of(
             format("d/M/uuuu"), format("uuuu-MM-dd"), format("d MMM uuuu"), format("d-MMM-uuuu"),

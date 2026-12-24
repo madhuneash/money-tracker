@@ -7,7 +7,11 @@ import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
 import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
+import app.moneytracker.core.Foreign
+import app.moneytracker.core.Trip
+import app.moneytracker.core.Trips
 import app.moneytracker.core.GiftCards
+import app.moneytracker.core.Row
 import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
 import app.moneytracker.security.KeyStoreProblem
@@ -125,6 +129,76 @@ class DataOnDeviceTest {
     private fun open(): Repository = Repository.open(context, ByteArray(32) { it.toByte() }).also { repo = it }
 
     // ------------------------------------------------------------ the database
+
+    /** The database file itself, as an older version of the app left it. */
+    private fun <T> raw(use: (net.zetetic.database.sqlcipher.SQLiteDatabase) -> T): T {
+        repo?.close(); repo = null
+        val db = net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(File(context.noBackupFilesDir, Country.UK.file).path, ByteArray(32) { it.toByte() },
+            null, net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null, null)
+        try { return use(db) } finally { db.close() }
+    }
+
+    @Test fun anOlderDatabaseIsBroughtUpToDate() {
+        open().add("Monzo", Csv.parse(statement), "statement")
+        raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts")) db.execSQL("DROP TABLE $t"); db.version = 10 }
+        val r = open()
+        assertEquals("nothing lost", 6, r.entries().size)
+        assertEquals("changes since the last sync can be read", 0, r.syncPayload().getJSONArray("ruleChanges").length())
+        val e = r.entries().first { it.description == "TESCO STORES 1234" }
+        r.setCategory(e.id, "Shopping", similar = true)
+        assertEquals(1, r.syncPayload().getJSONArray("ruleChanges").length())
+        r.saveTrip(Trip("", "Goa", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 9)))
+        assertEquals("Goa", r.trips().single().name)
+    }
+
+    private fun Repository.views() = Trips.views(trips(), entries(), tripChoices(), foreignAmounts(), Country.UK)
+
+    @Test fun tripsAreKeptAndSynced() {
+        val r = open()
+        r.add("Monzo", listOf(Row(LocalDate.of(2026, 6, 1), "MADEUP CAFE INNSBRUCK AUT", -2000, foreign = Foreign("EUR", 2340)),
+            Row(LocalDate.of(2026, 3, 1), "MADEUP AIRWAYS", -20000), Row(LocalDate.of(2026, 6, 2), "MADEUP GROCER LEEDS GBR", -1500)), "statement")
+        val id = r.saveTrip(Trip("", "Tyrol", LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 5), 50000, "hotel:10000"))
+        assertThrows(IllegalArgumentException::class.java) { r.saveTrip(Trip("", "tyrol", LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 5))) }
+        assertEquals("abroad in its dates; the one at home is only asked about", "2000 1", r.views().single().let { "${it.spent} ${it.maybe.size}" })
+        val flight = r.entries().first { it.description == "MADEUP AIRWAYS" }.id
+        r.setTripPayments(listOf(flight), id, "flights:15000,hotel:5000")
+        assertThrows(IllegalArgumentException::class.java) { r.setTripPayments(listOf(flight), id, "flights:1,hotel:1") }
+        assertEquals("a booking for two things", listOf(15000L, 5000L, 2000L), r.views().single().kinds.filter { it.pence > 0 }.map { it.pence })
+        val typed = r.addOnTrip(id, LocalDate.of(2026, 6, 3), "Madeup market", 855, "food", Foreign("EUR", 1000))
+        assertEquals("a cash payment in the month too", "Cash Eating out -855", r.entries().first { it.id == typed }.let { "${it.account} ${it.category} ${it.pence}" })
+        assertEquals("EUR 10.00", r.views().single().payments.first { it.entry.id == typed }.foreign.toString())
+
+        // The laptop's newer change wins, an older or odd one does not, and a removed trip stays removed.
+        val sent = r.syncPayload().getJSONObject("trips")
+        assertEquals("1 2 2", listOf("trips", "payments", "foreign").joinToString(" ") { sent.getJSONArray(it).length().toString() })
+        fun reply(trips: JSONArray = JSONArray(), payments: JSONArray = JSONArray()) = r.mergeFromLaptop(JSONObject().put("transactions", JSONArray())
+            .put("trips", JSONObject().put("trips", trips).put("payments", payments)))
+        reply(payments = JSONArray().put(JSONObject().put("id", flight).put("trip", "").put("kind", "").put("changed", "2020-01-01T00:00:00Z")).put(5))
+        assertEquals(22855L, r.views().single().spent)
+        reply(payments = JSONArray().put(JSONObject().put("id", flight).put("trip", "").put("kind", "").put("changed", "2099-01-01T00:00:00Z"))
+            .put(JSONObject().put("id", typed).put("trip", "").put("kind", "rent").put("changed", "2099-01-01T00:00:00Z")))
+        assertEquals("the flight taken off on the laptop", 2855L, r.views().single().spent)
+        r.removeTrip(id)
+        reply(JSONArray().put(sent.getJSONArray("trips").getJSONObject(0)))
+        assertEquals("removed stays removed; its payments stay", "0 4", "${r.trips().size} ${r.entries().size}")
+        r.deleteManual(typed)
+        assertEquals("nothing left behind", "1 1", "${r.tripChoices().size} ${r.foreignAmounts().size}")
+    }
+
+    /**
+     * People who already have the app only get new tables and columns when the version goes up. If this fails, raise
+     * Repository's VERSION, extend the test above, and only then write the new list here.
+     */
+    @Test fun newTablesComeWithANewVersion() {
+        open()
+        val tables = raw { db ->
+            fun column(sql: String, n: Int) = db.rawQuery(sql, emptyArray<String>()).use { c -> buildList { while (c.moveToNext()) add(c.getString(n)) } }
+            column("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'android_metadata' ORDER BY name", 0)
+                .joinToString(" ") { it + ":" + column("PRAGMA table_info($it)", 1).size }
+        }
+        assertEquals("12 bill_orders:5 bills:8 budgets:6 categories:2 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
+            "${Repository.version} $tables")
+    }
 
     @Test fun importIsCountedOnce() {
         val r = open()

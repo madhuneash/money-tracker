@@ -127,7 +127,7 @@ public class WebTest {
         t.eq(10000L, store.giftCards().get(1).get("left"), "put back");
     }
 
-    static final List<String> TABS = List.of("overview", "spending", "transactions", "groceries", "gifts", "goals",
+    static final List<String> TABS = List.of("overview", "spending", "transactions", "groceries", "gifts", "trips", "goals",
             "insights", "import");
 
     static void run(TestKit t, Cdp page, String base) throws Exception {
@@ -313,6 +313,27 @@ public class WebTest {
         page.waitFor("$('goals').innerText.includes('£200.00')");
         t.yes(page.eval("$('goals').innerText").toString().contains("£45.20 of £200.00"), "budget progress on the overview");
         t.yes(page.eval("$('goals').textContent").toString().contains("On pace · £154.80 under"), "a past month's pace counts in full");
+
+        // ---- a trip: added, a payment put on it from Transactions, and split between two things
+        page.eval("document.querySelector('.tab[data-tab=\"trips\"]').click()");
+        page.eval("$('tripName').value = 'Rome 2026'; $('tripFirst').value = '2026-11-02'; $('tripLast').value = '2026-11-01'; $('tripBudget').value = '100'; $('tripForm').requestSubmit()");
+        page.waitFor("$('tripStatus').textContent.includes('last day is before')");
+        page.eval("$('tripFirst').value = '2026-10-01'; $('tripLast').value = '2026-10-02'; $('limit-hotel').value = '10'; $('tripForm').requestSubmit()");
+        page.waitFor("$('trips').innerText.includes('Rome 2026')");
+        t.yes(page.eval("$('trips').innerText").toString().contains("£100.00 left of £100.00"), "its budget is shown");
+        page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click()");
+        String on = "[...document.querySelectorAll('#transactions select')].find(s => s.getAttribute('aria-label').startsWith('Trip for'))";
+        page.eval("(() => { const s = " + on + "; s.selectedIndex = 1; s.dispatchEvent(new Event('change')); })()");
+        page.waitFor("trips.trips[0].payments.length === 1");
+        page.eval("document.querySelector('.tab[data-tab=\"trips\"]').click(); document.querySelector('#trips details').open = true");
+        page.eval("(() => { const s = document.querySelector('#trips details select'); s.value = 'split'; s.dispatchEvent(new Event('change')); })()");
+        page.eval("(() => { const f = document.querySelector('#trips details form'); f.querySelector('input').value = '1.00'; f.requestSubmit(); })()");
+        page.waitFor("trips.trips[0].payments[0].kind.startsWith('hotel:100,flights:')");
+        t.eq(100L, page.eval("trips.trips[0].kinds.find(k => k.key === 'hotel').pence"), "one booking for two things");
+        page.waitFor("$('trips').innerText.includes('HOTELS') || $('trips').innerText.includes('Hotels')");
+        page.eval("[...document.querySelectorAll('#trips details button')].find(b => b.textContent === 'Take off').click()");
+        page.waitFor("trips.trips[0].payments.length === 0");
+        t.yes(true, "and taken off again");
 
         // ---- import a CSV through the file box
         page.eval("document.querySelector('.tab[data-tab=\"import\"]').click()");

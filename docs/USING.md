@@ -4,14 +4,14 @@
 
 Open http://localhost:8420 after [starting the app](INSTALL.md#4-start-it). The pages are listed on
 the left (along the top on a narrow window): **Overview, Spending, Transactions, Groceries, Gift
-cards, Goals & net worth, Insights** and **Import**. The month chosen at the top applies to every
+cards, Trips, Goals & net worth, Insights** and **Import**. The month chosen at the top applies to every
 page. A red number on a page means something there is waiting for you.
 
 At the top right:
 - **Search or jump to** (or **Ctrl+K**): go to a page or month, search payments, or ask a question.
 - **Light or dark.**
 - **The eye** hides every amount as dots until you press it again.
-- **The bell** lists what needs a look: budgets gone over, possible transfers, late payments, bills to match.
+- **The bell** lists what needs a look: budgets gone over (a trip's too), possible transfers, late payments, bills to match.
 - **The gear** has the look, the eye's setting and the keyboard shortcuts.
 
 Files can be dropped anywhere on the page. Statement PDFs are imported at once; a CSV waits for you to check its
@@ -341,18 +341,41 @@ statement** and are saved by themselves when the payment is imported.
   model only adds suggestions, and any suggestion that contains a number is dropped. It is not
   financial advice.
 
-## 7. Ask questions
+## 7. Trips
+
+What a holiday cost, in one place: **Trips** on the laptop, or the trips line on **Stats** on the phone. Give a trip a
+name and its dates, and, if you like, a budget for all of it and limits for hotels, food and so on.
+
+- **Which payments count:** card payments made abroad in those dates (or up to three days later, as banks can be slow)
+  are added by themselves. Anything else you paid in those dates is only listed under **Is this part of the trip?**, and
+  regular payments such as rent are not even asked about. Some foreign shops charge in pounds, so look through that list.
+- **Paid before you left?** Put the flight or hotel on the trip from the payment itself: **Part of a trip** on the phone,
+  or the **Trip** choice beside it in Transactions on the laptop. That works whatever its date.
+- **Your choice stays.** It is about that one payment only, and the app never changes it.
+- **What it went on:** flights, hotels, food, local transport, activities, shopping and other. The app suggests one and
+  you can change it. A booking for two things can be split. These are separate from your categories, so months and
+  monthly budgets stay as they were.
+- **Other currencies:** the cost is always what your bank charged. The foreign amount is shown beside it when the
+  statement prints it: Monzo and HSBC cards, for statements imported from now on. For cash, **Add spending** on the
+  phone takes the foreign amount and the rate you got.
+- **Cash:** count either what you took out or what you bought with it. The trip warns you when it has both.
+- **Removing a trip** keeps its payments.
+
+Trips sync both ways. An assistant can be asked "what did the hotel cost in Tyrol?" ([tools](ASSISTANT.md)); it reads
+the laptop's data, so sync the phone first.
+
+## 8. Ask questions
 
 Type a question on **Insights**, such as "groceries by month this year" or "how much at Tesco since
 June". A model on your own computer turns the question into a filter, and the app does the adding up,
 so figures come from your data and not from the model. This needs a [local model](ASSISTANT.md).
 
-## 8. Your database
+## 9. Your database
 
 `data\spend.db` is an ordinary SQLite file. You can open it with any SQLite tool (stop the app first,
 or open it read-only). See [HOW-IT-WORKS.md](HOW-IT-WORKS.md#database) for the tables.
 
-## 9. Useful commands
+## 10. Useful commands
 
 ```powershell
 # Print the shape of a statement PDF, with letters and digits replaced (for adding a layout)

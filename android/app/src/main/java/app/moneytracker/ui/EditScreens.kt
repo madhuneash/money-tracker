@@ -150,7 +150,7 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
 /** The calendar to choose a day from; with [past], none after today. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateDialog(date: LocalDate, onDismiss: () -> Unit, past: Boolean = true, onPick: (LocalDate) -> Unit) {
+fun DateDialog(date: LocalDate, onDismiss: () -> Unit, past: Boolean = true, onPick: (LocalDate) -> Unit) {
     fun millis(d: LocalDate) = d.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
     val state = rememberDatePickerState(initialSelectedDateMillis = millis(date), selectableDates = remember {
         if (!past) DatePickerDefaults.AllDates else object : SelectableDates {
@@ -330,7 +330,8 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                onSaveItems: (List<app.moneytracker.core.BillItem>) -> Unit = {},
                parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n },
                onGift: (Boolean) -> Unit = {}, giftValue: Long? = null, onGiftValue: (Long) -> Unit = {},
-               onDate: (LocalDate) -> Unit = {}, onPaidByGift: (Boolean) -> Unit = {}) {
+               onDate: (LocalDate) -> Unit = {}, onPaidByGift: (Boolean) -> Unit = {},
+               trips: List<app.moneytracker.core.TripView> = emptyList(), onTrip: (String, String) -> Unit = { _, _ -> }) {
     val waiting = entry.account == app.moneytracker.data.Repository.AWAITING
     var dating by remember { mutableStateOf(false) }
     if (dating) DateDialog(entry.ordered.firstOrNull()?.takeIf { !entry.ownDate } ?: entry.date, onDismiss = { dating = false }) { dating = false; onDate(it) }
@@ -392,6 +393,7 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                     if (face > 0 && face != giftValue) TextLink("Save value", { onGiftValue(face) })
                 }
             }
+            if (trips.isNotEmpty() && entry.category !in Categories.NOT_SPENDING) TripChoiceRows(entry, trips, onTrip)
             Spacer(Modifier.height(18.dp))
             Text("Category", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(6.dp))

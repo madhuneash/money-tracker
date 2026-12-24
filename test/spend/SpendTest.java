@@ -74,6 +74,93 @@ public final class SpendTest {
                 "a phone still holding the old reading does not bring it back");
     }
 
+    static Map<?, ?> trip(Store s, String name) {
+        return ((List<?>) s.trips().get("trips")).stream().map(o -> (Map<?, ?>) o).filter(t -> t.get("name").equals(name)).findFirst().orElseThrow();
+    }
+
+    static String names(Map<?, ?> trip, String list) {
+        return String.join(", ", ((List<?>) trip.get(list)).stream().map(o -> (String) ((Map<?, ?>) o).get("description")).toList());
+    }
+
+    static String paymentId(Store s, String payee) {
+        return ((List<?>) s.payments().get("transactions")).stream().map(o -> (Map<?, ?>) o)
+                .filter(t -> payee.equals(t.get("description"))).map(t -> (String) t.get("id")).findFirst().orElseThrow();
+    }
+
+    static String refusal(java.util.concurrent.Callable<?> work) throws Exception {
+        try { work.call(); return ""; } catch (IllegalArgumentException e) { return e.getMessage(); }
+    }
+
+    /** Trips: what belongs to one, what is only asked about, the budget, the kinds, the assistant and the phone. */
+    static void trips(Path dir) throws Exception {
+        Store s = new Store(dir.resolve("trips.db"));
+        String csv = """
+                Date,Description,Amount
+                10/03/2026,MADEUP AIRWAYS,-200.00
+                01/06/2026,MADEUP CAFE INNSBRUCK AUT,-20.00
+                02/06/2026,GRAND HOTEL INNSBRUCK AUT,-300.00
+                03/06/2026,MADEUP GROCER LEEDS GBR,-15.00
+                04/06/2026,MADEUP CAFE INNSBRUCK AUT,5.00
+                06/06/2026,MADEUP TAXI INNSBRUCK AUT,-12.00
+                12/06/2026,MADEUP CAFE PARIS FRA,-9.00
+                """;
+        s.add("Monzo", Csv.parse(csv, false));
+        String before = Json.write(s.summary("2026-06"));
+        s.saveTrip("", "Tyrol 2026", "2026-06-01", "2026-06-05", 60000, "hotel:25000,food:5000");
+        Map<?, ?> t = trip(s, "Tyrol 2026");
+        eq("MADEUP TAXI INNSBRUCK AUT, MADEUP CAFE INNSBRUCK AUT, GRAND HOTEL INNSBRUCK AUT, MADEUP CAFE INNSBRUCK AUT", names(t, "payments"), "payments abroad in its dates, or a day late, are part of it");
+        eq("MADEUP GROCER LEEDS GBR", names(t, "maybe"), "one at home is only asked about");
+        eq(32700L, t.get("spent"), "a refund comes off");
+        eq("[hotel 30000 25000, food 1500 5000, transport 1200 0]", ((List<?>) t.get("kinds")).stream().map(o -> (Map<?, ?>) o).filter(k -> (Long) k.get("payments") > 0)
+                .map(k -> k.get("key") + " " + k.get("pence") + " " + k.get("limit")).toList().toString(), "by what it was for, with its limits");
+        eq(before, Json.write(s.summary("2026-06")), "a trip changes no other figure");
+
+        String id = (String) t.get("id"), flight = paymentId(s, "MADEUP AIRWAYS"), grocer = paymentId(s, "MADEUP GROCER LEEDS GBR"), hotel = paymentId(s, "GRAND HOTEL INNSBRUCK AUT");
+        s.setTripPayments(List.of(flight), id, "");
+        eq(52700L, trip(s, "Tyrol 2026").get("spent"), "a flight paid months before, added by hand");
+        s.setTripPayments(List.of(grocer), "", "");
+        eq("", names(trip(s, "Tyrol 2026"), "maybe"), "not asked about again");
+        eq("The amounts do not add up to £300.00.", refusal(() -> { s.setTripPayments(List.of(hotel), id, "hotel:20000,flights:5000"); return 0; }), "a split must add up");
+        s.setTripPayments(List.of(hotel), id, "hotel:20000,flights:10000");
+        eq("£200.00", s.tripAnswer("my tyrol trip", "hotel").get("total_for_it"), "the assistant: what the hotel cost, of a booking for two things");
+        eq("£300.00", s.tripAnswer("Tyrol 2026", "flights").get("total_for_it"), "both flights");
+        eq("£73.00", s.tripAnswer("Tyrol", "").get("left_in_budget"), "what is left");
+        eq(true, String.valueOf(s.tripAnswer("Tyrol", "activities").get("note")).startsWith("Nothing on this trip is marked as Activities"), "nothing marked is said, not guessed");
+        s.saveTrip("", "Tyrol 2025", "2025-06-01", "2025-06-05", 0, "");
+        eq(true, String.valueOf(s.tripAnswer("tyrol", "hotel").get("note")).startsWith("More than one trip fits"), "two that fit are asked about");
+        eq(true, String.valueOf(s.tripAnswer("Rome", "").get("note")).startsWith("No trip has that name"), "an unknown one too");
+        eq(2, ((List<?>) s.tripAnswer("", "").get("trips")).size(), "all of them");
+
+        eq("You already have a trip called tyrol 2026.", refusal(() -> s.saveTrip("", "tyrol 2026", "2026-07-01", "2026-07-02", 0, "")), "one name, one trip");
+        eq("The last day is before the first.", refusal(() -> s.saveTrip("", "X", "2026-07-02", "2026-07-01", 0, "")), "dates in order");
+        eq("Unknown trip.", refusal(() -> { s.setTripPayments(List.of(flight), "abc", ""); return 0; }), "an unknown trip");
+        eq("Choose what it was for.", refusal(() -> { s.setTripPayments(List.of(flight), id, "rent"); return 0; }), "an unknown kind");
+
+        // The phone: it gets everything, its newer changes win, and odd ones are skipped.
+        Store phone = new Store(dir.resolve("trips-phone.db"));
+        phone.add("Monzo", Csv.parse(csv, false));
+        phone.mergeTrips(Json.parse(Json.write(s.tripsForPhone())));
+        eq(Json.write(s.trips()), Json.write(phone.trips()), "the same on both");
+        phone.setTripPayments(List.of(flight), null, "");
+        phone.removeTrip((String) trip(phone, "Tyrol 2025").get("id"));
+        s.mergeTrips(Json.parse(Json.write(phone.tripsForPhone())));
+        eq("1 32700", ((List<?>) s.trips().get("trips")).size() + " " + trip(s, "Tyrol 2026").get("spent"), "removed there, so here; a payment left to the app again");
+        s.mergeTrips(Map.of("trips", List.of(Map.of("id", id, "name", "Older", "first", "2026-06-01", "last", "2026-06-05", "budget", 0L, "limits", "", "removed", true, "changed", "2020-01-01T00:00:00Z"),
+                Map.of("id", "x"), "y"), "payments", List.of(Map.of("id", hotel, "trip", "", "kind", "rent", "changed", "2099-01-01T00:00:00Z")), "foreign", List.of(Map.of("id", hotel, "currency", "euro", "amount", 5L))));
+        eq(32700L, trip(s, "Tyrol 2026").get("spent"), "older and odd changes are skipped");
+
+        // Foreign amounts: beside the payment, and filled in by importing its statement again.
+        var plain = new Csv.Row(LocalDate.of(2026, 6, 3), "MADEUP TOWER", -4000, "");
+        eq(1, s.add("HSBC credit", List.of(plain)), "imported before amounts were kept");
+        eq("MADEUP TOWER", names(trip(s, "Tyrol 2026"), "maybe"), "not known to be abroad");
+        eq(0, s.add("HSBC credit", List.of(new Csv.Row(plain.date(), plain.description(), plain.pence(), "", new Trips.Money("EUR", 4600)))), "imported again: nothing twice");
+        Map<?, ?> tower = ((List<?>) trip(s, "Tyrol 2026").get("payments")).stream().map(o -> (Map<?, ?>) o).filter(p -> p.get("description").equals("MADEUP TOWER")).findFirst().orElseThrow();
+        eq("EUR 4600", ((Map<?, ?>) tower.get("foreign")).get("currency") + " " + ((Map<?, ?>) tower.get("foreign")).get("amount"), "now known, with what was charged");
+        s.removeTrip(id);
+        eq(0, ((List<?>) s.trips().get("trips")).size(), "removed; its payments stay");
+        eq(8, ((List<?>) s.payments().get("transactions")).size(), "every payment is still there");
+    }
+
     public static void main(String[] args) throws Exception {
         // Read once by Java's HTTP client. The phone-link test pins the certificate instead of checking a name.
         System.setProperty("jdk.internal.httpclient.disableHostnameVerification", "true");
@@ -103,6 +190,7 @@ public final class SpendTest {
         eq(-500L, Csv.parse("01/11/2026,SHOP,5.00\n", true).get(0).pence(), "flipped sign");
         eq(-725L, Csv.parse("Date,Description,Paid out,Paid in\n2026-11-01,X,7.25,\n", false).get(0).pence(), "split columns");
         countries(dir);
+        trips(dir);
         regularPayments(dir);
         unusualAndTaxYears(dir);
 
@@ -260,6 +348,9 @@ public final class SpendTest {
         eq(-1000L, mz.get(1).pence(), "Monzo amount");
         eq("MADEUP BANK PAYMENT (Faster Payments)", mz.get(2).description(), "wrapped bracket");
         eq("MADEUP SHOP GBR", mz.get(3).description(), "single line row");
+        eq(null, mz.get(1).foreign(), "pounds are not a foreign amount");
+        var away = MonzoStatement.parse(monzoPdf.replace("Amount: GBP -10.00. Conversion rate: -10.00 20.00", "Amount: EUR -1,011.50. Conversion rate: -10.00 20.00")).get(1);
+        eq("EUR 101150 MADEUP CAFE TOWN GBR", away.foreign().currency() + " " + away.foreign().amount() + " " + away.description(), "what the shop charged is kept beside the payee");
         eq(5000L, MonzoStatement.read(monzoPdf).opening(), "Monzo opening balance, before the oldest row");
         for (String broken : List.of(monzoPdf.replace("-5.00 45.00", "-6.00 45.00"),
                 monzoPdf.replace("02/03/2026 MADEUP SHOP GBR -5.00 45.00", ""))) {
@@ -1555,10 +1646,10 @@ public final class SpendTest {
         eq(null, agent.rpc(Json.parse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")), "notification needs no answer");
         List<?> tools = (List<?>) ((Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"))).get("result")).get("tools");
-        eq(14, tools.size(), "nine read-only tools and five for budgets");
+        eq(15, tools.size(), "ten read-only tools and five for budgets");
         String toolsJson = Json.write(tools);
         eq(false, toolsJson.contains(":null"), "no empty values in the tool schemas (agents reject every tool for one)");
-        eq(14, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
+        eq(15, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
         java.util.function.Function<String, String> tool = toolArgs -> {
             Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":" + toolArgs + "}"))).get("result");

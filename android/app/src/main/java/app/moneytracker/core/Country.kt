@@ -10,6 +10,9 @@ enum class Country(val code: String, val label: String, val symbol: String, val 
     UK("uk", "UK", "£", "money.db"),
     INDIA("in", "India", "₹", "money-in.db");
 
+    /** The three letters banks write for its money. */
+    val currency: String get() = if (this == INDIA) "INR" else "GBP"
+
     /** An amount the way people in the country write it: £1,234.50 or ₹1,23,456.50. */
     fun format(minor: Long): String {
         val abs = Math.abs(minor)

@@ -53,6 +53,7 @@ public class ContractTest {
         t.eq(indiaWanted.size(), india.size(), "India row count");
         for (int i = 0; i < Math.min(indiaWanted.size(), india.size()); i++)
             t.eq(indiaWanted.get(i), india.get(i), "India row " + (i + 1));
+        trips(t);
         // A curled bill photo, as read: prices up to half a row above or below their names.
         List<String> bill = curledBill(Files.readAllLines(Path.of("test/fixtures/curled-bill.tsv")));
         List<String> wanted = Files.readAllLines(Path.of("test/fixtures/curled-bill-expected.txt"));
@@ -64,6 +65,22 @@ public class ContractTest {
         for (int i = 0; i < Math.min(expected.size(), actual.size()); i++)
             t.eq(expected.get(i), actual.get(i), "row " + (i + 1));
         System.exit(t.finish());
+    }
+
+    /** Which payments are abroad and what they were for. The phone's copy is TripsTest. */
+    static void trips(TestKit t) throws Exception {
+        for (String line : Files.readAllLines(Path.of("test/fixtures/trips.txt"))) {
+            if (line.startsWith("#")) continue;
+            String[] f = line.split("\\|", -1);
+            switch (f[0]) {
+                case "guess" -> t.eq(f[3], Trips.guess(f[1], f[2]), line);
+                case "abroad" -> {
+                    Trips.Money m = Trips.foreignIn(f[2], Country.UK);
+                    t.eq(f[3] + " " + f[4], (Trips.abroad(f[1], f[2], Country.UK) ? "yes " : "no ") + (m == null ? "-" : m.currency() + " " + m.amount()), line);
+                }
+                default -> t.eq(f[3], String.join(" ", Trips.parts(f[1], Long.parseLong(f[2])).entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).toList()), line);
+            }
+        }
     }
 
     /** id | date | pence | masked description | category, as the laptop stores each row. */

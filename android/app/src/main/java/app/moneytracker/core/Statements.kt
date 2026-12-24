@@ -212,7 +212,10 @@ object Monzo {
     private val NOISE = Regex("^(Amount: .*|[\\d.,-]+\\.?|This relates to a previous transaction)$")
     private val FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/uuuu")
 
-    private class Line(val date: LocalDate, val description: StringBuilder, val pence: Long, val balance: Long)
+    /** What a shop abroad charged: "Amount: EUR -45.00. Conversion rate: 1.17". */
+    private val FOREIGN = Regex("Amount: (?!GBP)([A-Z]{3}) -?([\\d,]+(?:\\.\\d\\d)?)(?![\\d,])")
+
+    private class Line(val date: LocalDate, val description: StringBuilder, val pence: Long, val balance: Long, val foreign: Foreign?)
 
     fun matches(text: String) = text.contains("monzo.com")
 
@@ -236,7 +239,8 @@ object Monzo {
                 val parts = before.subList(maxOf(0, before.size - 3), before.size).toMutableList()
                 parts.add(middle)
                 val r = Line(LocalDate.parse(row.groupValues[1], FORMAT), StringBuilder(parts.joinToString(" ")),
-                    Money.pence(row.groupValues[3]), Money.pence(row.groupValues[4]))
+                    Money.pence(row.groupValues[3]), Money.pence(row.groupValues[4]),
+                    FOREIGN.find(line)?.let { Foreign(it.groupValues[1], Money.pence(it.groupValues[2])) })
                 found.add(r)
                 before.clear()
                 open = if (unfinished(r.description)) r else null
@@ -251,7 +255,7 @@ object Monzo {
         if (found.isEmpty()) throw unreadable("no transactions found")
         check(text, found)
         val oldest = found.last()
-        return Parsed(found.map { Row(it.date, it.description.toString().replace(Regex("\\s+"), " ").trim(), it.pence) },
+        return Parsed(found.map { Row(it.date, it.description.toString().replace(Regex("\\s+"), " ").trim(), it.pence, foreign = it.foreign) },
             oldest.balance - oldest.pence)
     }
 

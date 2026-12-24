@@ -96,6 +96,7 @@ merges them and replies with its own. Then:
 
 - The same payment imported on both sides has the same id, so it is kept once.
 - Hand-set categories: if both sides set one differently, the laptop's wins.
+- Trips, and each payment's place on one: the most recently changed copy wins, and a removed trip stays removed.
 - Budgets: the most recently changed copy wins. A removed budget is kept as a marker, so the removal
   also syncs.
 - The phone can delete only payments that were typed in or created on the phone.
@@ -126,6 +127,7 @@ your payments, and it does no maths, so the figures can't be invented.
 | `bills`, `receipts`, `receipt_items`, `no_bill` | Bills and receipts with their items |
 | `products`, `product_names`, `product_checks`, `product_types` | Product names, lookups and the food types you set |
 | `gift_cards`, `gift_uses`, `gift_pending`, `gift_refs`, `gift_moved` | Gift cards and their use |
+| `trips`, `trip_payments`, `foreign_amounts` | Trips, which payments you put on or took off them, and the foreign amount a statement printed |
 | `balances`, `goals` | Net worth and savings goals you type in |
 | `bill_orders`, `payment_dates` | When bills were ordered and which gift card payment belongs to each; dates you corrected |
 | `openings` | Each account's balance before its earliest statement, where the statement prints it |

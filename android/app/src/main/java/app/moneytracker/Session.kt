@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import app.moneytracker.core.Quick
+import app.moneytracker.core.Trips
 import app.moneytracker.core.GiftCards
 import app.moneytracker.core.Backup
 import app.moneytracker.core.Country
@@ -56,6 +58,8 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         private set
     /** Each account's balance before its earliest statement that prints one. */
     /** Savings from before the first statement; 0 unless you added it. */
+    var trips by mutableStateOf<List<app.moneytracker.core.TripView>>(emptyList())
+        private set
     var savingsStart by mutableStateOf(0L)
     var openings by mutableStateOf<List<app.moneytracker.core.Opening>>(emptyList())
         private set
@@ -133,6 +137,11 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         pendingBills = r.pendingBills()
         itemized = r.withItems()
         shown = GiftCards.join(entries, r.giftParts())
+        trips = r.trips().let { list ->
+            if (list.isEmpty()) emptyList() else Quick.regularPayees(entries).let { regular ->
+                Trips.views(list, entries, r.tripChoices(), r.foreignAmounts(), country) { Quick.payeeKey(it.description) in regular }
+            }
+        }
     }
 
     fun lock() {
@@ -143,6 +152,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         key?.fill(0)
         key = null
         layouts = emptyList()
+        trips = emptyList()
         savingsStart = 0
         entries = emptyList(); shown = emptyList(); categories = emptyList(); parents = emptyMap(); budgets = emptyList(); rules = emptyMap(); imports = emptyList(); pendingBills = emptyList(); itemized = emptySet()
     }

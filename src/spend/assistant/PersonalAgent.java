@@ -228,7 +228,7 @@ public final class PersonalAgent {
                         "capabilities", Map.of("tools", Map.of()),
                         "serverInfo", Map.of("name", "money-tracker", "version", "1"),
                         "instructions", role != Role.ADMIN ? NOT_OWNER : "Access to the owner's Money tracker (UK bank spending, in pounds). "
-                                + "Use these tools for any question about spending, bills, income, savings, payees, budgets or the items on bills (list_bill_items, which also finds kinds of food such as protein, greens or drinks). "
+                                + "Use these tools for any question about spending, bills, income, savings, payees, budgets, trips and holidays (trips) or the items on bills (list_bill_items, which also finds kinds of food such as protein, greens or drinks). "
                                 + "Amounts are worked out by the tools; never estimate them yourself. "
                                 + "Bank data cannot be changed. Budgets can: add, update, extend or remove one only when the owner asks. "
                                 + "When adding a budget, ask whether it repeats every month unless the owner already said. "
@@ -356,6 +356,14 @@ public final class PersonalAgent {
                             + "year: 6 April to 5 April in the UK, 1 April to 31 March in India. Says which days are imported, "
                             + "so a part year is clear. Not tax advice.",
                     Map.of()),
+            tool("trips", "What a holiday or trip cost: the total, by what it was for (flights, hotels, food, local transport, "
+                            + "activities, shopping), its budget and what is left, and each payment. Use it for any question about a "
+                            + "trip, holiday or vacation, such as \"what did the hotel cost on my Goa trip\" (trip \"Goa\", kind \"hotel\"): it "
+                            + "includes bookings paid months before, which dates alone would miss. Without a trip it lists them all. "
+                            + "If more than one trip fits, or nothing is marked as that kind, say so; never guess.",
+                    Store.map("trip", prop("string", "The trip's name or a word of it, e.g. \"Goa\". Omit to list every trip."),
+                            "kind", Store.map("type", "string", "enum", List.copyOf(spend.money.Trips.KINDS.keySet()),
+                                    "description", "Only what was spent on this. hotel is any place to stay; transport is getting around there."))),
             tool("list_budgets", "Every budget (monthly spending limit) running or still to start: amount, months it covers, "
                             + "and this month's spending against it, with notices about budgets gone over or ending soon.",
                     Map.of()),
@@ -456,6 +464,7 @@ public final class PersonalAgent {
                 out.put("saved_by_buying_gift_cards_for_less", store().money((Long) s.get("discount")));
                 yield out;
             }
+            case "trips" -> store().tripAnswer(a.get("trip") instanceof String t ? t : "", a.get("kind") instanceof String k ? k : "");
             case "regular_payments" -> regularPayments();
             case "unusual_payments" -> unusualPayments();
             case "tax_year_summary" -> {

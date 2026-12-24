@@ -286,6 +286,11 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     // Copying and deleting both ask first; a stray swipe or tap changes nothing.
     var askDelete by remember { mutableStateOf<List<String>>(emptyList()) }
     var askCopy by remember { mutableStateOf<Entry?>(null) }
+    // The trips' page: closed (null), every trip (""), or one. A payment opened from it comes back to it.
+    var tripsAt by remember { mutableStateOf<String?>(null) }
+    var askTrip by remember { mutableStateOf<Pair<Entry, app.moneytracker.core.Trip>?>(null) }
+    fun setTrip(ids: List<String>, trip: String, kind: String = "") = runCatching { session.repo!!.setTripPayments(ids, trip, kind); session.reload() }
+        .onFailure { toast(it.message ?: "Could not save.") }
     // Shared from another app: looked at once nothing else is being read or asked, then read as what its own
     // figures show it is. Only what they do not show is asked.
     var sorting by remember { mutableStateOf(false) }
@@ -454,6 +459,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, shown = session.shown,
                         unsorted = unsorted.sumOf { it.payments.size }, onSort = { sortingOut = true },
                         notice = {
+                            TripsLine(session.trips, java.time.LocalDate.now()) { tripsAt = "" }
                             if (backupDue) Nudge(Icons.Rounded.CloudUpload, if (lastBackup == null) "You have no backup yet" else "Your last backup is over a month old", "Back up",
                                 onClick = { backingUp = true }) { session.main?.setSetting(BACKUP_LATER, java.time.LocalDate.now().plusDays(14).toString()); putOff++ }
                         },
@@ -551,8 +557,34 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             .onSuccess { session.reload() }.onFailure { toast(it.message ?: "Could not add that category.") }.getOrNull()
     }
 
+    askTrip?.let { (e, trip) ->
+        FormSheet(onDismissRequest = { askTrip = null }, title = { Text("Is this part of ${trip.name}?") }, text = { Text(paymentLine(e)) },
+            confirmButton = { PopButton(onClick = { askTrip = null; setTrip(listOf(e.id), trip.id) }) { ButtonText("Yes, add it", "Yes") } },
+            dismissButton = { TextButton(onClick = { askTrip = null; setTrip(listOf(e.id), "") }) { Text("No") } })
+    }
+    tripsAt?.takeIf { open == null }?.let { at ->
+        TripsSheet(session.trips, at, { tripsAt = it }, { tripsAt = null }, home = session.country,
+            lastRate = remember(session.trips) { session.repo?.setting(TRIP_RATE)?.split(' ')?.takeIf { it.size == 2 }?.let { it[0] to it[1] } ?: ("" to "") },
+            actions = TripActions(
+                onSave = { t -> runCatching { tripsAt = session.repo!!.saveTrip(t); session.reload() }.onFailure { toast(it.message ?: "Could not save.") }.isSuccess },
+                onRemove = { id -> session.repo?.removeTrip(id); session.reload(); toast("Trip removed. Its payments stay.") },
+                onSet = { ids, trip -> setTrip(ids, trip) },
+                onSpend = { t, day, payee, pence, kind, foreign, rate ->
+                    runCatching {
+                        session.repo!!.addOnTrip(t.id, day, payee, pence, kind, foreign)
+                        if (foreign != null) session.repo!!.setSetting(TRIP_RATE, "${foreign.currency} $rate")
+                        session.reload()
+                    }.onFailure { toast(it.message ?: "Could not save.") }.isSuccess
+                },
+                onOpen = { e -> open = session.shown.firstOrNull { it.id == e.id } ?: e }))
+    }
+
     open?.let { e ->
-        EntrySheet(e, session.categories, onDismiss = { open = null },
+        EntrySheet(e, session.categories, onDismiss = { open = null }, trips = session.trips, onTrip = { trip, kind ->
+                // The part of the bill a gift card paid goes with it.
+                e.gift?.let { setTrip(listOf(it.id), trip, kind.substringBefore(':')) }
+                setTrip(listOf(e.id), trip, kind)
+            },
             onCategory = { c, similar ->
                 runCatching { session.repo!!.setCategory(e.id, c, similar) }
                     .onSuccess { m ->
@@ -607,8 +639,11 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             payees = remember(session.entries) { recentPayees(session.entries).map { it.first } },
             usual = remember(session.entries) { recentPayees(session.entries).toMap() }) { date, account, payee, pence, category, note ->
             runCatching { session.repo!!.addManual(date, account, payee, pence, category, note) }
-                .onSuccess {
+                .onSuccess { id ->
                     session.reload(); adding = false
+                    // Asked, never assumed: something paid at home in those days may have nothing to do with it.
+                    if (pence < 0 && category !in app.moneytracker.core.Categories.NOT_SPENDING) session.trips.firstOrNull { date in it.trip }
+                        ?.let { t -> session.entries.firstOrNull { it.id == id }?.let { askTrip = it to t.trip } }
                     // A reminder when this payment takes its category over budget for that month.
                     val month = java.time.YearMonth.from(date)
                     val over = app.moneytracker.core.Ledger.budgetUse(session.entries, month, session.budgets, session.parents)

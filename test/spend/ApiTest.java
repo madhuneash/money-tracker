@@ -75,7 +75,7 @@ public class ApiTest {
         int checked = 0;
         while (paths.find()) {
             String path = paths.group(1);
-            boolean get = List.of("/api/summary", "/api/payments", "/api/purchases", "/api/product", "/api/bill/payments", "/api/layouts").contains(path);
+            boolean get = List.of("/api/summary", "/api/payments", "/api/purchases", "/api/product", "/api/bill/payments", "/api/layouts", "/api/trips").contains(path);
             if (get) web.get(path);
             else web.post(path, "{}");
             t.yes(web.status != 404, "page calls a path the server has: " + path);

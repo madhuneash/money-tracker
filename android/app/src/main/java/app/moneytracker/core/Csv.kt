@@ -10,8 +10,11 @@ import java.time.format.DateTimeFormatterBuilder
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
-/** One transaction as read from a statement or file, before it is stored. Money out is negative. */
-data class Row(val date: LocalDate, val description: String, val pence: Long, val externalId: String = "")
+/**
+ * One transaction as read from a statement or file, before it is stored. Money out is negative. [foreign]: what a
+ * shop abroad charged, where the statement prints it apart from the payee.
+ */
+data class Row(val date: LocalDate, val description: String, val pence: Long, val externalId: String = "", val foreign: Foreign? = null)
 
 /** Thrown with a message that can be shown to you as it is. */
 class Unreadable(message: String) : IllegalArgumentException(message)

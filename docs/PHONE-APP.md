@@ -106,6 +106,8 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   printed on its latest statement.
 - **Budget pace:** under Stats → **Budget**, the thin mark is where even spending would be today. Green is on pace,
   blue a little ahead, red over.
+- **Trips:** the trips line on Stats shows what a holiday cost and what is left of its budget ([how it works](USING.md#7-trips)).
+  When you type in a payment during a trip, the app asks whether it is part of it.
 - **Picking payments:** on Transactions, press and hold a payment to pick it, then tap others to add them. The bar
   at the top can **Share** them as text, or **Delete** the ones you added on the phone (payments from statements stay).
   **Undo** appears for a few seconds after deleting.

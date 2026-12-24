@@ -269,6 +269,8 @@ public final class App {
                 send(x, 200, "application/json", Json.write(Map.of("countries", stores.keySet().stream()
                         .map(c -> Store.map("code", c.code, "label", c.label, "currency", c.currency, "symbol", c.symbol))
                         .toList())));
+            } else if (path.equals("/api/trips")) {
+                send(x, 200, "application/json", Json.write(store.trips()));
             } else if (path.equals("/api/payments")) {
                 send(x, 200, "application/json", Json.write(store.payments()));
             } else if (path.equals("/api/summary")) {
@@ -410,6 +412,16 @@ public final class App {
                 store.setBalance(text(m, "name"), text(m, "kind"), whole(m, "pence"));
             }
             case "/api/savings/start" -> store.setSavingsStart(whole(object(body), "pence"));
+            case "/api/trip" -> {
+                Map<?, ?> m = object(body);
+                store.saveTrip(Objects.requireNonNullElse(optional(m, "id"), ""), text(m, "name"), text(m, "first"), text(m, "last"), whole(m, "budget"),
+                        Objects.requireNonNullElse(optional(m, "limits"), ""));
+            }
+            case "/api/trip/delete" -> store.removeTrip(text(object(body), "id"));
+            case "/api/trip/payments" -> {
+                Map<?, ?> m = object(body);
+                store.setTripPayments(m.get("ids") instanceof List<?> ids ? ids : List.of(), optional(m, "trip"), Objects.requireNonNullElse(optional(m, "kind"), ""));
+            }
             case "/api/layout/delete" -> store.forgetLayout(text(object(body), "key"));
             case "/api/import/undo" -> store.removeImport(whole(object(body), "id"));
             case "/api/balance/delete" -> store.removeBalance(text(object(body), "name"));

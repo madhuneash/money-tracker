@@ -121,6 +121,8 @@
   details[open] > summary { margin-bottom:8px; }
   section > details > summary { font-size:15px; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  select.link { display:block; width:auto; min-width:0; max-width:100%; min-height:0; background:none; border:0; box-shadow:none; padding:2px 0; font-size:12.5px; color:var(--muted); cursor:pointer; }
+  select.link option { background:var(--surface); }
   button.link { background:none; border:0; box-shadow:none; padding:4px 0; color:var(--accent); text-align:left; white-space:normal; text-decoration:underline; }
   .chips button { border-radius:16px; font-size:13px; padding:4px 12px; }
   .types { color:var(--muted); font-size:13px; }
@@ -283,6 +285,7 @@
       <button class="tab" role="tab" data-tab="transactions"><span class="ico">🧾</span>Transactions<span class="badge" hidden></span></button>
       <button class="tab" role="tab" data-tab="groceries"><span class="ico">🛒</span>Groceries<span class="badge" hidden></span></button>
       <button class="tab" role="tab" data-tab="gifts"><span class="ico">🎁</span>Gift cards<span class="badge" hidden></span></button>
+      <button class="tab" role="tab" data-tab="trips"><span class="ico">🧳</span>Trips<span class="badge" hidden></span></button>
       <button class="tab" role="tab" data-tab="goals"><span class="ico">🎯</span>Goals &amp; net worth</button>
       <button class="tab" role="tab" data-tab="insights"><span class="ico">💡</span>Insights</button>
       <button class="tab" role="tab" data-tab="import"><span class="ico">⬆</span>Import</button>
@@ -515,6 +518,28 @@
       </div>
 
       <!-- ============ Goals ============ -->
+      <div class="panel" data-panel="trips" hidden>
+        <div id="trips"></div>
+        <section>
+          <h2 id="tripFormTitle">Add a trip</h2>
+          <form id="tripForm">
+            <div class="row">
+              <input id="tripName" maxlength="40" required placeholder="e.g. Goa 2027" aria-label="Trip name">
+              <label>from <input id="tripFirst" type="date" required></label>
+              <label>to <input id="tripLast" type="date" required></label>
+              <input id="tripBudget" type="number" min="0" step="0.01" placeholder="£ budget (optional)" aria-label="Budget for the whole trip, optional" style="width:180px">
+            </div>
+            <details id="tripLimits" style="margin:12px 0"><summary>Limits for hotels, food and the rest (optional)</summary>
+              <div class="row" id="tripKinds" style="margin-top:8px"></div>
+            </details>
+            <div class="row"><button class="pop">Save trip</button><button type="button" id="tripCancel" hidden>Cancel</button></div>
+          </form>
+          <p id="tripStatus" class="over" role="status"></p>
+          <p class="hint" style="margin-top:8px">Card payments made abroad in these dates are added by themselves. Ones made at home are only suggested, so bills stay out.
+            To add a flight or hotel you paid for earlier, find it on the Transactions page and choose the trip there. Your monthly figures don't change.</p>
+        </section>
+      </div>
+
       <div class="panel" data-panel="goals" hidden>
         <div class="grid two">
           <section>
@@ -827,7 +852,7 @@ const remember = (key, value) => { try { localStorage.setItem(key, value); } cat
 const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
 
 const TITLES = { overview: 'Overview', spending: 'Spending', transactions: 'Transactions', groceries: 'Groceries',
-  gifts: 'Gift cards', goals: 'Goals & net worth', insights: 'Insights', import: 'Import' };
+  gifts: 'Gift cards', trips: 'Trips', goals: 'Goals & net worth', insights: 'Insights', import: 'Import' };
 function showTab(name) {
   if (!TITLES[name]) name = 'overview';
   document.querySelectorAll('.panel').forEach(p => p.hidden = p.dataset.panel !== name);
@@ -1148,6 +1173,158 @@ $('potRemove').onclick = async () => {
   try { await post('/api/savings/start', { pence: 0 }); $('potStatus').textContent = ''; await load(); }
   catch (e) { $('potStatus').textContent = e.message; }
 };
+// ---- trips
+let trips = { trips: [], kinds: [] };
+const abroad = f => f && !amountsHidden ? f.currency + ' ' + (f.amount / 100).toLocaleString('en-GB', { minimumFractionDigits: 2 }) : '';
+const setTrip = (ids, trip, kind = '') => post('/api/trip/payments', { ids, trip, kind }).then(loadTrips).then(renderTransactions);
+async function loadTrips() {
+  trips = await call('/api/trips');
+  $('trips').replaceChildren(...trips.trips.map(tripCard));
+  if (!trips.trips.length) {
+    const none = el('section');
+    none.append(el('h2', 'No trips yet'), el('p', 'Add one below to see what a holiday cost, and what is left of its budget.', 'muted'));
+    $('trips').append(none);
+  }
+  badge('trips', trips.trips.reduce((n, t) => n + t.maybe.length, 0));
+  if (!$('tripKinds').children.length) for (const k of trips.kinds) {
+    const label = el('label', k.name + ' '), box = el('input');
+    Object.assign(box, { type: 'number', min: 0, step: 0.01, id: 'limit-' + k.key });
+    box.style.width = '100px';
+    label.append(box);
+    $('tripKinds').append(label);
+  }
+}
+/** Green, then amber from nine tenths of the budget, then red. */
+const near = (spent, budget) => spent > budget ? 'over' : spent >= 0.9 * budget ? 'warn' : 'ok';
+function tripCard(t) {
+  const card = el('section'), head = el('div', undefined, 'card-head'), edit = el('button', 'Edit'), drop = el('button', 'Remove'), buttons = el('div', undefined, 'row');
+  edit.onclick = () => editTrip(t);
+  drop.onclick = () => { if (confirm('Remove ' + t.name + '? Its payments stay.')) post('/api/trip/delete', { id: t.id }).then(loadTrips).then(renderTransactions).catch(fail); };
+  buttons.append(edit, drop);
+  head.append(el('h2', t.name), buttons);
+  card.append(head, el('div', shortDay(t.first) + ' to ' + shortDay(t.last), 'muted'), el('div', money(t.spent), 'big'));
+  if (t.budget) {
+    const left = t.budget - t.spent;
+    card.append(progress(t.spent / t.budget, near(t.spent, t.budget)), el('p', left < 0 ? '⚠ ' + money(-left) + ' over the ' + money(t.budget) + ' budget'
+      : (near(t.spent, t.budget) === 'warn' ? '⚠ Nearly used up: ' : '') + money(left) + ' left of ' + money(t.budget), left < 0 ? 'over' : 'muted'));
+  }
+  if (t.cashTwice) card.append(el('p', 'Cash you took out and cash payments you typed in are both counted. Take one of them off the trip.', 'hint'));
+  const kinds = el('table');
+  for (const k of t.kinds) if (k.payments || k.limit) {
+    const name = el('div', k.name);
+    if (k.limit) name.append(progress(k.pence / k.limit, near(k.pence, k.limit)));
+    const of = k.limit ? (k.pence > k.limit ? money(k.pence - k.limit) + ' over ' : money(k.limit - k.pence) + ' left of ') + money(k.limit) : '';
+    row(kinds, [name, num(of, k.limit && k.pence > k.limit ? 'over' : 'muted'), num(money(k.pence))]);
+  }
+  card.append(kinds);
+  if (t.maybe.length) {
+    card.append(el('h3', 'Is this part of the trip?'), el('p', 'Paid at home in these dates, so not counted.', 'hint'));
+    const box = el('div', undefined, 'scroll'), list = el('table');
+    for (const p of t.maybe) {
+      const yes = el('button', 'Add'), no = el('button', 'Not this'), both = el('div', undefined, 'row');
+      yes.setAttribute('aria-label', 'Add ' + p.description);
+      no.setAttribute('aria-label', 'Leave out ' + p.description);
+      yes.onclick = () => setTrip([p.id], t.id).catch(fail);
+      no.onclick = () => setTrip([p.id], '').catch(fail);
+      both.append(yes, no);
+      row(list, [tripLine(p), num(money(-p.pence)), both]);
+    }
+    box.append(list);
+    card.append(box);
+    if (t.maybe.length > 1) {
+      const none = el('button', 'None of these');
+      none.onclick = () => setTrip(t.maybe.map(p => p.id), '').catch(fail);
+      card.append(none);
+    }
+  }
+  const more = el('details'), scroll = el('div', undefined, 'scroll'), list = el('table');
+  more.append(el('summary', t.payments.length === 1 ? '1 payment' : t.payments.length + ' payments'), scroll);
+  scroll.append(list);
+  for (const p of t.payments) {
+    const off = el('button', 'Take off');
+    off.setAttribute('aria-label', 'Take off ' + p.description);
+    off.onclick = () => setTrip([p.id], '').then(() => toast('Taken off ' + t.name + '.', false, () => setTrip([p.id], t.id, p.guessed ? '' : p.kind).catch(fail))).catch(fail);
+    row(list, [tripLine(p), kindBox(t, p), num(money(-p.pence)), off]);
+  }
+  more.open = opened.has(t.id);
+  more.ontoggle = () => more.open ? opened.add(t.id) : opened.delete(t.id);
+  card.append(more);
+  return card;
+}
+const opened = new Set(); // trips whose payments are showing, kept open while they are changed
+function tripLine(p) {
+  const what = el('div', p.description);
+  what.append(el('div', [shortDay(p.date), p.account, abroad(p.foreign)].filter(Boolean).join(' · '), 'muted'));
+  return what;
+}
+/** What a payment was for, or a booking split between two things. */
+function kindBox(t, p) {
+  const cell = el('div'), pick = el('select'), split = p.kind.includes(':');
+  pick.setAttribute('aria-label', 'What ' + p.description + ' was for');
+  const name = k => trips.kinds.find(x => x.key === k).name;
+  if (split) pick.append(new Option(p.kind.split(',').map(x => name(x.split(':')[0])).join(' and '), p.kind, true, true));
+  for (const k of trips.kinds) pick.append(new Option(k.name, k.key, false, k.key === p.kind));
+  if (p.pence < 0) pick.append(new Option('Split between two…', 'split'));
+  pick.onchange = () => {
+    if (pick.value !== 'split') return setTrip([p.id], t.id, pick.value).catch(fail);
+    const form = el('form', undefined, 'row'), first = el('select'), second = el('select'), part = el('input'), ok = el('button', 'Save');
+    for (const s of [first, second]) for (const k of trips.kinds) s.append(new Option(k.name, k.key));
+    first.value = 'hotel'; second.value = 'flights';
+    first.setAttribute('aria-label', 'First part'); second.setAttribute('aria-label', 'The rest');
+    Object.assign(part, { type: 'number', min: 0.01, max: (-p.pence - 1) / 100, step: 0.01, required: true, placeholder: sym() + ' of it' });
+    part.setAttribute('aria-label', 'Amount for the first part');
+    part.style.width = '100px';
+    form.append(first, part, el('span', 'the rest:', 'muted'), second, ok);
+    form.onsubmit = e => {
+      e.preventDefault();
+      const a = Math.round(Number(part.value) * 100);
+      if (first.value === second.value) return fail(new Error('Choose two different things.'));
+      setTrip([p.id], t.id, `${first.value}:${a},${second.value}:${-p.pence - a}`).catch(fail);
+    };
+    cell.replaceChildren(form);
+    part.focus();
+  };
+  cell.append(pick);
+  return cell;
+}
+let editing = '';
+function editTrip(t) {
+  editing = t ? t.id : '';
+  $('tripForm').reset();
+  $('tripStatus').textContent = '';
+  $('tripFormTitle').textContent = t ? 'Change ' + t.name : 'Add a trip';
+  $('tripCancel').hidden = !t;
+  if (!t) return;
+  $('tripName').value = t.name; $('tripFirst').value = t.first; $('tripLast').value = t.last;
+  $('tripBudget').value = t.budget ? t.budget / 100 : '';
+  for (const k of t.kinds) $('limit-' + k.key).value = k.limit ? k.limit / 100 : '';
+  $('tripLimits').open = t.kinds.some(k => k.limit);
+  $('tripName').focus();
+}
+$('tripCancel').onclick = () => editTrip(null);
+$('tripForm').onsubmit = async e => {
+  e.preventDefault();
+  const limits = trips.kinds.filter(k => pence('limit-' + k.key) > 0).map(k => k.key + ':' + pence('limit-' + k.key)).join(',');
+  try {
+    await post('/api/trip', { id: editing, name: $('tripName').value, first: $('tripFirst').value, last: $('tripLast').value, budget: pence('tripBudget'), limits });
+    editTrip(null);
+    await loadTrips();
+    renderTransactions();
+    scrollTo(0, 0);
+    toast('Trip saved.');
+  } catch (x) { $('tripStatus').textContent = x.message; }
+};
+/** On a payment: the trip it is part of, whatever its date. */
+function tripPick(t) {
+  const on = trips.trips.find(x => x.payments.some(p => p.id === t.id)), pick = el('select');
+  pick.className = 'link';
+  pick.setAttribute('aria-label', 'Trip for ' + t.description);
+  pick.append(new Option(on ? 'Not part of a trip' : 'Add to a trip', '', false, !on), ...trips.trips.map(x => new Option('Trip: ' + x.name, x.id, false, x === on)));
+  // The part of the bill a gift card paid goes with it.
+  pick.onchange = () => setTrip([t.id, ...(t.gift?.id ? [t.gift.id] : [])], pick.value).then(() => toast(pick.value ? 'Added to the trip.' : 'Taken off the trip.')).catch(fail);
+  return pick;
+}
+
 $('goalForm').onsubmit = e => save(e, '/api/goal',
   { name: $('goalName').value, target: pence('goalTarget'), saved: pence('goalSaved'), due: $('goalDue').value }, 'goalStatus');
 
@@ -2025,7 +2202,7 @@ function joinParts(d) {
 }
 
 async function load(month = $('month').value) {
-  const d = await call('/api/summary?month=' + encodeURIComponent(month || ''));
+  const [d] = await Promise.all([call('/api/summary?month=' + encodeURIComponent(month || '')), loadTrips()]);
   joinParts(d);
   for (const t of d.transactions) t.ordered = d.orders?.[t.id] || [];
   const monthName = m => new Date(m + '-01T12:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -2310,6 +2487,7 @@ function renderTransactions() {
       + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement'
         : t.account === 'Gift card' ? ' by another gift card' : ' by ' + t.account), 'muted'));
     if (t.dated || t.listed) what.append(billLinks(t));
+    if (trips.trips.length && t.pence < 0 && !t.matched) what.append(tripPick(t));
     const tick = el('input');
     tick.type = 'checkbox';
     tick.setAttribute('aria-label', 'Pick ' + t.description + ', ' + t.date);
@@ -2528,6 +2706,9 @@ function collectNotices(d) {
   for (const r of d.reminders) add('reminder|' + r.text, r.text, 'Reminder', 'groceries');
   for (const c of d.categories.filter(c => c.budget && c.pence > c.budget))
     add('over|' + d.month + '|' + c.name, c.name + ' is over budget', 'by ' + money(c.pence - c.budget) + ' in ' + $('monthTitle').textContent, 'spending');
+  for (const t of trips.trips.filter(t => t.budget && t.spent >= 0.9 * t.budget))
+    add('trip|' + t.id + '|' + (t.spent > t.budget), t.name + (t.spent > t.budget ? ' is over its budget' : ' has nearly used its budget'),
+      t.spent > t.budget ? 'by ' + money(t.spent - t.budget) : money(t.budget - t.spent) + ' left', 'trips');
   if (d.suspects.length) add('suspects|' + d.suspects.map(s => s.id), many(d.suspects.length, 'possible transfer', 'possible transfers') + ' to check', 'Transactions', 'transactions');
   const odd = d.unusual.repeats.length + d.unusual.large.length;
   if (odd) add('unusual|' + d.unusual.to + '|' + odd, many(odd, 'payment', 'payments') + ' worth a second look', 'Possible double charges or unusually large', 'transactions');

@@ -1,5 +1,6 @@
 package app.moneytracker
 
+import app.moneytracker.core.Trip
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
@@ -103,6 +104,19 @@ class DocsPicturesTest {
             compose.onNodeWithTag("spending list").performScrollToNode(androidx.compose.ui.test.hasText("CARRIED FORWARD"))
             compose.onNodeWithTag("spending list").performTouchInput { swipeUp() }
             shot("phone-month")
+            // An invented trip, opened from its line on Stats.
+            val away = java.time.LocalDate.of(2026, 10, 19)
+            repo.add("Monzo", Csv.parse("Date,Description,Amount\n08/07/2026,MADEUP AIRWAYS,-218.40\n19/10/2026,ALPENBLICK HOTEL INNSBRUCK AUT,-386.00\n" +
+                "19/10/2026,CAFE EDELWEISS INNSBRUCK AUT,-24.15\n20/10/2026,NORDKETTE CABLE CAR INNSBRUCK AUT,-44.80\n22/10/2026,TAXI TIROL INNSBRUCK AUT,-16.50\n"), "statement")
+            val tyrol = repo.saveTrip(Trip("", "Tyrol 2026", away, away.plusDays(4), 100000, "hotel:45000,food:15000"))
+            repo.setTripPayments(listOf(repo.entries().first { it.description == "MADEUP AIRWAYS" }.id), tyrol, "")
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
+            compose.onNodeWithTag("spending list").performScrollToNode(androidx.compose.ui.test.hasText("1 trip"))
+            compose.onNodeWithText("1 trip").performClick(); see("Tap a trip")
+            compose.onAllNodesWithText("Tyrol 2026").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("WHAT IT WENT ON")
+            shot("phone-trip", having = "WHAT IT WENT ON")
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); see("Tap a trip")
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); compose.waitForIdle()
             tap("Savings"); see("CURRENT SAVINGS")
             shot("phone-savings")
             tap("Budget"); see("OVER BUDGET") // the pace line under an over-spent budget

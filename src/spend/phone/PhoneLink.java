@@ -190,6 +190,8 @@ public final class PhoneLink {
                 reply.put("openings", store.openings());
                 store.mergeSavingsStart(body.get("savingsStart"));
                 reply.put("savingsStart", store.savingsStartForPhone());
+                store.mergeTrips(body.get("trips"));
+                reply.put("trips", store.tripsForPhone());
                 reply.put("orders", store.ordersForPhone());
                 reply.put("dates", store.datesForPhone());
                 store.mergeLayouts(body.get("layouts") instanceof List<?> l ? l : none);

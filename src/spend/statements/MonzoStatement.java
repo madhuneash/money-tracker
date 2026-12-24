@@ -18,7 +18,10 @@ public final class MonzoStatement {
             "^(Amount: .*|[\\d.,-]+\\.?|This relates to a previous transaction)$");
     private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu");
 
-    private record Line(LocalDate date, StringBuilder description, long pence, long balance) {}
+    /** What a shop abroad charged: "Amount: EUR -45.00. Conversion rate: 1.17". */
+    private static final Pattern FOREIGN = Pattern.compile("Amount: (?!GBP)([A-Z]{3}) -?([\\d,]+(?:\\.\\d\\d)?)(?![\\d,])");
+
+    private record Line(LocalDate date, StringBuilder description, long pence, long balance, spend.money.Trips.Money foreign) {}
 
     public static boolean matches(String text) {
         return text.contains("monzo.com");
@@ -51,7 +54,7 @@ public final class MonzoStatement {
                 parts.add(middle);
                 Line r = new Line(LocalDate.parse(row.group(1), FORMAT),
                         new StringBuilder(String.join(" ", parts)),
-                        Csv.pence(row.group(3)), Csv.pence(row.group(4)));
+                        Csv.pence(row.group(3)), Csv.pence(row.group(4)), foreign(line));
                 found.add(r);
                 before.clear();
                 open = unfinished(r.description()) ? r : null;
@@ -67,8 +70,13 @@ public final class MonzoStatement {
 
         Line oldest = found.get(found.size() - 1);
         return new Statements.Parsed(found.stream().map(r -> new Csv.Row(r.date(),
-                r.description().toString().replaceAll("\\s+", " ").strip(), r.pence(), "")).toList(),
+                r.description().toString().replaceAll("\\s+", " ").strip(), r.pence(), "", r.foreign())).toList(),
                 oldest.balance() - oldest.pence());
+    }
+
+    private static spend.money.Trips.Money foreign(String line) {
+        Matcher m = FOREIGN.matcher(line);
+        return m.find() ? new spend.money.Trips.Money(m.group(1), Math.round(Double.parseDouble(m.group(2).replace(",", "")) * 100)) : null;
     }
 
     private static boolean unfinished(CharSequence description) {

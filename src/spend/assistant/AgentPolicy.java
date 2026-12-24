@@ -94,6 +94,8 @@ public final class AgentPolicy {
         t.put("regular_payments", new Tool(OWNER, args(), Set.of()));
         t.put("unusual_payments", new Tool(OWNER, args(), Set.of()));
         t.put("tax_year_summary", new Tool(OWNER, args(), Set.of()));
+        t.put("trips", new Tool(OWNER, args(Map.of(), "trip", Arg.of(Kind.TEXT), "kind",
+                Arg.oneOf(spend.money.Trips.KINDS.keySet().toArray(String[]::new))), Set.of()));
         t.put("list_budgets", new Tool(OWNER, args(), Set.of()));
         t.put("add_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
                 "recurring", Arg.of(Kind.BOOL), "start_month", Arg.of(Kind.MONTH)), Set.of("category", "amount", "recurring")));
