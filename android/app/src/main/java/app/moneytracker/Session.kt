@@ -125,7 +125,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
 
     fun reload() {
         val r = repo ?: return
-        entries = r.entries()
+        entries = r.marked()
         categories = r.categories()
         parents = r.parents()
         budgets = r.budgetList()

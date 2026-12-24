@@ -102,6 +102,7 @@ merges them and replies with its own. Then:
 - The phone can delete only payments that were typed in or created on the phone.
 - Where both sides have items for a payment, the laptop's are kept.
 - Corrected dates: the newest correction of each payment wins. A bank's own payment keeps the bank's date.
+- Refunds: each side finds them by the same rules (`Refunds`). Only what you chose by hand is sent, and the newest choice wins.
 - Gift cards are kept by the laptop. The phone sends the names, links and corrections (a payment that is or is not a gift card, a bill paid, or not paid, by gift card) made on it since the last sync, in order; these replace earlier choices on the laptop; the laptop makes them (reporting any it cannot), then sends back every card with its purchases, and the payments with their new costs.
 
 `ContractTest` (laptop) and `SharedFixtureTest` (phone) read the same made-up statement in

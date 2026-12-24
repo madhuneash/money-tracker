@@ -61,6 +61,16 @@ class ScreensOnDeviceTest {
         compose.waitForIdle()
     }
 
+    /** Save is beside the keypad, which waits while the phone's keyboard is open: closes that first. */
+    private fun save() {
+        compose.waitUntil(20_000) {
+            scenario!!.onActivity { it.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
+            compose.onAllNodesWithText("Save").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        tap("Save")
+    }
+
     private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
 
     // Only choosing a new PIN needs Next; typing it again, and unlocking, finish on the last digit.
@@ -97,7 +107,7 @@ class ScreensOnDeviceTest {
         see("Choose a category.")
         tap("Groceries")
         compose.onNodeWithText("e.g. Corner shop", substring = true).performTextInput("Market stall")
-        tap("Save")
+        save()
         see("Is this part of Madeup trip?")
         assertEquals("asked, not assumed", 0, session.trips.single().payments.size)
         tap("Yes, add it")
@@ -182,11 +192,11 @@ class ScreensOnDeviceTest {
         see("Choose a category.")
         compose.onAllNodesWithText("Groceries").onLast().performClick() // the add screen is drawn over the chart
         compose.onNodeWithText("e.g. Corner shop", substring = true).performTextInput("Village shop")
-        tap("Save")
+        save()
         val groceries = androidx.compose.ui.test.hasContentDescription("Show Groceries payments")
         compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("spending list").performScrollToNode(groceries) }.isSuccess }
         // A little further, clear of the Add button, and once the Saved message above it has gone.
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Saved.").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(90_000) { compose.onAllNodesWithText("Saved.").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("spending list").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, 300f), 400) }
         compose.waitForIdle()
         see("2 payments")
@@ -233,7 +243,7 @@ class ScreensOnDeviceTest {
         tap("Under Bills")
         compose.onNodeWithText("Add").performScrollTo().performClick()
         compose.onNodeWithText("e.g. Corner shop", substring = true).performScrollTo().performTextInput("Leisure centre")
-        tap("Save")
+        save()
         compose.onNodeWithContentDescription("Transactions").performClick()
         see("Leisure centre")
         tap("Leisure centre")

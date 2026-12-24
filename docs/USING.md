@@ -142,6 +142,17 @@ accounts you haven't imported, need a rule.
 A repayment to your own credit card counts as a transfer straight away, even before that card's statement is
 imported, when the bank names the card as the account does (**HSBC Rewards** for *HSBC Rewards credit card*).
 
+### Refunds
+When a shop gives money back, the payment and the refund both stay in the list, marked as refunded, and what came back
+counts neither as spending nor as income. Your accounts' balances still show both, as the bank does.
+
+- **By itself:** money from the same shop, on the same account, within 120 days. The same amount is matched first; if only
+  part came back, only the part you did not get back counts as spending. It counts in the month you paid.
+- **By hand:** **Refunded?** on a payment (**This was refunded** on the phone), or **Is this a refund?** on money received,
+  for a refund with another name or amount. You choose from what fits, up to a year apart.
+- **Not a refund** undoes either one, and is remembered.
+- Money from a person is never matched by itself, only by you.
+
 ### Money sent abroad
 
 Payments in the category **Sent to India** (Remitly, Western Union, TapTap Send, Money2India,

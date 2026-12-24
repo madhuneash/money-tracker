@@ -60,7 +60,10 @@ public final class Database {
             CREATE INDEX transactions_by_category ON transactions (category_id, date);
             CREATE INDEX transactions_by_merchant ON transactions (merchant_id, date);
             CREATE VIEW spend_lines AS
-              SELECT t.id, t.date, substr(t.date, 1, 7) AS month, t.pence, t.description, t.categorised_by,
+              SELECT t.id, t.date, substr(t.date, 1, 7) AS month, t.pence, t.pence
+                       + COALESCE((SELECT SUM(r.pence) FROM refunds r WHERE r.payment_id = t.id), 0)
+                       - COALESCE((SELECT r.pence FROM refunds r WHERE r.refund_id = t.id), 0) AS counted,
+                     t.description, t.categorised_by,
                      a.name AS account, m.name AS merchant, c.name AS category, c.kind, p.name AS parent
               FROM transactions t
               JOIN accounts a ON a.id = t.account_id
@@ -68,10 +71,10 @@ public final class Database {
               JOIN categories c ON c.id = t.category_id
               LEFT JOIN categories p ON p.id = c.parent_id;
             CREATE VIEW spend_by_category_month AS
-              SELECT month, category, parent, -SUM(pence) AS pence, COUNT(*) AS payments
+              SELECT month, category, parent, -SUM(counted) AS pence, COUNT(*) AS payments
               FROM spend_lines WHERE kind = 'spend' GROUP BY month, category, parent;
             CREATE VIEW spend_by_merchant_month AS
-              SELECT month, merchant, -SUM(pence) AS pence, COUNT(*) AS payments
+              SELECT month, merchant, -SUM(counted) AS pence, COUNT(*) AS payments
               FROM spend_lines WHERE kind = 'spend' GROUP BY month, merchant;
             """;
 
@@ -100,6 +103,14 @@ public final class Database {
         for (String sql : SCHEMA.split(";"))
             if (!sql.isBlank()) run(sql);
         run("PRAGMA user_version = " + VERSION);
+    }
+
+    /** Views made before refunds were taken off are made again; they hold no data of their own. */
+    public void renewViews() {
+        if (number("SELECT COUNT(*) FROM pragma_table_info('spend_lines') WHERE name = 'counted'") > 0) return;
+        for (String view : new String[] {"spend_by_category_month", "spend_by_merchant_month", "spend_lines"}) run("DROP VIEW IF EXISTS " + view);
+        for (String sql : SCHEMA.split(";"))
+            if (sql.strip().startsWith("CREATE VIEW")) run(sql);
     }
 
     /** Copies the database beside itself. Call only between transactions. */

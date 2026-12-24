@@ -75,7 +75,7 @@ public class ApiTest {
         int checked = 0;
         while (paths.find()) {
             String path = paths.group(1);
-            boolean get = List.of("/api/summary", "/api/payments", "/api/purchases", "/api/product", "/api/bill/payments", "/api/layouts", "/api/trips").contains(path);
+            boolean get = List.of("/api/summary", "/api/payments", "/api/purchases", "/api/product", "/api/bill/payments", "/api/layouts", "/api/trips", "/api/refund/options").contains(path);
             if (get) web.get(path);
             else web.post(path, "{}");
             t.yes(web.status != 404, "page calls a path the server has: " + path);
@@ -221,6 +221,10 @@ public class ApiTest {
         t.eq(200, web.status, "nobody paid it back " + web.text);
         web.post("/api/giftcard/notback", "{\"payment\":\"nope\"}");
         t.eq("Unknown payment.", web.error(), "which payment is needed");
+        web.post("/api/refund", "{\"refund\":\"nope\",\"payment\":\"\"}");
+        t.eq("Choose money you received.", web.error(), "a refund is money received");
+        web.get("/api/refund/options?id=nope");
+        t.eq("Only spending and income can be a refund.", web.error(), "nothing to choose for an unknown payment");
         web.post("/api/giftcard/mark", "{\"id\":\"" + perks + "\",\"gift\":false}");
         t.eq(200, web.status, "not a gift card " + web.text);
         t.eq(null, find(summary(web).get("giftCards"), "id", perks), "off the gift card list");

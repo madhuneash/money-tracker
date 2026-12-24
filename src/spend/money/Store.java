@@ -41,7 +41,7 @@ public final class Store {
     /** A payment no bank statement gave its date to, so the date may be corrected: from a bill, or typed in on the phone. */
     private static final String OWN_DATE = "(s.pence <= 0 AND (s.account IN ('Awaiting statement', 'Gift card', 'Cash') OR EXISTS (SELECT 1 FROM "
             + "transactions t JOIN imports i ON i.id = t.import_id WHERE t.id = s.id AND i.kind IN ('phone', 'bill'))))";
-    private static final String VIEW = "SELECT s.id, s.date, s.account, s.description, s.pence, s.category, "
+    private static final String VIEW = "SELECT s.id, s.date, s.account, s.description, s.pence, s.counted, s.category, "
             + "s.categorised_by = 'user' AS manual, "
             + "EXISTS (SELECT 1 FROM transfers x WHERE s.id IN (x.out_id, x.in_id)) AS matched, "
             + "EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = s.id) AS listed, " + OWN_DATE + " AS dated FROM spend_lines s ";
@@ -107,6 +107,11 @@ public final class Store {
         // Cards passed on to a friend, and the payment they paid you back with, which may cover several cards.
         // Without a card: a payment you said was not for one, so it is not suggested again.
         db.run("CREATE TABLE IF NOT EXISTS gift_returns (card_id TEXT NOT NULL, transaction_id TEXT NOT NULL, PRIMARY KEY (card_id, transaction_id))");
+        // What was given back of a payment, worked out by Refunds after every change; [pence] is as the bank has it, [counted]
+        // in spend_lines is less this. The choices are yours: a refund with no payment is "not a refund".
+        db.run("CREATE TABLE IF NOT EXISTS refunds (refund_id TEXT PRIMARY KEY, payment_id TEXT NOT NULL, pence INTEGER NOT NULL)");
+        db.run("CREATE INDEX IF NOT EXISTS refunds_by_payment ON refunds (payment_id)");
+        db.run("CREATE TABLE IF NOT EXISTS refund_choices (refund_id TEXT PRIMARY KEY, payment_id TEXT NOT NULL, changed TEXT NOT NULL)");
         // Rules that were removed, so that a phone still holding one does not bring it back at the next sync.
         db.run("CREATE TABLE IF NOT EXISTS removed_rules (keyword TEXT PRIMARY KEY)");
 
@@ -130,6 +135,7 @@ public final class Store {
         trips = new Trips(this, db);
         purchases = new Purchases(this, db);
         if (db.version() == Database.VERSION) {
+            db.renewViews();
             // Something bought with a card counts at its full value; earlier versions kept what it cost you instead.
             db.run("UPDATE transactions SET pence = -(SELECT SUM(value) FROM gift_uses WHERE transaction_id = transactions.id) "
                     + "WHERE id IN (SELECT transaction_id FROM gift_uses GROUP BY transaction_id HAVING SUM(value) > 0)");
@@ -139,6 +145,7 @@ public final class Store {
             splitBills();
             returnPerksToGiftCards();
             refresh();
+            matchRefunds();
             return;
         }
         Path json = file.resolveSibling(file.getFileName().toString().replaceFirst("\\.db$", "") + ".json");
@@ -917,10 +924,10 @@ public final class Store {
             if (c.get("back") instanceof Map<?, ?> b) taken.merge((String) b.get("id"), (Long) c.get("paid"), Long::sum);
         Set<String> not = all ? Set.of() : Set.copyOf(notCardBacks());
         List<Map<String, Object>> in = new ArrayList<>();
-        for (var r : db.rows("SELECT id, date, description, pence FROM spend_lines WHERE pence > 0 AND kind IN ('income', 'spend') "
+        for (var r : db.rows("SELECT id, date, description, pence, counted FROM spend_lines WHERE counted > 0 AND kind IN ('income', 'spend') "
                 + "AND category NOT IN (?, ?, ?) AND lower(account) NOT LIKE '%credit card%' AND account NOT IN (?, ?) ORDER BY date, id",
                 GIFT_CARDS, SAVINGS, SENT_TO_INDIA, GIFT_ACCOUNT, POINTS_ACCOUNT)) {
-            long free = (Long) r.get("pence") - taken.getOrDefault((String) r.get("id"), 0L);
+            long free = (Long) r.remove("counted") - taken.getOrDefault((String) r.get("id"), 0L);
             if (free <= 0 || not.contains((String) r.get("id"))) continue;
             r.put("free", free);
             in.add(r);
@@ -1806,6 +1813,8 @@ public final class Store {
 
     private void dropWaiting(String id, String real) {
         trips.moved(id, real);
+        for (String side : List.of("refund_id", "payment_id"))
+            db.run("UPDATE OR IGNORE refund_choices SET " + side + " = ? WHERE " + side + " = ?", real, id);
         db.run("DELETE FROM payment_dates WHERE transaction_id = ?", id);
         db.run("DELETE FROM bill_orders WHERE transaction_id = ?", id);
         db.run("DELETE FROM receipts WHERE transaction_id = ?", id);
@@ -2156,30 +2165,32 @@ public final class Store {
             month = months.isEmpty() ? YearMonth.now().toString() : months.get(0);
         String previous = YearMonth.parse(month).minusMonths(1).toString();
 
-        String total = "SELECT -SUM(pence) FROM spend_lines WHERE kind = 'spend' AND month = ?";
+        String total = "SELECT -SUM(counted) FROM spend_lines WHERE kind = 'spend' AND month = ?";
         return map("month", month, "months", months, "overview", overview(), "savings", savings(LocalDate.now()), "savingsPot", savingsPot(),
                 "suspects", suspects(), "giftCards", giftCards(), "giftBack", cardBacks(), "giftUnlinked", unlinkedGiftPayments(), "giftParts", giftParts(),
-                "orders", orders(), "orderedIn", orderedIn(month),
+                "orders", orders(), "orderedIn", orderedIn(month), "refunds", refunds(),
+                // Refunds of another month's payments, or arriving in another month: why the month's flow and its totals differ.
+                "refundTiming", db.number("SELECT SUM(pence - counted) FROM spend_lines WHERE month = ? AND account NOT IN (?, 'Cash')", month, GIFT_ACCOUNT),
                 "pendingCards", extras.pending(), "unmatchedBills", purchases.unmatched(), "toConfirm", purchases.toConfirm(), "autoNamed", purchases.autoNamed(), "reminders", extras.reminders(LocalDate.now()),
                 "groceries", extras.groceries(month),
                 "balances", db.rows("SELECT name, kind, pence, updated FROM balances ORDER BY kind, pence DESC"),
                 "goals", db.rows("SELECT name, target, saved, due FROM goals ORDER BY due IS NULL, due, name"),
                 "incomeSources", db.rows("SELECT merchant AS name, "
-                        + "SUM(CASE WHEN month = ? THEN pence ELSE 0 END) AS pence, "
-                        + "SUM(CASE WHEN month = ? THEN pence ELSE 0 END) AS previous FROM spend_lines "
-                        + "WHERE kind = 'income' AND month IN (?, ?) GROUP BY merchant ORDER BY pence DESC, previous DESC "
+                        + "SUM(CASE WHEN month = ? THEN counted ELSE 0 END) AS pence, "
+                        + "SUM(CASE WHEN month = ? THEN counted ELSE 0 END) AS previous FROM spend_lines "
+                        + "WHERE kind = 'income' AND counted <> 0 AND month IN (?, ?) GROUP BY merchant ORDER BY pence DESC, previous DESC "
                         + "LIMIT 8", month, previous, month, previous),
-                "previousIncome", db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND month = ?",
+                "previousIncome", db.number("SELECT SUM(counted) FROM spend_lines WHERE kind = 'income' AND month = ?",
                         previous),
                 "total", db.number(total, month), "previousTotal", db.number(total, previous),
-                "income", db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND month = ?", month),
+                "income", db.number("SELECT SUM(counted) FROM spend_lines WHERE kind = 'income' AND month = ?", month),
                 "saved", -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND month = ?", SAVINGS, month),
                 "broughtForward", broughtForward(month), "carriedForward", carriedForward(month),
                 "giftCardsBought", -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND month = ?", GIFT_CARDS, month),
                 "categories", categoryTotals(month, previous),
                 "budgetNotices", budgets.notices(YearMonth.now()), "budgetPlans", budgets.list(YearMonth.now()),
-                "merchants", db.rows("SELECT merchant AS name, -SUM(pence) AS pence FROM spend_lines "
-                        + "WHERE kind = 'spend' AND pence < 0 AND month = ? GROUP BY merchant "
+                "merchants", db.rows("SELECT merchant AS name, -SUM(counted) AS pence FROM spend_lines "
+                        + "WHERE kind = 'spend' AND counted < 0 AND month = ? GROUP BY merchant "
                         + "ORDER BY pence DESC LIMIT 8", month),
                 "recurring", recurring(), "regular", regular(LocalDate.now()), "unusual", unusual(), "taxYears", taxYears(), "items", bought(month),
                 "transfers", db.rows("SELECT o.date, -o.pence AS pence, o.account AS \"from\", i.account AS \"to\", "
@@ -2201,7 +2212,112 @@ public final class Store {
     /** Every payment there is, as [summary] gives one month's, for searching. */
     public synchronized Map<String, Object> payments() {
         return map("transactions", db.rows(VIEW + "ORDER BY s.date DESC, s.id").stream().map(Store::view).toList(),
-                "giftParts", giftParts(), "orders", orders());
+                "giftParts", giftParts(), "orders", orders(), "refunds", refunds());
+    }
+
+    // ---------------------------------------------------------------- refunds
+
+    /** Every payment that can be, or be given back by, a refund. */
+    private List<Refunds.Pay> refundable() {
+        Set<Object> friends = new HashSet<>();
+        for (var r : db.rows("SELECT transaction_id AS id FROM gift_returns WHERE card_id <> ''")) friends.add(r.get("id"));
+        return db.rows("SELECT id, date, pence, account, description FROM spend_lines WHERE kind IN ('income', 'spend') AND account <> ?", POINTS_ACCOUNT)
+                .stream().map(r -> new Refunds.Pay((String) r.get("id"), LocalDate.parse((String) r.get("date")), (Long) r.get("pence"),
+                        (String) r.get("account"), (String) r.get("description"), !friends.contains(r.get("id")))).toList();
+    }
+
+    private Map<String, String> refundChoices() {
+        Map<String, String> said = new HashMap<>();
+        for (var r : db.rows("SELECT refund_id, payment_id FROM refund_choices")) said.put((String) r.get("refund_id"), (String) r.get("payment_id"));
+        return said;
+    }
+
+    /** Works out again what was given back of each payment. Only a change is written. */
+    private void matchRefunds() {
+        Map<String, Refunds.Link> now = Refunds.links(refundable(), refundChoices()), before = refundLinks();
+        if (now.equals(before)) return;
+        db.run("DELETE FROM refunds");
+        now.forEach((id, l) -> db.run("INSERT INTO refunds (refund_id, payment_id, pence) VALUES (?, ?, ?)", id, l.payment(), l.pence()));
+    }
+
+    private Map<String, Refunds.Link> refundLinks() {
+        Map<String, Refunds.Link> out = new HashMap<>();
+        for (var r : db.rows("SELECT refund_id, payment_id, pence FROM refunds"))
+            out.put((String) r.get("refund_id"), new Refunds.Link((String) r.get("payment_id"), (Long) r.get("pence")));
+        return out;
+    }
+
+    /**
+     * Says that the money received as [refund] gave back [payment], whatever its name or amount, or when that is
+     * empty, that it is not a refund.
+     */
+    public synchronized void setRefund(String refund, String payment) throws IOException {
+        change(() -> {
+            Map<String, Refunds.Pay> all = new HashMap<>();
+            for (var p : refundable()) all.put(p.id(), p);
+            Refunds.Pay in = all.get(refund), paid = all.get(payment);
+            if (in == null || in.pence() <= 0) throw new IllegalArgumentException("Choose money you received.");
+            if (!payment.isEmpty()) {
+                if (paid == null || paid.pence() >= 0) throw new IllegalArgumentException("Choose a payment you made.");
+                if (paid.date().isAfter(in.date())) throw new IllegalArgumentException("That was received before the payment was made.");
+                if (!in.auto()) throw new IllegalArgumentException("That money is matched to a gift card. Undo that first.");
+                long back = refundLinks().entrySet().stream().filter(e -> !e.getKey().equals(refund) && refundChoices().getOrDefault(e.getKey(), "").equals(payment)
+                        && e.getValue().payment().equals(payment)).mapToLong(e -> e.getValue().pence()).sum();
+                if (back >= -paid.pence()) throw new IllegalArgumentException("All of that payment was given back already.");
+            }
+            putRefund(refund, payment, now());
+            return null;
+        });
+    }
+
+    private void putRefund(String refund, String payment, String changed) {
+        db.run("INSERT INTO refund_choices (refund_id, payment_id, changed) VALUES (?, ?, ?) ON CONFLICT (refund_id) DO UPDATE SET "
+                + "payment_id = excluded.payment_id, changed = excluded.changed WHERE excluded.changed > refund_choices.changed", refund, payment, changed);
+    }
+
+    /** What could be the other half of a payment, for you to choose from. */
+    public synchronized List<Map<String, Object>> refundOptions(String id) {
+        List<Refunds.Pay> all = refundable();
+        Refunds.Pay one = all.stream().filter(p -> p.id().equals(id)).findFirst().orElseThrow(() -> new IllegalArgumentException("Only spending and income can be a refund."));
+        return Refunds.options(one, all.stream().filter(p -> p.pence() < 0 || p.auto()).toList(), refundLinks()).stream().limit(20)
+                .map(p -> map("id", p.id(), "date", p.date().toString(), "description", p.description(), "account", p.account(), "pence", p.pence())).toList();
+    }
+
+    /** Both halves of every refund, for the dashboard to mark. "byYou": linked by hand. */
+    private List<Map<String, Object>> refunds() {
+        return db.rows("SELECT r.refund_id AS refund, r.payment_id AS payment, r.pence, i.date AS received, i.description AS \"from\", i.pence AS whole, "
+                + "p.date AS paid, p.description AS \"for\", -p.pence AS cost, EXISTS (SELECT 1 FROM refund_choices c WHERE c.refund_id = r.refund_id "
+                + "AND c.payment_id = r.payment_id) AS byYou FROM refunds r JOIN transactions i ON i.id = r.refund_id "
+                + "JOIN transactions p ON p.id = r.payment_id ORDER BY i.date, r.refund_id");
+    }
+
+    /** Your choices for the phone. Day and amount tell which payment is meant where the two know it by another id. */
+    public synchronized List<Map<String, Object>> refundsForPhone() {
+        return db.rows("SELECT c.refund_id AS refund, c.payment_id AS payment, c.changed, "
+                + "COALESCE((SELECT date || '|' || pence FROM transactions WHERE id = c.refund_id), '') AS refundIs, "
+                + "COALESCE((SELECT date || '|' || pence FROM transactions WHERE id = c.payment_id), '') AS paymentIs FROM refund_choices c");
+    }
+
+    /** The phone's choices; the newer of the two wins. An odd one, or one about payments not here, is skipped. */
+    public synchronized void mergeRefunds(Object sent) throws IOException {
+        if (!(sent instanceof List<?> list) || list.isEmpty() || list.size() > 5000) return;
+        change(() -> {
+            for (Object o : list) {
+                if (!(o instanceof Map<?, ?> m) || !(m.get("changed") instanceof String changed) || !changed.matches("20\\d\\d-[0-9T:.Z-]{6,30}")) continue;
+                String refund = here(m.get("refund"), m.get("refundIs")), payment = "".equals(m.get("payment")) ? "" : here(m.get("payment"), m.get("paymentIs"));
+                if (refund != null && payment != null) putRefund(refund, payment, changed);
+            }
+            return null;
+        });
+    }
+
+    /** The payment with this id, or the only one of its day and amount ("2026-09-12|8000"); null when neither is here. */
+    private String here(Object id, Object is) {
+        if (!(id instanceof String s)) return null;
+        if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", s) > 0) return s;
+        if (!(is instanceof String t) || !t.matches("\\d{4}-\\d\\d-\\d\\d\\|-?\\d{1,11}")) return null;
+        var same = db.rows("SELECT id FROM transactions WHERE date = ? AND pence = ?", t.substring(0, 10), Long.parseLong(t.substring(11)));
+        return same.size() == 1 ? (String) same.getFirst().get("id") : null;
     }
 
     // ---------------------------------------------------------------- trips
@@ -2478,7 +2594,7 @@ public final class Store {
 
     /** Every bank line with its category, for the read-only personal agent tools. */
     public synchronized List<Map<String, Object>> allLines() {
-        return db.rows("SELECT date, month, pence, description, account, merchant, category, kind, parent "
+        return db.rows("SELECT date, month, counted AS pence, pence AS bank, description, account, merchant, category, kind, parent "
                 + "FROM spend_lines WHERE account NOT IN (?) ORDER BY date", POINTS_ACCOUNT);
     }
 
@@ -2561,8 +2677,8 @@ public final class Store {
         LocalDate to = inUse.stream().map(a -> LocalDate.parse((String) a.get("last")))
                 .min(LocalDate::compareTo).orElse(newest);
         String end = to.toString();
-        long income = db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND date <= ?", end);
-        long spent = -db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'spend' AND date <= ?", end);
+        long income = db.number("SELECT SUM(counted) FROM spend_lines WHERE kind = 'income' AND date <= ?", end);
+        long spent = -db.number("SELECT SUM(counted) FROM spend_lines WHERE kind = 'spend' AND date <= ?", end);
         long india = -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND date <= ?", SENT_TO_INDIA, end);
         // Cards a friend had paid you back for by then: that part of the money received was yours to begin with.
         java.util.function.Predicate<Map<String, Object>> returned = c -> c.get("back") instanceof Map<?, ?> b && ((String) b.get("date")).compareTo(end) <= 0;
@@ -2573,11 +2689,14 @@ public final class Store {
         // Those purchases count as spending at their full value; what the cards were discounted by was never paid.
         long discount = giftCards().stream().flatMap(c -> ((List<?>) c.get("uses")).stream()).map(u -> (Map<?, ?>) u)
                 .filter(u -> ((String) u.get("date")).compareTo(end) <= 0).mapToLong(u -> (Long) u.get("value") - (Long) u.get("cost")).sum();
+        // Given back only after the cut-off: not yours again by then.
+        long later = db.number("SELECT SUM(r.pence) FROM refunds r JOIN transactions i ON i.id = r.refund_id JOIN transactions p ON p.id = r.payment_id "
+                + "WHERE i.date > ? AND p.date <= ?", end, end);
         // Income after the cut-off, shown so it is clear why the figure stops there.
-        long ahead = db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND date > ?", end);
+        long ahead = db.number("SELECT SUM(counted) FROM spend_lines WHERE kind = 'income' AND date > ?", end);
         List<String> behind = inUse.stream().filter(a -> a.get("last").equals(end)).map(a -> (String) a.get("account")).toList();
         return map("to", end, "income", income, "spent", spent, "india", india, "onCards", onCards, "back", back, "discount", discount,
-                "total", income - spent - india - onCards - back + discount, "behind", behind, "ahead", ahead);
+                "total", income - spent - india - onCards - back + discount - later, "behind", behind, "ahead", ahead);
     }
 
     /**
@@ -2586,15 +2705,15 @@ public final class Store {
      */
     private List<Object> overview() {
         Map<String, Map<String, Object>> spend = new HashMap<>();
-        for (var r : db.rows("SELECT month, account, SUM(CASE WHEN kind = 'spend' THEN -pence ELSE 0 END) AS pence "
+        for (var r : db.rows("SELECT month, account, SUM(CASE WHEN kind = 'spend' THEN -counted ELSE 0 END) AS pence "
                 + "FROM spend_lines GROUP BY month, account"))
             spend.computeIfAbsent((String) r.get("month"), k -> new LinkedHashMap<>())
                     .put((String) r.get("account"), r.get("pence"));
         List<Object> out = new ArrayList<>();
         for (var r : db.rows("""
                 SELECT month,
-                  SUM(CASE WHEN kind = 'spend' THEN -pence ELSE 0 END) AS spent,
-                  SUM(CASE WHEN kind = 'income' THEN pence ELSE 0 END) AS income,
+                  SUM(CASE WHEN kind = 'spend' THEN -counted ELSE 0 END) AS spent,
+                  SUM(CASE WHEN kind = 'income' THEN counted ELSE 0 END) AS income,
                   SUM(CASE WHEN kind = 'transfer' AND category NOT IN ('Gift cards', 'Sent to India') AND pence < 0 THEN -pence ELSE 0 END) AS moved,
                   SUM(CASE WHEN category = 'Sent to India' THEN -pence ELSE 0 END) AS india,
                   SUM(CASE WHEN category = 'Gift cards' THEN -pence ELSE 0 END) AS gifts
@@ -2618,7 +2737,7 @@ public final class Store {
                 WHERE abs(a.pence) >= 5000"""))
             mirrored.add(r.get("id"));
         // Anything you have already decided, by hand or by one of your rules, is not asked about again.
-        return db.rows(VIEW + "WHERE s.kind <> 'transfer' AND s.categorised_by = 'prediction' "
+        return db.rows(VIEW + "WHERE s.kind <> 'transfer' AND s.counted <> 0 AND s.categorised_by = 'prediction' "
                         + "ORDER BY abs(s.pence) DESC, s.date DESC").stream()
                 .filter(r -> mirrored.contains(r.get("id"))
                         || Transfers.looksLikeTransfer((String) r.get("description"))
@@ -2645,8 +2764,8 @@ public final class Store {
     private List<Object> categoryTotals(String month, String previous) {
         List<Map<String, Object>> all = db.rows(("""
                 SELECT c.id, c.name, c.parent_id, b.pence AS budget,
-                  (SELECT -SUM(pence) FROM transactions t WHERE t.category_id = c.id AND substr(t.date, 1, 7) = ?) AS now,
-                  (SELECT -SUM(pence) FROM transactions t WHERE t.category_id = c.id AND substr(t.date, 1, 7) = ?) AS before
+                  (SELECT -SUM(counted) FROM spend_lines t WHERE t.category = c.name AND t.month = ?) AS now,
+                  (SELECT -SUM(counted) FROM spend_lines t WHERE t.category = c.name AND t.month = ?) AS before
                 FROM categories c LEFT JOIN budgets b ON b.category_id = c.id AND %s
                 WHERE c.kind = 'spend' ORDER BY c.built_in DESC, c.id""").formatted(Budgets.activeIn("b")), month, previous, month, month);
         List<Object> out = new ArrayList<>();
@@ -2715,7 +2834,7 @@ public final class Store {
         long earlier = db.number("SELECT COUNT(DISTINCT month) FROM spend_lines WHERE month BETWEEN ? AND ?", from, to);
         List<Map<String, Object>> out = new ArrayList<>();
 
-        for (var r : db.rows("SELECT c.name, b.pence AS budget, (SELECT -SUM(s.pence) FROM spend_lines s "
+        for (var r : db.rows("SELECT c.name, b.pence AS budget, (SELECT -SUM(s.counted) FROM spend_lines s "
                 + "WHERE s.month = ? AND (s.category = c.name OR s.parent = c.name)) AS spent "
                 + "FROM budgets b JOIN categories c ON c.id = b.category_id WHERE " + Budgets.activeIn("b"), month, month, month)) {
             long over = amount(r.get("spent")) - (Long) r.get("budget");
@@ -2724,8 +2843,8 @@ public final class Store {
         }
 
         if (earlier > 0)
-            for (var r : db.rows("SELECT category, -SUM(CASE WHEN month = ? THEN pence ELSE 0 END) AS now, "
-                    + "-SUM(CASE WHEN month <> ? THEN pence ELSE 0 END) AS before FROM spend_lines "
+            for (var r : db.rows("SELECT category, -SUM(CASE WHEN month = ? THEN counted ELSE 0 END) AS now, "
+                    + "-SUM(CASE WHEN month <> ? THEN counted ELSE 0 END) AS before FROM spend_lines "
                     + "WHERE kind = 'spend' AND (month = ? OR month BETWEEN ? AND ?) GROUP BY category "
                     + "ORDER BY now DESC", month, month, month, from, to)) {
                 long now = (Long) r.get("now"), usual = (Long) r.get("before") / earlier, extra = now - usual;
@@ -2735,11 +2854,11 @@ public final class Store {
                             + money(usual) + ".", extra);
             }
 
-        long fees = db.number("SELECT -SUM(pence) FROM spend_lines WHERE month = ? AND category = 'Fees & interest'", month);
+        long fees = db.number("SELECT -SUM(counted) FROM spend_lines WHERE month = ? AND category = 'Fees & interest'", month);
         if (fees > 0) fact(out, "You paid " + money(fees) + " in fees and interest.", fees);
 
-        for (var r : db.rows("SELECT merchant, COUNT(*) AS times, -SUM(pence) AS total FROM spend_lines "
-                + "WHERE month = ? AND kind = 'spend' AND pence < 0 GROUP BY merchant HAVING times >= 5 "
+        for (var r : db.rows("SELECT merchant, COUNT(*) AS times, -SUM(counted) AS total FROM spend_lines "
+                + "WHERE month = ? AND kind = 'spend' AND counted < 0 GROUP BY merchant HAVING times >= 5 "
                 + "AND total >= 3000 ORDER BY total DESC LIMIT 4", month))
             fact(out, "You paid " + r.get("merchant") + " " + r.get("times") + " times, "
                     + money((Long) r.get("total")) + " in all.", null);
@@ -2829,13 +2948,13 @@ public final class Store {
                 + "AND b.description = a.description AND b.pence = a.pence "
                 + "AND (b.date > a.date OR (b.date = a.date AND b.id > a.id)) "
                 + "AND julianday(b.date) - julianday(a.date) BETWEEN 0 AND 2 "
-                + "WHERE a.kind = 'spend' AND b.kind = 'spend' AND a.pence <= -1000 AND a.date >= ? "
+                + "WHERE a.kind = 'spend' AND b.kind = 'spend' AND a.counted < 0 AND b.counted < 0 AND a.pence <= -1000 AND a.date >= ? "
                 + "ORDER BY a.date DESC LIMIT 20", from);
 
         Map<String, List<Long>> earlier = new HashMap<>();
         List<Map<String, Object>> large = new ArrayList<>();
         for (var r : db.rows("SELECT date, account, description, merchant, -pence AS pence FROM spend_lines "
-                + "WHERE kind = 'spend' AND pence < 0 AND account NOT IN (?) ORDER BY date, id", POINTS_ACCOUNT)) {
+                + "WHERE kind = 'spend' AND counted < 0 AND account NOT IN (?) ORDER BY date, id", POINTS_ACCOUNT)) {
             String payee = String.valueOf(r.get("merchant")).toLowerCase(Locale.UK);
             List<Long> before = earlier.computeIfAbsent(payee, k -> new ArrayList<>());
             long pence = (Long) r.get("pence");
@@ -2862,8 +2981,8 @@ public final class Store {
         String year = "(CAST(substr(date, 1, 4) AS INTEGER) - (substr(date, 6, 5) < '" + start + "'))";
         List<Map<String, Object>> out = new ArrayList<>();
         for (var r : db.rows("SELECT " + year + " AS y, "
-                + "SUM(CASE WHEN kind = 'income' THEN pence ELSE 0 END) AS income, "
-                + "-SUM(CASE WHEN kind = 'spend' THEN pence ELSE 0 END) AS spent, "
+                + "SUM(CASE WHEN kind = 'income' THEN counted ELSE 0 END) AS income, "
+                + "-SUM(CASE WHEN kind = 'spend' THEN counted ELSE 0 END) AS spent, "
                 + "-SUM(CASE WHEN category = ? THEN pence ELSE 0 END) AS india, "
                 + "-SUM(CASE WHEN category = ? THEN pence ELSE 0 END) AS saved, "
                 + "MIN(date) AS first, MAX(date) AS last FROM spend_lines WHERE account NOT IN (?) "
@@ -2926,7 +3045,7 @@ public final class Store {
         }
         words(q, "s.description", where, args);
 
-        String sum = q.received() ? "SUM(s.pence)" : "-SUM(s.pence)";
+        String sum = q.received() ? "SUM(s.counted)" : "-SUM(s.counted)";
         String column = switch (q.groupBy()) {
             case "category" -> "s.category";
             case "merchant" -> "s.merchant";
@@ -2993,7 +3112,11 @@ public final class Store {
     /** Backs the file up, then makes a change in one database transaction. */
     private <T> T change(Database.Work<T> work) throws IOException {
         db.backup(".bak");
-        return db.transaction(work);
+        return db.transaction(() -> {
+            T result = work.run();
+            matchRefunds();
+            return result;
+        });
     }
 
     /**

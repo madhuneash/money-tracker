@@ -239,7 +239,7 @@ public final class Trips {
             t.put("payments", new ArrayList<>());
             t.put("maybe", new ArrayList<>());
         }
-        for (var p : db.rows("SELECT id, date, description, account, category, pence FROM spend_lines WHERE kind = 'spend' ORDER BY date DESC, id")) {
+        for (var p : db.rows("SELECT id, date, description, account, category, pence, pence - counted AS refunded FROM spend_lines WHERE kind = 'spend' ORDER BY date DESC, id")) {
             String description = (String) p.get("description");
             LocalDate day = LocalDate.parse((String) p.get("date"));
             Map<String, Object> s = said.get(p.get("id")), f = abroad.get(p.get("id"));
@@ -264,16 +264,32 @@ public final class Trips {
         return trips;
     }
 
+    /** How a payment on a trip divides, less what was given back of it. */
+    private static Map<String, Long> kept(Map<String, Object> p) {
+        return less(parts((String) p.get("kind"), -(Long) p.get("pence")), -(Long) p.get("refunded"));
+    }
+
+    /** Takes [back] off the parts, the first of them first. */
+    public static Map<String, Long> less(Map<String, Long> parts, long back) {
+        Map<String, Long> out = new LinkedHashMap<>();
+        for (var e : parts.entrySet()) {
+            long off = back > 0 ? Math.min(back, e.getValue()) : back;
+            back -= off;
+            out.put(e.getKey(), e.getValue() - off);
+        }
+        return out;
+    }
+
     private void total(Map<String, Object> t) {
         Map<String, long[]> sums = new LinkedHashMap<>();
         for (String k : KINDS.keySet()) sums.put(k, new long[2]);
         long spent = 0, withdrawn = 0, typed = 0;
         for (var p : list(t, "payments")) {
-            long pence = -(Long) p.get("pence");
+            long pence = (Long) p.get("refunded") - (Long) p.get("pence");
             spent += pence;
             if ("Cash".equals(p.get("category"))) withdrawn += pence;
             else if ("Cash".equals(p.get("account"))) typed += pence;
-            for (var part : parts((String) p.get("kind"), pence).entrySet()) {
+            for (var part : kept(p).entrySet()) {
                 sums.get(part.getKey())[0] += part.getValue();
                 sums.get(part.getKey())[1]++;
             }
@@ -314,9 +330,9 @@ public final class Trips {
         List<Map<String, Object>> shown = new ArrayList<>();
         long total = 0;
         for (var p : list(t, "payments")) {
-            Map<String, Long> parts = parts((String) p.get("kind"), -(Long) p.get("pence"));
+            Map<String, Long> parts = kept(p);
             if (!kind.isEmpty() && !parts.containsKey(kind)) continue;
-            long part = kind.isEmpty() ? -(Long) p.get("pence") : parts.get(kind);
+            long part = kind.isEmpty() ? (Long) p.get("refunded") - (Long) p.get("pence") : parts.get(kind);
             total += part;
             Map<String, Object> line = Store.map("date", p.get("date"), "payee", p.get("description"), "amount", store.money(part),
                     "for", String.join(" and ", parts.keySet().stream().map(KINDS::get).toList()));

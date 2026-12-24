@@ -193,10 +193,10 @@ private fun PaymentLines(payments: List<Entry>, onOpen: (Entry) -> Unit, modifie
             Column(Modifier.weight(1f)) {
                 Text(e.description, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Text(e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Text(refundMark(e) + e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
             // A refund in the category shows as money back.
-            Text(Money.format(e.pence, sign = true), color = if (e.pence > 0) Palette.Green else Palette.Text,
+            Text(Money.format(e.pence, sign = true), color = if (e.refund != null && e.counted == 0L) Palette.Muted else if (e.pence > 0) Palette.Green else Palette.Text,
                 style = MaterialTheme.typography.bodySmall)
         }
     }

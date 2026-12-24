@@ -38,8 +38,9 @@ class DocsPicturesTest {
         app.session.vault.destroy()
     }
 
-    private fun see(text: String) =
+    private fun see(text: String) = try {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    } catch (t: Throwable) { shot("stopped-here"); throw AssertionError("Never saw $text", t) }
 
     private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
 
@@ -134,12 +135,13 @@ class DocsPicturesTest {
                 .put(card('a', "2026-10-03", "VOUCHERSTORE", 4000, 5000, "Argos card", org.json.JSONArray().put(argosUse)))
                 .put(card('b', "2026-11-02", "VOUCHERSTORE", 2400, 3000, "Morrisons card", org.json.JSONArray()))))
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
-            see("Gift cards"); compose.waitForIdle(); tap("Gift cards"); see("YOUR CARDS"); see("Morrisons card")
-            shot("phone-gifts")
-            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Yes, paid back"))
+            see("Gift cards"); compose.waitForIdle(); tap("Gift cards"); see("Yes, paid back")
             shot("phone-paid-back")
             compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Morrisons card"))
-            compose.onAllNodesWithText("Not a gift card").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) // the Add button may cover it
+            compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }
+            shot("phone-gifts")
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Morrisons card"))
+            compose.onAllNodesWithText("Not a gift card").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) // the Add button may cover it
             shot("phone-notgift", having = "Not a gift card?")
             tap("Cancel")
             compose.onAllNodesWithText("Morrisons", substring = false).onFirst().performClick()

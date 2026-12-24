@@ -78,7 +78,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val toast: (String) -> Unit = { m -> scope.launch { snackbar.showSnackbar(m) } }
+    val toast: (String) -> Unit = { m -> scope.launch { snackbar.say(m) } }
     // Each unlock: sync with the laptop if it can be reached; nothing is said when it cannot.
     LaunchedEffect(Unit) { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) } }
     // Notices can name amounts: they go when the app locks.
@@ -589,6 +589,12 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 // The part of the bill a gift card paid goes with it.
                 e.gift?.let { setTrip(listOf(it.id), trip, kind.substringBefore(':')) }
                 setTrip(listOf(e.id), trip, kind)
+            },
+            refundOptions = { session.repo?.refundOptions(e.id).orEmpty() },
+            onRefund = { refund, payment ->
+                runCatching { session.repo!!.setRefund(refund, payment) }
+                    .onSuccess { session.reload(); open = session.shown.firstOrNull { it.id == e.id }; toast(if (payment == null) "Not a refund. Both count again." else "Marked as refunded.") }
+                    .onFailure { toast(it.message ?: "Could not save.") }
             },
             onCategory = { c, similar ->
                 runCatching { session.repo!!.setCategory(e.id, c, similar) }

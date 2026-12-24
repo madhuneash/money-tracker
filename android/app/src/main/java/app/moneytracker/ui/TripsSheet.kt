@@ -186,7 +186,7 @@ private fun Payment(p: TripPayment, modifier: Modifier = Modifier, onClick: () -
         }
         Spacer(Modifier.width(12.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(Money.format(-p.entry.pence), maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodyMedium)
+            Text(Money.format(-p.entry.counted), maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodyMedium)
             if (p.foreign != null && !Money.hidden) Text(p.foreign.toString(), maxLines = 1, softWrap = false, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
     }

@@ -133,7 +133,7 @@ public final class Budgets {
 
     /** Spending in a month for a category and its subcategories, refunds taken off. */
     public long spent(String category, YearMonth month) {
-        return -db.number("SELECT SUM(pence) FROM spend_lines WHERE month = ? AND kind = 'spend' "
+        return -db.number("SELECT SUM(counted) FROM spend_lines WHERE month = ? AND kind = 'spend' "
                 + "AND (category = ? OR parent = ?)", month.toString(), category, category);
     }
 

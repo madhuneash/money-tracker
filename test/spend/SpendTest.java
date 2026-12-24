@@ -2080,6 +2080,59 @@ public final class SpendTest {
         eq("[Amazon card 2026-09-02]", used.apply(synced), "on its card");
     }
 
+    /** Money that went out and came back is marked, and counts neither as spending nor as income. */
+    static void refundsLeftOut() throws Exception {
+        Path file = Files.createTempDirectory("spend-refunds").resolve("spend.db");
+        Store s = new Store(file);
+        s.add("Made up credit card", Csv.parse("Date,Description,Amount\n05/10/2026,STREAMCO.COM IRL,-90.00\n08/10/2026,SHOPPO.COM,-50.00\n09/10/2026,TESCO STORES,-20.00\n"
+                + "10/11/2026,STREAMCO.COM IRL,90.00\n12/10/2026,SHOPPO.COM,15.00\n", false));
+        s.add("Monzo", Csv.parse("Date,Description,Amount\n01/10/2026,SALARY,1000.00\n06/10/2026,MADEUP FRIEND (P2P Payment),-30.00\n20/10/2026,MADEUP FRIEND (P2P Payment),30.00\n", false));
+        java.util.function.BiFunction<String, Long, String> id = (who, pence) -> (String) s.linesForPhone().stream()
+                .filter(l -> ((String) l.get("description")).startsWith(who) && l.get("pence").equals(pence)).findFirst().orElseThrow().get("id");
+        for (String[] c : new String[][] {{"STREAMCO", "9000"}, {"MADEUP", "3000"}, {"SALARY", "100000"}}) s.setCategory(id.apply(c[0], Long.parseLong(c[1])), "Income", "");
+        for (String[] c : new String[][] {{"STREAMCO", "-9000"}, {"SHOPPO", "-5000"}, {"SHOPPO", "1500"}, {"MADEUP", "-3000"}}) s.setCategory(id.apply(c[0], Long.parseLong(c[1])), "Shopping", "");
+        java.util.function.Function<String, String> flow = m -> { var d = s.summary(m); return d.get("total") + " out, " + d.get("income") + " in, " + d.get("carriedForward") + " left"; };
+        eq("8500 out, 103000 in, 85500 left", flow.apply("2026-10"), "the subscription left out, the shop at what was kept, the friend untouched");
+        eq("0 out, 0 in, 94500 left", flow.apply("2026-11"), "the money coming back is no income, but it is in the account");
+        eq(-9000L, s.summary("2026-10").get("refundTiming"), "why October's flow differs");
+        eq(6500L, ((List<?>) s.summary("2026-10").get("categories")).stream().map(c -> (Map<?, ?>) c).filter(c -> "Shopping".equals(c.get("name"))).findFirst().orElseThrow().get("pence"), "its category");
+        eq(85500L, s.savings(java.time.LocalDate.parse("2026-11-30")).get("total"), "Monzo is imported to 20 October: the refund was not back yet");
+        eq(2, ((List<?>) s.summary("2026-10").get("refunds")).size(), "both marked");
+        eq("[2026-10 8500]", ((List<?>) s.find(new Query(null, null, List.of(), List.of(), List.of(), false, "month")).get("groups")).stream().map(g -> (Map<?, ?>) g)
+                .filter(g -> !g.get("pence").equals(0L)).map(g -> g.get("name") + " " + g.get("pence")).toList().toString(), "and asked for");
+        // By hand: the friend's was one after all; then the subscription's was not.
+        s.setRefund(id.apply("MADEUP", 3000L), id.apply("MADEUP", -3000L));
+        eq("5500 out, 100000 in, 85500 left", flow.apply("2026-10"), "linked by hand");
+        s.setRefund(id.apply("STREAMCO", 9000L), "");
+        eq("0 out, 9000 in, 94500 left", flow.apply("2026-11"), "not a refund: income again");
+        eq("14500 out, 100000 in, 85500 left", flow.apply("2026-10"), "and the payment spending");
+        eq(List.of(id.apply("STREAMCO", 9000L)), s.refundOptions(id.apply("STREAMCO", -9000L)).stream().map(o -> o.get("id")).toList(), "it can still be chosen");
+        for (String[] c : new String[][] {{id.apply("STREAMCO", -9000L), "", "Choose money you received."}, {id.apply("STREAMCO", 9000L), id.apply("SALARY", 100000L), "Choose a payment you made."},
+                {id.apply("SHOPPO", 1500L), "gone", "Choose a payment you made."}, {id.apply("SALARY", 100000L), id.apply("TESCO", -2000L), "That was received before the payment was made."}}) {
+            String said = "";
+            try { s.setRefund(c[0], c[1]); } catch (IllegalArgumentException e) { said = e.getMessage(); }
+            eq(c[2], said, c[2]);
+        }
+        // The phone's newer choice wins, an older one does not, and it may know a payment by another id.
+        s.mergeRefunds(List.of(Store.map("refund", "0".repeat(24), "refundIs", "2026-11-10|9000", "payment", id.apply("STREAMCO", -9000L), "changed", "2099-01-01T00:00:00.000Z"),
+                Store.map("refund", id.apply("MADEUP", 3000L), "payment", "", "changed", "2001-01-01T00:00:00.000Z"),
+                Store.map("refund", "1".repeat(24), "refundIs", "2026-11-10|1", "payment", "", "changed", "2099-01-01T00:00:00.000Z"), "odd"));
+        eq("0 out, 0 in, 94500 left", flow.apply("2026-11"), "from the phone");
+        eq("5500 out, 100000 in, 85500 left", flow.apply("2026-10"), "the older one left alone");
+        eq(2, s.refundsForPhone().size(), "the phone gets both choices");
+        // A database from before refunds: its views are made again, once.
+        String now = flow.apply("2026-10");
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file); var st = c.createStatement()) {
+            for (String v : List.of("spend_by_category_month", "spend_by_merchant_month", "spend_lines")) st.execute("DROP VIEW " + v);
+            st.execute("DROP TABLE refunds");
+            st.execute("CREATE VIEW spend_lines AS SELECT t.id, t.date, substr(t.date, 1, 7) AS month, t.pence, t.description, t.categorised_by, a.name AS account, m.name AS merchant, "
+                    + "c.name AS category, c.kind, p.name AS parent FROM transactions t JOIN accounts a ON a.id = t.account_id JOIN merchants m ON m.id = t.merchant_id "
+                    + "JOIN categories c ON c.id = t.category_id LEFT JOIN categories p ON p.id = c.parent_id");
+        }
+        var again = new Store(file).summary("2026-10");
+        eq(now, again.get("total") + " out, " + again.get("income") + " in, " + again.get("carriedForward") + " left", "an older database is brought up to date");
+    }
+
     static void paidBackCards() throws Exception {
         // A friend paid you back for a card: only its price is taken from what they sent.
         Store friends = new Store(Files.createTempDirectory("spend-back").resolve("spend.db"));
@@ -2238,6 +2291,7 @@ public final class SpendTest {
         eq(rest - 100 + " and 0", cardOn.apply(3).get("left") + " and " + cardOn.apply(5).get("left"), "one put back, one used up");
         eq(2, kinds.applyGiftActions(List.of(Store.map("kind", "used", "card", fifth, "label", "soon"), Store.map("kind", "used", "card", "nope", "label", ""))).size(), "neither is possible");
         paidBackCards();
+        refundsLeftOut();
         // A database from before payments could take several cards.
         Path old = Files.createTempDirectory("spend-cards").resolve("spend.db");
         Store before = made.apply(old);

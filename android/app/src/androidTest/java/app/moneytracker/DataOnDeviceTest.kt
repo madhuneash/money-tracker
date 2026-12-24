@@ -523,6 +523,29 @@ class DataOnDeviceTest {
         assertEquals("nothing is spent", 0, r.entries().size)
     }
 
+    /** Money that went out and came back, matched by itself or by hand, and agreed with the laptop. */
+    @Test fun aRefundIsLeftOutOfTheTotals() {
+        val repo = open()
+        repo.add("Made up credit card", Csv.parse("Date,Description,Amount\n05/10/2026,STREAMCO.COM IRL,-90.00\n10/11/2026,STREAMCO.COM IRL,90.00\n12/11/2026,SOMEWHERE,-20.00\n14/11/2026,SOMEONE ELSE,20.00\n"), "statement")
+        fun of(what: String, pence: Long) = repo.marked().first { it.description == what && it.pence == pence }
+        assertEquals(0L, of("STREAMCO.COM IRL", -9000).counted)
+        assertEquals("not guessed from the amount alone", -2000L, of("SOMEWHERE", -2000).counted)
+        val paid = of("SOMEWHERE", -2000).id; val back = of("SOMEONE ELSE", 2000).id
+        assertEquals(listOf(back), repo.refundOptions(paid).map { it.id })
+        repo.setRefund(back, paid)
+        repo.setRefund(of("STREAMCO.COM IRL", 9000).id, null)
+        assertEquals(listOf(0L, -9000L), listOf(of("SOMEWHERE", -2000).counted, of("STREAMCO.COM IRL", -9000).counted))
+        assertEquals("Choose a payment you made.", runCatching { repo.setRefund(back, back) }.exceptionOrNull()?.message)
+        val sent = repo.syncPayload().getJSONArray("refunds")
+        assertEquals(2, sent.length())
+        // The laptop's newer choice wins, though it knows the payment by another id; an older one does not.
+        fun said(id: String, known: String, to: String, at: String) = org.json.JSONObject().put("refund", id).put("refundIs", known).put("payment", to).put("paymentIs", "").put("changed", at)
+        repo.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray()).put("refunds", org.json.JSONArray()
+            .put(said("0".repeat(24), "2026-11-14|2000", "", "2099-01-01T00:00:00.000Z"))
+            .put(said(of("STREAMCO.COM IRL", 9000).id, "", of("STREAMCO.COM IRL", -9000).id, "2001-01-01T00:00:00.000Z"))))
+        assertEquals(listOf(-2000L, -9000L), listOf(of("SOMEWHERE", -2000).counted, of("STREAMCO.COM IRL", -9000).counted))
+    }
+
     @Test fun aFriendPaysYouBackForACard() {
         val r = open()
         r.add("Monzo", Csv.parse("Date,Description,Amount\n10/02/2026,MADEUP FRIEND,175.00"), "statement")

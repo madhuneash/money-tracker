@@ -31,7 +31,7 @@ object GiftBack {
         return entries.filter { it.pence > 0 && it.id !in not && it.category !in NOT_A_FRIEND && !Ledger.isCreditCard(it.account) && it.account != GiftCards.ACCOUNT }.map { e ->
             // The laptop may know the payment by another statement's id.
             val taken = back.filter { c -> c.back!!.let { b -> b.paymentId == e.id || b.paymentId !in ids && b.date == e.date && b.pence == e.pence } }
-            Received(e.id, e.date, e.pence - taken.sumOf { it.paid })
+            Received(e.id, e.date, (if (e.pence > 0) e.counted else e.pence) - taken.sumOf { it.paid })
         }.filter { it.free > 0 }
     }
 

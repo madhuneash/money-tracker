@@ -90,6 +90,12 @@ object Trips {
         return out
     }
 
+    /** Takes [back], what was refunded, off the parts, the first of them first. */
+    fun less(parts: Map<String, Long>, back: Long): Map<String, Long> {
+        var rest = back
+        return parts.mapValues { (_, v) -> val off = if (rest > 0) minOf(rest, v) else rest; rest -= off; v - off }
+    }
+
     private val SPLIT = Regex("[a-z]+:\\d{1,11}(,[a-z]+:\\d{1,11})*")
 
     /** "" or one kind, or a split into kinds. Also how a trip's limits are written. */
@@ -128,9 +134,9 @@ object Trips {
 
     private fun total(t: Trip, payments: List<TripPayment>, maybe: List<TripPayment>): TripView {
         val limits = if (t.limits.isEmpty()) emptyMap() else parts(t.limits, t.limits.split(',').sumOf { it.substringAfter(':').toLong() })
-        val split = payments.flatMap { p -> parts(p.kind, -p.entry.pence).entries }
+        val split = payments.flatMap { p -> less(parts(p.kind, -p.entry.pence), p.entry.counted - p.entry.pence).entries }
         val out = payments.any { it.entry.category == "Cash" }
-        return TripView(t, payments, maybe, -payments.sumOf { it.entry.pence },
+        return TripView(t, payments, maybe, -payments.sumOf { it.entry.counted },
             KINDS.map { (key, name) -> split.filter { it.key == key }.let { TripKind(key, name, it.sumOf { p -> p.value }, it.size, limits[key] ?: 0) } },
             out && payments.any { it.entry.account == "Cash" && it.entry.category != "Cash" })
     }

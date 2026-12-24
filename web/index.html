@@ -123,6 +123,8 @@
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
   select.link { display:block; width:auto; min-width:0; max-width:100%; min-height:0; background:none; border:0; box-shadow:none; padding:2px 0; font-size:12.5px; color:var(--muted); cursor:pointer; }
   select.link option { background:var(--surface); }
+  button.link.quiet { color:inherit; font-size:inherit; font-weight:400; padding:0; min-height:0; text-decoration:underline dotted; text-underline-offset:3px; }
+  button.link.quiet:hover { color:var(--accent); }
   button.link { background:none; border:0; box-shadow:none; padding:4px 0; color:var(--accent); text-align:left; white-space:normal; text-decoration:underline; }
   .chips button { border-radius:16px; font-size:13px; padding:4px 12px; }
   .types { color:var(--muted); font-size:13px; }
@@ -1043,7 +1045,9 @@ function renderTop(d) {
   const before = d.previousIncome - d.previousTotal - sentIn(earlier.toISOString().slice(0, 7));
   const rate = d.income > 0 ? 100 * net / d.income : null;
   // Money is not lost at the end of a month: what was left carries on until spent, saved or sent.
-  const carried = d.carriedForward, gifts = d.giftCardsBought ? ' − ' + money(d.giftCardsBought) + ' of gift cards bought' : '';
+  const carried = d.carriedForward, gifts = d.giftCardsBought ? ' − ' + money(d.giftCardsBought) + ' of gift cards bought' : '',
+    // A refund in another month than its payment is taken off that payment, but reached the account when it did.
+    timing = d.refundTiming ? (d.refundTiming < 0 ? ' − ' : ' + ') + money(Math.abs(d.refundTiming)) + ' refunded in another month' : '';
   // Money sent to India is a UK idea: the India data has no such line.
   const uk = country === 'uk';
   $('kpis').replaceChildren(...[
@@ -1054,7 +1058,7 @@ function renderTop(d) {
     uk && kpi('✈', 'Sent to India', money(india), 'not part of UK expenses', 'var(--amber)'),
     kpi('🐷', d.saved < 0 ? 'Taken from savings' : 'Moved to savings', money(Math.abs(d.saved)), money(d.savingsPot.held) + ' in savings now', 'var(--savings)'),
     kpi('↩', 'Carried forward', money(carried), (uk ? 'brought forward + income − expenses − India − savings'
-      : 'brought forward + income − expenses − savings') + gifts, carried < 0 ? 'var(--red)' : 'var(--green)'),
+      : 'brought forward + income − expenses − savings') + gifts + timing, carried < 0 ? 'var(--red)' : 'var(--green)'),
     kpi('🏦', 'Left this month', money(net), 'last month ' + money(before), 'var(--blue)'),
     kpi('％', 'Savings rate', rate === null ? '–' : rate.toFixed(1) + '%', uk ? 'after expenses and India' : 'after expenses', 'var(--amber)')
   ].filter(Boolean));
@@ -1228,7 +1232,7 @@ function tripCard(t) {
       yes.onclick = () => setTrip([p.id], t.id).catch(fail);
       no.onclick = () => setTrip([p.id], '').catch(fail);
       both.append(yes, no);
-      row(list, [tripLine(p), num(money(-p.pence)), both]);
+      row(list, [tripLine(p), num(money(p.refunded - p.pence)), both]);
     }
     box.append(list);
     card.append(box);
@@ -2237,9 +2241,53 @@ function joinParts(d) {
     if (!main || !byId.has(part.id)) continue;
     main.gift = { ...part, rest: main.pence };
     main.pence -= part.value;
+    main.counted -= part.value;
     gone.add(part.id);
   }
+  // Both halves of a refund are marked; "counted" already leaves out what was given back.
+  for (const r of d.refunds || []) {
+    const paid = byId.get(r.payment), back = byId.get(r.refund);
+    if (paid) (paid.refunds ||= []).push(r);
+    if (back) back.refundOf = r;
+  }
   d.transactions = d.transactions.filter(t => !gone.has(t.id));
+}
+
+// Under a payment: what was given back of it, and a way to say so, or that it was not.
+const NO_REFUND = ['Gift cards', 'Savings', 'Sent to India', 'Transfer'];
+function refundLinks(t) {
+  const box = el('div'), save = async (refund, payment, said) => {
+    try { await post('/api/refund', { refund, payment }); await load(); toast(said); } catch (e) { fail(e); }
+  };
+  const link = (text, action) => {
+    const b = el('button', text);
+    b.type = 'button';
+    b.className = 'link quiet';
+    b.onclick = action;
+    return b;
+  };
+  const line = (text, r) => {
+    const p = el('div', text + ' ', 'muted');
+    p.append(link('Not a refund', () => save(r.refund, '', 'Not a refund. Both count again.')));
+    box.append(p);
+  };
+  for (const r of t.refunds || []) line(money(r.pence) + ' refunded ' + shortDay(r.received) + (r.from === t.description ? '' : ' by ' + r.from) + (t.counted ? ', ' + money(-t.counted) + ' counts' : ', not counted'), r);
+  if (t.refundOf) line('Refund of ' + (t.refundOf.for === t.description ? 'the payment' : t.refundOf.for) + ' on ' + shortDay(t.refundOf.paid)
+    + (t.counted ? ', ' + money(t.counted) + ' counts' : ', not counted'), t.refundOf);
+  else if (t.counted && !t.matched && !NO_REFUND.includes(t.category)) box.append(link(t.pence < 0 ? 'Refunded?' : 'Is this a refund?', async () => {
+    try {
+      const { options } = await call('/api/refund/options?id=' + encodeURIComponent(t.id));
+      if (!options.length) return box.replaceChildren(el('div', t.pence < 0 ? 'No money came in after this that could be its refund. Import that statement first.' : 'No earlier payment fits.', 'muted'));
+      const pick = el('select'), yes = el('button', 'Save'), no = el('button', 'Cancel'), row = el('div', undefined, 'row');
+      pick.setAttribute('aria-label', t.pence < 0 ? 'The money that came back' : 'The payment it gave back');
+      pick.append(...options.map(o => new Option(shortDay(o.date) + ' · ' + money(Math.abs(o.pence)) + ' · ' + o.description, o.id)));
+      yes.onclick = () => t.pence < 0 ? save(pick.value, t.id, 'Marked as refunded.') : save(t.id, pick.value, 'Marked as a refund.');
+      no.onclick = () => box.replaceChildren(...refundLinks(t).children);
+      row.append(pick, yes, no);
+      box.replaceChildren(row);
+    } catch (e) { fail(e); }
+  }));
+  return box;
 }
 
 async function load(month = $('month').value) {
@@ -2475,9 +2523,9 @@ function renderTransactions() {
   // Payments that bought a gift card are listed with the cards, or by choosing that category.
   const list = listed().filter(t => (category === 'Gift cards' || t.category !== 'Gift cards' || t.pence > 0) && (!category || t.category === category) && (!account || t.account === account || (t.gift && account === 'Gift card'))
     && ofKind(t)
-    && (!words || costs(t) || (t.description + ' ' + t.account + ' ' + t.category + (t.gift ? ' gift card' : '')
+    && (!words || costs(t) || (t.description + ' ' + t.account + ' ' + t.category + (t.gift ? ' gift card' : '') + (t.refunds || t.refundOf ? ' refunded' : '')
       + t.ordered.map(o => ' ' + o + ' ' + longDay(o) + ' ' + shortDay(o)).join('')).toLowerCase().includes(words)));
-  const out = list.filter(t => t.pence < 0 && !isSaving(t)).reduce((s, t) => s - t.pence, 0), into = list.filter(t => t.pence > 0 && !isSaving(t)).reduce((s, t) => s + t.pence, 0);
+  const out = list.filter(t => t.pence < 0 && !isSaving(t)).reduce((s, t) => s - t.counted, 0), into = list.filter(t => t.pence > 0 && !isSaving(t)).reduce((s, t) => s + t.counted, 0);
   const saves = list.filter(isSaving), saved = saves.reduce((s, t) => s - t.pence, 0);
   const cards = d.transactions.filter(t => t.category === 'Gift cards' && t.pence < 0).length;
   $('txnSummary').textContent = (everywhere ? `${list.length} payment${list.length === 1 ? '' : 's'} found, in all dates`
@@ -2522,17 +2570,23 @@ function renderTransactions() {
     };
     const what = el('div', t.description);
     const how = t.manual ? 'set by you' : t.matched ? 'matched transfer' : 'predicted';
-    what.append(el('div', t.date + ' · ' + t.account + ' · ' + how, 'muted'));
+    const small = el('div', t.date + ' · ' + t.account + ' · ' + how, 'muted'), back = refundLinks(t);
+    what.append(small);
     if (t.ordered.length) what.append(el('div', 'Ordered ' + t.ordered.map(longDay).join(' and '), 'muted'));
     if (t.gift) what.append(el('div', money(t.gift.value) + ' by gift card' + (t.gift.card ? ' (' + t.gift.card + ')' : '')
       + ' + ' + money(-t.gift.rest) + (t.account === 'Awaiting statement' ? ' awaiting its statement'
         : t.account === 'Gift card' ? ' by another gift card' : ' by ' + t.account), 'muted'));
     if (t.dated || t.listed) what.append(billLinks(t));
+    if (t.refunds || t.refundOf) what.append(back);
+    else if (back.children.length) {
+      back.style.display = 'inline';
+      small.append(' · ', back);
+    }
     if (trips.trips.length && t.pence < 0 && !t.matched) what.append(tripPick(t));
     const tick = el('input');
     tick.type = 'checkbox';
     tick.setAttribute('aria-label', 'Pick ' + t.description + ', ' + t.date);
-    row($('transactions'), [tick, what, box, num(money(t.pence), isSaving(t) ? 'saving' : t.pence > 0 ? 'good' : '')]);
+    row($('transactions'), [tick, what, box, num(money(t.pence), isSaving(t) ? 'saving' : !t.counted && t.pence ? 'muted' : t.pence > 0 ? 'good' : '')]);
     const line = $('transactions').rows[$('transactions').rows.length - 1];
     line.dataset.id = t.id;
     line.onmousedown = e => { if (e.shiftKey) e.preventDefault(); }; // no text selection while picking

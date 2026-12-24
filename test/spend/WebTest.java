@@ -77,7 +77,7 @@ public class WebTest {
         if (System.getProperty("dialog.picture") != null)
             Files.write(java.nio.file.Path.of(System.getProperty("dialog.picture") + ".orders.png"),
                     java.util.Base64.getDecoder().decode((String) page.call("Page.captureScreenshot", java.util.Map.of("format", "png")).get("data")));
-        page.eval("$('transactions').querySelector('button.link').click()");
+        page.eval("[...$('transactions').querySelectorAll('button.link')].find(b => !b.textContent.startsWith('Refund')).click()");
         page.waitFor("$('month').value === '2026-09' && $('transactions').innerText.includes('Ordered 31 August 2026')");
         page.eval("$('txnSearch').value = '31 aug'; $('txnSearch').oninput()");
         page.waitFor("$('txnSummary').textContent.includes('found, in all dates')");
@@ -334,6 +334,23 @@ public class WebTest {
         page.eval("[...document.querySelectorAll('#trips details button')].find(b => b.textContent === 'Take off').click()");
         page.waitFor("trips.trips[0].payments.length === 0");
         t.yes(true, "and taken off again");
+
+        // ---- a refund: matched by itself, said not to be one, then chosen by hand
+        page.eval("call('/api/import?' + new URLSearchParams({ account: 'Monzo', flip: false, file: 'refund.csv' }), { method: 'POST', body: 'Date,Description,Amount\\n03/11/2026,STREAMCO.COM IRL,-90.00\\n08/11/2026,STREAMCO.COM IRL,90.00\\n' }).then(() => load(''))");
+        page.waitFor("(latest?.refunds || []).length === 1");
+        page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click(); $('txnSearch').value = 'refunded'; $('txnSearch').dispatchEvent(new Event('input'))");
+        page.waitFor("$('transactions').innerText.includes('£90.00 refunded') && $('transactions').innerText.includes('Refund of the payment')");
+        t.yes(page.eval("$('transactions').innerText").toString().contains("not counted"), "both halves say so");
+        page.eval("[...document.querySelectorAll('#transactions button')].find(b => b.textContent === 'Not a refund').click()");
+        page.waitFor("latest.refunds.length === 0");
+        page.eval("$('txnSearch').value = 'streamco'; $('txnSearch').dispatchEvent(new Event('input'))");
+        page.waitFor("[...document.querySelectorAll('#transactions button')].some(b => b.textContent === 'Refunded?')");
+        page.eval("[...document.querySelectorAll('#transactions button')].find(b => b.textContent === 'Refunded?').click()");
+        page.waitFor("document.querySelector('#transactions select[aria-label=\"The money that came back\"]')");
+        page.eval("[...document.querySelectorAll('#transactions button')].find(b => b.textContent === 'Save').click()");
+        page.waitFor("latest.refunds.length === 1 && latest.refunds[0].byYou");
+        t.yes(true, "chosen by hand");
+        page.eval("$('txnSearch').value = ''; $('txnSearch').dispatchEvent(new Event('input'))");
 
         // ---- import a CSV through the file box
         page.eval("document.querySelector('.tab[data-tab=\"import\"]').click()");

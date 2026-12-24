@@ -1,0 +1,33 @@
+# Which money received gave back which payment. Both apps are held to these. All invented.
+# links | payments: id,date,pence,account,description;... (a leading ! : never matched by itself) | said by hand: refund=payment,... (nothing after = : not a refund) | refund=payment:pence ...
+links|p,2026-01-05,-9999,A credit card,STREAMCO*[number] STREAMCO.COM IRL;r,2026-01-20,9999,A credit card,STREAMCO*[number] STREAMCO.COM IRL||r=p:9999
+links|p,2026-01-05,-9999,A credit card,STREAMCO 12345 LONDON;r,2026-05-05,9999,A credit card,STREAMCO 99887 LONDON||r=p:9999
+links|p,2026-01-05,-9999,A credit card,STREAMCO;r,2026-05-06,9999,A credit card,STREAMCO||
+links|p,2026-01-05,-9999,A credit card,STREAMCO;r,2026-01-04,9999,A credit card,STREAMCO||
+links|p,2026-01-05,-9999,A credit card,STREAMCO;r,2026-01-20,9999,A credit card,OTHERSHOP||
+links|p,2026-01-05,-9999,Monzo,STREAMCO LONDON GBR;r,2026-01-20,9999,A credit card,STREAMCO LONDON GBR||
+# A person is never matched by itself, whatever the bank calls the payment.
+links|p,2026-01-05,-2000,Monzo,MADEUP FRIEND (P2P Payment);r,2026-01-20,2000,Monzo,MADEUP FRIEND (P2P Payment)||
+links|p,2026-01-05,-2000,Monzo,MADEUP FRIEND (Faster Payments) Reference: SHOP.COM;r,2026-01-20,2000,Monzo,MADEUP FRIEND (Faster Payments) Reference: SHOP.COM||
+links|p,2026-01-05,-2000,HSBC debit,MADEUP FRIEND lunch;r,2026-01-20,2000,HSBC debit,MADEUP FRIEND lunch||
+links|p,2026-01-05,-2000,Monzo,GRAND HOTEL MUENCHEN DEU;r,2026-01-20,2000,Monzo,GRAND HOTEL MUENCHEN DEU||r=p:2000
+# Repaying the card, and its cashback, are not refunds.
+links|p,2026-01-05,-2000,A credit card,A BANK PWR Thank You;r,2026-01-20,2000,A credit card,A BANK PWR Thank You||
+links|!p,2026-01-05,-2000,A credit card,STREAMCO;r,2026-01-20,2000,A credit card,STREAMCO||
+# The same amount first, the newest; each payment is given back once.
+links|a,2026-01-05,-1000,A credit card,SHOPPO.COM;b,2026-01-08,-1000,A credit card,SHOPPO.COM;c,2026-01-09,-3000,A credit card,SHOPPO.COM;r,2026-01-20,1000,A credit card,SHOPPO.COM||r=b:1000
+links|a,2026-01-05,-1000,A credit card,SHOPPO.COM;b,2026-01-08,-1000,A credit card,SHOPPO.COM;r,2026-01-20,1000,A credit card,SHOPPO.COM;s,2026-01-21,1000,A credit card,SHOPPO.COM;t,2026-01-22,1000,A credit card,SHOPPO.COM||r=b:1000 s=a:1000
+# Part of it: the newest payment there with that much left.
+links|a,2026-01-05,-5000,A credit card,SHOPPO.COM;b,2026-01-08,-1000,A credit card,SHOPPO.COM;r,2026-01-20,1200,A credit card,SHOPPO.COM;s,2026-01-21,3000,A credit card,SHOPPO.COM;t,2026-01-22,900,A credit card,SHOPPO.COM||r=a:1200 s=a:3000 t=b:900
+links|a,2026-01-05,-5000,A credit card,SHOPPO.COM;r,2026-01-20,5001,A credit card,SHOPPO.COM||
+# Amazon is written several ways.
+links|a,2026-01-05,-5000,A credit card,AMZN Mktp UK*AB1CD2EF3;r,2026-01-20,5000,A credit card,AMAZON* 12-345 LONDON||r=a:5000
+# By hand: any name or amount, never more than was paid. "Not a refund" stops the match.
+links|p,2026-01-05,-2000,Monzo,MADEUP FRIEND (P2P Payment);r,2026-01-20,2500,Monzo,SOMEONE ELSE|r=p|r=p:2000
+links|p,2026-01-05,-9999,A credit card,STREAMCO;r,2026-01-20,9999,A credit card,STREAMCO|r=|
+links|a,2026-01-05,-1000,A credit card,SHOPPO.COM;b,2026-01-08,-1000,A credit card,SHOPPO.COM;r,2026-01-20,1000,A credit card,SHOPPO.COM|r=a|r=a:1000
+links|p,2026-01-05,-9999,A credit card,STREAMCO;r,2026-01-20,9999,A credit card,STREAMCO|r=gone|r=p:9999
+links|p,2026-01-05,-1000,Monzo,CAFE;r,2026-01-20,700,Monzo,ONE;s,2026-01-21,700,Monzo,TWO|r=p,s=p|r=p:700 s=p:300
+# options | payments | links as above | of | what could be its other half: the same shop first, then the closest amount
+options|p,2026-01-05,-5000,A credit card,SHOPPO.COM;r,2026-01-20,1000,A credit card,SHOPPO.COM;s,2026-01-21,5000,Monzo,SOMEONE;t,2026-01-22,4000,Monzo,SOMEONE;u,2026-01-04,5000,Monzo,SOMEONE;v,2027-01-06,5000,Monzo,SOMEONE|r=|p|r s t
+options|p,2026-01-05,-5000,A credit card,SHOPPO.COM;q,2026-01-06,-900,Monzo,CAFE;r,2026-01-20,1000,Monzo,SOMEONE||r|q p

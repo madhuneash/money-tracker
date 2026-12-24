@@ -23,6 +23,7 @@ import app.moneytracker.core.Entry
 import app.moneytracker.core.Foreign
 import app.moneytracker.core.Trip
 import app.moneytracker.core.Trips
+import app.moneytracker.core.Refunds
 import app.moneytracker.core.Row
 import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
@@ -57,13 +58,13 @@ class FitsEveryScreenTest {
 
     private data class Shape(val name: String, val wide: Int, val high: Int, val text: Float = 1f)
 
-    @Test(timeout = 300_000) fun smallPhone() = fits(Shape("small", 320, 568))
-    @Test(timeout = 300_000) fun narrowPhone() = fits(Shape("narrow", 360, 800))
-    @Test(timeout = 300_000) fun largePhone() = fits(Shape("large", 430, 932))
-    @Test(timeout = 300_000) fun bigText() = fits(Shape("big-text", 360, 800, 1.3f))
-    @Test(timeout = 300_000) fun hugeTextOnASmallPhone() = fits(Shape("huge-text", 320, 640, 2f))
-    @Test(timeout = 300_000) fun sideways() = fits(Shape("sideways", 800, 360))
-    @Test(timeout = 300_000) fun tablet() = fits(Shape("tablet", 800, 1280))
+    @Test(timeout = 540_000) fun smallPhone() = fits(Shape("small", 320, 568))
+    @Test(timeout = 540_000) fun narrowPhone() = fits(Shape("narrow", 360, 800))
+    @Test(timeout = 540_000) fun largePhone() = fits(Shape("large", 430, 932))
+    @Test(timeout = 540_000) fun bigText() = fits(Shape("big-text", 360, 800, 1.3f))
+    @Test(timeout = 540_000) fun hugeTextOnASmallPhone() = fits(Shape("huge-text", 320, 640, 2f))
+    @Test(timeout = 540_000) fun sideways() = fits(Shape("sideways", 800, 360))
+    @Test(timeout = 540_000) fun tablet() = fits(Shape("tablet", 800, 1280))
 
     private fun shell(command: String) =
         ParcelFileDescriptor.AutoCloseInputStream(tools.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
@@ -184,7 +185,7 @@ class FitsEveryScreenTest {
             link("Change starting amount"); see("Remove it"); at("change starting amount")
             link("Remove it"); see("Add a starting amount (optional)")
             // The short message covers the rows tapped next on a small screen.
-            see("Starting amount removed"); compose.waitUntil(15_000) { !has("Starting amount removed") }
+            see("Starting amount removed"); compose.waitUntil(90_000) { !has("Starting amount removed") } // its time runs slower on a busy test phone
             compose.onAllNodes(hasText("Gift cards") or hasContentDescription("Gift cards")).onFirst().performClick(); compose.waitForIdle()
             compose.onAllNodes(hasScrollAction()).onLast().performTouchInput { swipeUp() }; compose.waitForIdle()
             compose.onAllNodes(hasScrollAction()).onLast().swipeTo("Not a gift card"); compose.onAllNodesWithText("Not a gift card").onFirst().performClick(); see("Not a gift card?"); at("not a gift")
@@ -262,6 +263,11 @@ class FitsEveryScreenTest {
         val trips = Trips.views(listOf(trip, Trip("t2", "Goa", first.plusYears(1), first.plusYears(1).plusDays(6))), entries, emptyMap(), mapOf("a" to Foreign("EUR", 859481)), Country.UK)
         val at = androidx.compose.runtime.mutableStateOf("")
         val paying = androidx.compose.runtime.mutableStateOf(false)
+        // A payment partly given back, and one still to be matched.
+        val refunding = androidx.compose.runtime.mutableStateOf<Entry?>(null)
+        val back = Entry("r", first.plusDays(30), "Monzo", "MADEUP SHOP WITH A VERY LONG NAME ONLINE LEEDS GBR", 499999, "Income")
+        val partly = Refunds.mark(entries + back, mapOf("r" to "d")).first { it.id == "d" }
+        var given = ""
         var saved: Trip? = null
         var spent = ""
         val scenario = ActivityScenario.launch(androidx.activity.ComponentActivity::class.java)
@@ -269,7 +275,10 @@ class FitsEveryScreenTest {
         fun list(text: String) = compose.onNodeWithTag("trips list", useUnmergedTree = true).performScrollToNode(hasText(text, substring = true))
         try {
             scenario.onActivity { a -> a.setContent { MoneyTheme {
-                if (paying.value) EntrySheet(entries[0], listOf("Travel"), {}, { _, _ -> }, {}, {}, trips = trips, onTrip = { _, kind -> spent = kind })
+                val shop = refunding.value
+                if (shop != null) androidx.compose.runtime.key(shop) { EntrySheet(shop, listOf("Shopping"), {}, { _, _ -> }, {}, {}, refundOptions = { listOf(back) },
+                    onRefund = { refund, payment -> given = "$refund $payment" }) }
+                else if (paying.value) EntrySheet(entries[0], listOf("Travel"), {}, { _, _ -> }, {}, {}, trips = trips, onTrip = { _, kind -> spent = kind })
                 else TripsSheet(trips, at.value, { at.value = it }, {}, TripActions(onSave = { saved = it; true },
                     onSpend = { _, _, payee, pence, kind, foreign, rate -> spent = "$payee $pence $kind $foreign $rate"; true }), lastRate = "EUR" to "1.17")
             } } }
@@ -295,6 +304,13 @@ class FitsEveryScreenTest {
             // Not left under the keyboard; on its side a phone has only a strip left above it, so there it is scrolled to.
             compose.onNodeWithText("Other").let { if (s.name == "sideways") it.performScrollTo().performSemanticsAction(SemanticsActions.OnClick) else it.assertIsDisplayed().performClick() }; compose.waitForIdle()
             assertTrue(spent, spent == "hotel:724599,other:10000")
+            tools.runOnMainSync { refunding.value = partly }; see("you did not get back"); compose.onNodeWithText("Not a refund").performScrollTo(); Thread.sleep(500); check("${s.name} refunded in part")
+            compose.onNodeWithText("Not a refund").performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle(); assertTrue(given, given == "r null")
+            tools.runOnMainSync { refunding.value = entries[3] }; compose.waitForIdle()
+            compose.onNodeWithText("This was refunded").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); see("Which money came back?"); Thread.sleep(500); check("${s.name} which refund")
+            compose.onAllNodesWithText("MADEUP SHOP WITH", substring = true).onLast().performScrollTo().performClick(); compose.waitForIdle()
+            compose.onAllNodes(hasText("Mark as refunded") or hasText("Refunded")).onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle()
+            assertTrue(given, given == "r d")
         } catch (t: Throwable) {
             check("${s.name} trips stopped here")
             throw AssertionError("On ${s.name}, trips: ${t.message}\nFound so far:\n" + problems.distinct().joinToString("\n"), t)

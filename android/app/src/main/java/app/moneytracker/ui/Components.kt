@@ -170,7 +170,7 @@ fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false, onBadge: (() -> U
             Text(e.note.ifBlank { e.description }.ifBlank { e.category }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (hasItems) Icon(Icons.AutoMirrored.Rounded.ReceiptLong, "Has items", tint = Palette.AccentLight, modifier = Modifier.padding(end = 4.dp).size(13.dp))
-                Text(e.category + (if (e.ordered.isEmpty()) "" else " · " + app.moneytracker.core.Orders.short(e.ordered)) + " · " + e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(refundMark(e) + e.category + (if (e.ordered.isEmpty()) "" else " · " + app.moneytracker.core.Orders.short(e.ordered)) + " · " + e.paidWith, color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.width(12.dp))
@@ -178,10 +178,18 @@ fun RowScope.EntryContent(e: Entry, hasItems: Boolean = false, onBadge: (() -> U
             style = MaterialTheme.typography.bodyMedium, maxLines = 1)
 }
 
+/** Said first in a payment's small line, where it is never cut off. */
+fun refundMark(e: Entry) = when {
+    e.refund == null -> ""
+    e.pence > 0 -> "Refund · "
+    e.counted == 0L -> "Refunded · "
+    else -> "${Money.format(e.refund.pence)} refunded · "
+}
+
 @Composable
 fun amountColour(e: Entry) = when {
     app.moneytracker.core.Ledger.isSaving(e) -> Palette.Savings
-    e.matched || e.category == app.moneytracker.core.Categories.TRANSFER -> Palette.Muted
+    e.matched || e.category == app.moneytracker.core.Categories.TRANSFER || e.refund != null && e.counted == 0L -> Palette.Muted
     e.pence > 0 -> Palette.Green
     else -> Palette.Red
 }

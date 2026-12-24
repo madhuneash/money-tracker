@@ -55,6 +55,7 @@ public class ContractTest {
             t.eq(indiaWanted.get(i), india.get(i), "India row " + (i + 1));
         trips(t);
         giftBack(t);
+        refunds(t);
         // A curled bill photo, as read: prices up to half a row above or below their names.
         List<String> bill = curledBill(Files.readAllLines(Path.of("test/fixtures/curled-bill.tsv")));
         List<String> wanted = Files.readAllLines(Path.of("test/fixtures/curled-bill-expected.txt"));
@@ -80,6 +81,23 @@ public class ContractTest {
             t.eq(f[3], f[0].equals("likely")
                     ? String.join(" ", spend.money.GiftBack.likely(cards, in).entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).toList())
                     : String.join(" ", spend.money.GiftBack.options(cards.getFirst(), in).stream().map(spend.money.GiftBack.In::id).toList()), line);
+        }
+    }
+
+    /** Which money received gave back which payment. The phone's copy is RefundsTest. */
+    static void refunds(TestKit t) throws Exception {
+        for (String line : Files.readAllLines(Path.of("test/fixtures/refunds.txt"))) {
+            if (line.startsWith("#")) continue;
+            String[] f = line.split("\\|", -1);
+            List<spend.money.Refunds.Pay> all = java.util.Arrays.stream(f[1].split(";")).map(p -> p.split(",", 5))
+                    .map(p -> new spend.money.Refunds.Pay(p[0].replace("!", ""), java.time.LocalDate.parse(p[1]), Long.parseLong(p[2]), p[3], p[4], !p[0].startsWith("!"))).toList();
+            java.util.Map<String, String> said = new java.util.HashMap<>();
+            for (String c : f[2].split(",")) if (!c.isEmpty()) said.put(c.substring(0, c.indexOf('=')), c.substring(c.indexOf('=') + 1));
+            var links = spend.money.Refunds.links(all, said);
+            t.eq(f[f.length - 1], f[0].equals("links")
+                    ? String.join(" ", links.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue().payment() + ":" + e.getValue().pence()).sorted().toList())
+                    : String.join(" ", spend.money.Refunds.options(all.stream().filter(p -> p.id().equals(f[3])).findFirst().orElseThrow(), all, links).stream()
+                            .map(spend.money.Refunds.Pay::id).toList()), line);
         }
     }
 

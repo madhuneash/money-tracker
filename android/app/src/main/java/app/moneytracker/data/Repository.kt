@@ -22,6 +22,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         const val AWAITING = "Awaiting statement" // a bill's payment until its statement is imported
         const val GIFT_ACCOUNT = GiftCards.ACCOUNT // paid with a gift card; linked to its card
         private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
+        private const val REFUNDS = "refunds" // what you said gave back what: refund to payment, when, and each one's day and amount (JSON)
         private const val GIFT_NOT_BACK = "gift.notBack" // payments the laptop was told were not for a gift card (JSON)
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val SYNCED_IMPORT = "import.synced" // the last import the laptop has taken
@@ -884,6 +885,80 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     private fun keepTrip(waiting: String, real: String) {
         val all = tripChoices()
         all[waiting]?.let { if (real !in all) putChoice(real, it.trip, it.kind, now()) }
+        val said = refundRows()
+        if (said.any { it.refund == waiting || it.payment == waiting })
+            saveRefunds(said.map { it.copy(refund = if (it.refund == waiting) real else it.refund, payment = if (it.payment == waiting) real else it.payment) })
+    }
+
+    // ------------------------------------------------------------ refunds
+
+    private data class RefundChoice(val refund: String, val payment: String, val changed: String)
+
+    private fun refundRows(): List<RefundChoice> = runCatching { org.json.JSONArray(setting(REFUNDS) ?: "[]") }.getOrDefault(org.json.JSONArray()).let { a ->
+        (0 until a.length()).map { a.getJSONObject(it) }.map { RefundChoice(it.getString("refund"), it.getString("payment"), it.getString("changed")) }
+    }
+
+    private fun saveRefunds(rows: List<RefundChoice>) = setSetting(REFUNDS, org.json.JSONArray(rows.map {
+        org.json.JSONObject().put("refund", it.refund).put("payment", it.payment).put("changed", it.changed)
+    }).toString())
+
+    private fun friendsMoney(): Set<String> {
+        val all = entries()
+        return GiftCards.view(syncedGiftCards(), giftActions(), all).mapNotNull { it.back }.flatMap { b ->
+            listOf(b.paymentId) + all.filter { it.date == b.date && it.pence == b.pence }.map { it.id }
+        }.toSet()
+    }
+
+    /** Every payment, with what was given back of it marked. */
+    fun marked(): List<Entry> = Refunds.mark(entries(), refundRows().associate { it.refund to it.payment }, friendsMoney())
+
+    /** What could be the other half of a payment, for you to choose from. */
+    fun refundOptions(id: String): List<Entry> {
+        val all = entries()
+        val pays = Refunds.payable(all, friendsMoney())
+        val one = pays.firstOrNull { it.id == id } ?: return emptyList()
+        val byId = all.associateBy { it.id }
+        return Refunds.options(one, pays.filter { it.pence < 0 || it.auto }, Refunds.links(pays, refundRows().associate { it.refund to it.payment })).take(20).map { byId.getValue(it.id) }
+    }
+
+    /** Says that the money received as [refund] gave back [payment], or when that is null, that it is not a refund. */
+    fun setRefund(refund: String, payment: String?) = transaction {
+        val all = entries().associateBy { it.id }
+        val money = all[refund]?.takeIf { it.pence > 0 } ?: throw IllegalArgumentException("Choose money you received.")
+        if (payment != null) {
+            val paid = all[payment]?.takeIf { it.pence < 0 } ?: throw IllegalArgumentException("Choose a payment you made.")
+            if (paid.date.isAfter(money.date)) throw IllegalArgumentException("That was received before the payment was made.")
+            if (refund in friendsMoney()) throw IllegalArgumentException("That money is matched to a gift card. Undo that first.")
+        }
+        saveRefunds(refundRows().filterNot { it.refund == refund } + RefundChoice(refund, payment.orEmpty(), now()))
+    }
+
+    /** Your choices, with the day and amount of each payment, as the laptop may know it by another id. */
+    private fun refundsJson(): org.json.JSONArray {
+        val rows = refundRows()
+        if (rows.isEmpty()) return org.json.JSONArray()
+        val all = entries().associateBy { it.id }
+        fun known(id: String) = all[id]?.let { "${it.date}|${it.pence}" }.orEmpty()
+        return org.json.JSONArray(rows.map {
+            org.json.JSONObject().put("refund", it.refund).put("payment", it.payment).put("changed", it.changed).put("refundIs", known(it.refund)).put("paymentIs", known(it.payment))
+        })
+    }
+
+    /** The laptop's choices; the newer of the two wins. One about payments not here is skipped. */
+    private fun mergeRefunds(list: org.json.JSONArray) {
+        val all = entries()
+        val ids = all.map { it.id }.toSet()
+        fun here(id: String, known: String) = id.takeIf { it in ids } ?: all.filter { "${it.date}|${it.pence}" == known }.singleOrNull()?.id
+        val rows = refundRows().associateBy { it.refund }.toMutableMap()
+        for (i in 0 until list.length()) {
+            val o = list.optJSONObject(i) ?: continue
+            val changed = o.optString("changed")
+            if (!Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changed)) continue
+            val refund = here(o.optString("refund"), o.optString("refundIs")) ?: continue
+            val payment = if (o.optString("payment").isEmpty()) "" else here(o.optString("payment"), o.optString("paymentIs")) ?: continue
+            if (changed > rows[refund]?.changed.orEmpty()) rows[refund] = RefundChoice(refund, payment, changed)
+        }
+        if (rows.isNotEmpty()) saveRefunds(rows.values.toList())
     }
 
     private fun tripsJson(): org.json.JSONObject {
@@ -956,7 +1031,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
-            })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson()).put("trips", tripsJson())
+            })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson()).put("trips", tripsJson()).put("refunds", refundsJson())
             .also { sent -> savingsStartParts()?.let { (pence, changed) -> sent.put("savingsStart", org.json.JSONObject().put("pence", pence).put("changed", changed)) } }
     }
 
@@ -1048,6 +1123,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             val changedAt = it.optString("changed")
             if (Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt)) runCatching { putSavingsStart(it.getLong("pence"), changedAt) }
         }
+        reply.optJSONArray("refunds")?.let(::mergeRefunds)
         reply.optJSONObject("trips")?.let(::mergeTrips)
         // Kinds of statement learned on either side, so each bank is asked about only once.
         reply.optJSONArray("layouts")?.let { list ->
@@ -1214,7 +1290,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         if (payment != null) {
             if (own.any { it.uses.isNotEmpty() }) throw IllegalArgumentException("Something was bought with this card. Unlink that first.")
             if (own.any { it.date.isAfter(payment.date) }) throw IllegalArgumentException("That was received before the card was bought.")
-            val free = GiftBack.received(entries(), cards.filter { it.id !in ids }).firstOrNull { it.id == payment.id }?.free ?: 0
+            val free = GiftBack.received(marked(), cards.filter { it.id !in ids }).firstOrNull { it.id == payment.id }?.free ?: 0
             if (own.sumOf { it.paid } > free) throw IllegalArgumentException("Only ${Money.format(free)} of that payment is left to match.")
         }
         // Your last word on each card is enough.

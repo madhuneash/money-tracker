@@ -52,7 +52,7 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
     val regular = remember(entries) { Quick.regularPayees(entries) }
     val matching = remember(entries, query, filter, regular) {
         entries.filter { e ->
-            (query.isBlank() || (e.description + " " + e.category + " " + e.paidWith + " " + e.note + app.moneytracker.core.Orders.words(e.ordered) +
+            (query.isBlank() || (refundMark(e) + e.description + " " + e.category + " " + e.paidWith + " " + e.note + app.moneytracker.core.Orders.words(e.ordered) +
                 " " + Money.plain(kotlin.math.abs(e.pence))).contains(query.trim(), ignoreCase = true)) &&
                 when (filter) {
                     Filter.ALL -> true

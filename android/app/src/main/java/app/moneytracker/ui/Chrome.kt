@@ -136,9 +136,15 @@ fun SettingsPage(session: Session, laptop: @Composable () -> Unit, toast: (Strin
         snackbarHost = { SnackbarHost(snackbar) { Snackbar(it, containerColor = Palette.Platinum, contentColor = Palette.OnPlatinum) } },
     ) { pad ->
         Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
-            SettingsScreen(session, laptop) { m -> scope.launch { snackbar.showSnackbar(m) } }
+            SettingsScreen(session, laptop) { m -> scope.launch { snackbar.say(m) } }
         }
     }
+}
+
+/** Shows a short message in place of the one before, not after it. One with a button, such as Undo, keeps its time. */
+suspend fun SnackbarHostState.say(message: String) {
+    currentSnackbarData?.takeIf { it.visuals.actionLabel == null }?.dismiss()
+    showSnackbar(message)
 }
 
 /** One statement in the import queue, as it is read. */

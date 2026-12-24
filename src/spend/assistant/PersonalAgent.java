@@ -502,6 +502,8 @@ public final class PersonalAgent {
             if (!words.isEmpty() && words.stream().noneMatch(payee::contains)) return false;
             if (notWords.stream().anyMatch(payee::contains)) return false;
             long pence = (Long) l.get("pence");
+            // Money given back for a payment is not income: that payment counts for less instead.
+            if (pence == 0 && (Long) l.get("bank") > 0) return false;
             if (received) return "income".equals(kind) || named && pence > 0 && !"transfer".equals(kind);
             // Transfers, gift card purchases and India count only when their category is asked for.
             return "spend".equals(kind) || named && pence < 0 && !Categories.TRANSFER.equals(category);
@@ -567,8 +569,13 @@ public final class PersonalAgent {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("matching", lines.size());
         out.put("total", store().money(lines.stream().mapToLong(f::amount).sum()));
-        out.put("shown", lines.stream().limit(limit).map(l -> Store.map("date", l.get("date"), "payee", l.get("description"),
-                "amount", store().money(f.amount(l)), "category", l.get("category"), "account", l.get("account"))).toList());
+        out.put("shown", lines.stream().limit(limit).map(l -> {
+            Map<String, Object> line = Store.map("date", l.get("date"), "payee", l.get("description"),
+                    "amount", store().money(f.amount(l)), "category", l.get("category"), "account", l.get("account"));
+            long back = (Long) l.get("pence") - (Long) l.get("bank");
+            if (back > 0) line.put("refunded", store().money(back) + " of " + store().money(-(Long) l.get("bank")) + " was given back; amount is what is left");
+            return line;
+        }).toList());
         warnings(f, out);
         return out;
     }

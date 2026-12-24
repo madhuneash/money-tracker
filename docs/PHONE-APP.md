@@ -136,6 +136,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   If what the bill calls a card was a gift card, such as a one4all Visa, switch on **Paid by gift card** (or
   **The £… was a gift card too**, where a gift card already paid part): it stays one payment, counts as paid by gift
   card, and no longer waits for a bank statement. Both go to the laptop at the next sync, and the laptop has the same two.
+- **Refunds:** money a shop gave back is matched to its payment by itself, and marked **Refund** and **Refunded** in the
+  list. What came back counts neither as spending nor as income ([the rules](USING.md#refunds)). Open a payment and tap
+  **This was refunded** to match one yourself, or **Not a refund** to undo it. Your choices sync with the laptop.
 - **Gift cards:** Stats → **Gift cards** lists the gift cards your laptop keeps, as at the last sync, with
   what is left on each and what was bought with it. **Edit card** names a card and says what it
   is worth, beside what you paid; bills come off what it is worth.

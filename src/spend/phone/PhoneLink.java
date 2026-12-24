@@ -191,6 +191,8 @@ public final class PhoneLink {
                 reply.put("openings", store.openings());
                 store.mergeSavingsStart(body.get("savingsStart"));
                 reply.put("savingsStart", store.savingsStartForPhone());
+                store.mergeRefunds(body.get("refunds"));
+                reply.put("refunds", store.refundsForPhone());
                 store.mergeTrips(body.get("trips"));
                 reply.put("trips", store.tripsForPhone());
                 reply.put("orders", store.ordersForPhone());

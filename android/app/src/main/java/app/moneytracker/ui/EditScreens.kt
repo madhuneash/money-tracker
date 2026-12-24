@@ -336,7 +336,8 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n },
                onGift: (Boolean) -> Unit = {}, giftValue: Long? = null, onGiftValue: (Long) -> Unit = {},
                onDate: (LocalDate) -> Unit = {}, onPaidByGift: (Boolean) -> Unit = {},
-               trips: List<app.moneytracker.core.TripView> = emptyList(), onTrip: (String, String) -> Unit = { _, _ -> }) {
+               trips: List<app.moneytracker.core.TripView> = emptyList(), onTrip: (String, String) -> Unit = { _, _ -> },
+               refundOptions: () -> List<Entry> = { emptyList() }, onRefund: (String, String?) -> Unit = { _, _ -> }) {
     val waiting = entry.account == app.moneytracker.data.Repository.AWAITING
     var dating by remember { mutableStateOf(false) }
     if (dating) DateDialog(entry.ordered.firstOrNull()?.takeIf { !entry.ownDate } ?: entry.date, onDismiss = { dating = false }) { dating = false; onDate(it) }
@@ -398,6 +399,7 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                     if (face > 0 && face != giftValue) TextLink("Save value", { onGiftValue(face) })
                 }
             }
+            if (entry.category == Categories.INCOME || entry.category !in Categories.NOT_SPENDING) RefundRows(entry, refundOptions, onRefund)
             if (trips.isNotEmpty() && entry.category !in Categories.NOT_SPENDING) TripChoiceRows(entry, trips, onTrip)
             Spacer(Modifier.height(18.dp))
             Text("Category", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
@@ -411,5 +413,62 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
             InputField(note, { note = it.take(200) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
             if (entry.typedIn) TextLink("Delete this payment", onDelete, Modifier.padding(top = 8.dp), color = Palette.Red, icon = Icons.Rounded.Delete)
         }
+    }
+}
+
+/** What was given back of this payment, or what this money gave back, with a way to say so or that it was not. */
+@Composable
+private fun RefundRows(entry: Entry, options: () -> List<Entry>, onRefund: (String, String?) -> Unit) {
+    val day = remember { DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK) }
+    var choosing by remember(entry) { mutableStateOf(false) }
+    val out = entry.pence < 0
+    entry.refund?.let { r ->
+        for (o in r.others) Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (out) "${Money.format(o.pence)} refunded" else "Refund of ${Money.format(o.pence)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text("${o.date.format(day)} · ${o.description}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.width(12.dp))
+            TextLink("Not a refund", { if (out) onRefund(o.id, null) else onRefund(entry.id, null) })
+        }
+        Text(when {
+            entry.counted == 0L -> "Neither payment counts in your spending or income."
+            out -> "Only the ${Money.format(-entry.counted)} you did not get back counts as spending."
+            else -> "The other ${Money.format(entry.counted)} still counts."
+        }, color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+    }
+    if (entry.pence != 0L && entry.counted != 0L && (out || entry.refund == null))
+        TextLink(if (out) "This was refunded" else "This is a refund", { choosing = true }, Modifier.padding(top = 6.dp))
+    if (choosing) {
+        val fit = remember { options() }
+        val shop = remember { app.moneytracker.core.Refunds.key(entry.description) }
+        // Chosen for you only when it is the same shop and amount.
+        var chosen by remember { mutableStateOf(fit.firstOrNull()?.takeIf { it.pence == -entry.pence && app.moneytracker.core.Refunds.key(it.description) == shop }?.id) }
+        FormSheet(onDismissRequest = { choosing = false },
+            title = { Text(if (out) "Which money came back?" else "What did it give back?") },
+            text = {
+                Column {
+                    Text("${entry.description} · ${entry.date.format(day)} · ${Money.format(entry.pence, sign = true)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(when {
+                        fit.isEmpty() && out -> "No money came in within a year after it. If it did, import that statement first."
+                        fit.isEmpty() -> "No payment made in the year before it is left to choose."
+                        else -> "What came back is taken off the payment, and does not count as income."
+                    }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                    for (p in fit) Row(Modifier.fillMaxWidth().clickable { chosen = p.id }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = chosen == p.id, onClick = { chosen = p.id })
+                        Column(Modifier.weight(1f)) {
+                            Text(p.description, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text("${p.date.format(day)} · ${p.account}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(Money.format(p.pence, sign = true), maxLines = 1)
+                    }
+                }
+            },
+            confirmButton = { if (fit.isNotEmpty()) PopButton(enabled = chosen != null, onClick = {
+                choosing = false
+                chosen?.let { if (out) onRefund(it, entry.id) else onRefund(entry.id, it) }
+            }) { ButtonText(if (out) "Mark as refunded" else "Mark as a refund", if (out) "Refunded" else "Refund") } },
+            dismissButton = { TextButton(onClick = { choosing = false }) { Text(if (fit.isEmpty()) "Close" else "Cancel") } })
     }
 }

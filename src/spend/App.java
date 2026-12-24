@@ -271,6 +271,8 @@ public final class App {
                         .toList())));
             } else if (path.equals("/api/trips")) {
                 send(x, 200, "application/json", Json.write(store.trips()));
+            } else if (path.equals("/api/refund/options")) {
+                send(x, 200, "application/json", Json.write(Store.map("options", store.refundOptions(Objects.requireNonNullElse(query.get("id"), "")))));
             } else if (path.equals("/api/payments")) {
                 send(x, 200, "application/json", Json.write(store.payments()));
             } else if (path.equals("/api/summary")) {
@@ -416,6 +418,11 @@ public final class App {
                 Map<?, ?> m = object(body);
                 store.saveTrip(Objects.requireNonNullElse(optional(m, "id"), ""), text(m, "name"), text(m, "first"), text(m, "last"), whole(m, "budget"),
                         Objects.requireNonNullElse(optional(m, "limits"), ""));
+            }
+            // Money received that gave back a payment; without one, that it is not a refund.
+            case "/api/refund" -> {
+                Map<?, ?> m = object(body);
+                store.setRefund(text(m, "refund"), Objects.requireNonNullElse(optional(m, "payment"), ""));
             }
             case "/api/trip/delete" -> store.removeTrip(text(object(body), "id"));
             case "/api/trip/payments" -> {
