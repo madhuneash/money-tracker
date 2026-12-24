@@ -75,6 +75,8 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 - **Moving to a new phone:** Settings, then **Back up everything**. Choose a backup password, then pick **Drive** (or
   any other place) in Android's save screen. On the new phone, install the app, tap **Restore a backup** on the first
   screen, pick the file from Drive, type its password and choose a new PIN. Nobody can reset the backup password.
+- **What a figure is made of:** on **Stats**, tap any category to list its payments. Under **Accounts**, tap an account to
+  scroll through all its payments of the month, and use the arrows for other months. Tap a payment to open it.
 - **Getting about:** swipe sideways, or use the bar at the bottom, for Stats, Transactions and Accounts. Settings is
   behind the gear at the top.
 - **PIN:** the app opens on the last digit, with no OK to press. Only choosing a new PIN needs a button.

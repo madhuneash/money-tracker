@@ -132,12 +132,11 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
         }
         items(if (ascending) shares.reversed() else shares, key = { it.name }) { s ->
             val colour = Palette.Slices[shares.indexOf(s).coerceAtMost(Palette.Slices.size - 1)]
-            // A category with several payments opens to list them; tap again to close.
-            val many = s.count > 1 || s.parts.isNotEmpty()
+            // Every category opens to list its payments, even a single one; tap again to close.
             val open = s.name in expanded
             Column(Modifier.animateContentSize()) {
                 Row(Modifier.fillMaxWidth()
-                    .clickable(enabled = many) { if (open) expanded.remove(s.name) else expanded.add(s.name) }
+                    .clickable { if (open) expanded.remove(s.name) else expanded.add(s.name) }
                     .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     // One width for every share, so the names beside them start in a line.
                     Text(Money.percent(s.share), color = Color.Black, style = Tiny, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
@@ -152,8 +151,7 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
                     }
                     Spacer(Modifier.width(8.dp))
                     Text("-" + Money.format(s.pence), maxLines = 1, softWrap = false, color = Palette.Red, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                    // The arrow keeps its place when there is none, so every amount ends at the same edge.
-                    Box(Modifier.width(24.dp), Alignment.CenterEnd) { if (many) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    Box(Modifier.width(24.dp), Alignment.CenterEnd) { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         if (open) "Hide ${s.name} payments" else "Show ${s.name} payments", tint = Palette.Muted,
                         modifier = Modifier.size(20.dp)) }
                 }

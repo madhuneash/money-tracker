@@ -438,7 +438,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         onTakeBill = { openCamera() },
                         onPickBills = { session.holdLock(); pickBills.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onPickBillPdfs = { session.holdLock(); pickBillPdfs.launch(arrayOf("application/pdf")) },
-                        onOpenBill = { checking = it }, queue = queue, openings = session.openings, layouts = session.layouts,
+                        onOpen = { open = it }, onOpenBill = { checking = it }, queue = queue, openings = session.openings, layouts = session.layouts,
                         onForgetLayout = { l -> session.repo?.forgetLayout(l.key); session.reload(); toast("Forgotten. The next one will ask again.") },
                         onUndoImport = { r ->
                             runCatching { session.withRepo(r.country!!) { it.removeImport(r.importId!!) } }

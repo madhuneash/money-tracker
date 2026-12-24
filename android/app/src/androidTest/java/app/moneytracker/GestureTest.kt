@@ -20,11 +20,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -106,6 +111,46 @@ class GestureTest {
         rule.onNodeWithText("Undo").performClick()
         rule.waitUntil(3000) { count("Bus fare") == 1 }
         assertTrue(deleted.isEmpty())
+    }
+
+    private fun entry(id: String, day: java.time.LocalDate, account: String, pence: Long, category: String) =
+        app.moneytracker.core.Entry(id, day, account, id, pence, category)
+
+    @Test fun anAccountListsEveryPaymentOfTheMonth() {
+        val first = java.time.LocalDate.now().withDayOfMonth(1)
+        val all = (1..30).map { entry("Shop number $it", first, "Monzo", -100L * it, "Groceries") } +
+            entry("Last month's shop", first.minusDays(3), "Monzo", -500, "Groceries")
+        var opened = ""
+        rule.setContent { MoneyTheme { AccountsScreen(all, emptyList(), emptyList(), false, {}, {}, onOpen = { opened = it.description }) } }
+        rule.onNodeWithTag("accounts list").performScrollToNode(hasText("Monzo"))
+        rule.onNodeWithText("Monzo").performClick()
+        rule.waitUntil(3000) { count("30 payments") == 1 }
+        rule.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, height / 3f), 600) }
+        // The month's list moves by itself, down to its last payment, and a tap opens one.
+        fun last() = rule.onAllNodes(hasText("Shop number 30")).let { it.fetchSemanticsNodes().isNotEmpty() && it[0].isDisplayed() }
+        repeat(15) { if (!last()) { rule.onNodeWithTag("account payments").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, height / 3f), 300) }; rule.waitForIdle() } }
+        android.os.SystemClock.sleep(1500)
+        rule.onNodeWithText("Shop number 30").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals("Shop number 30", opened)
+        assertEquals("only this month", 0, count("Last month's shop"))
+        rule.onNodeWithContentDescription("Earlier month").performClick()
+        rule.waitUntil(3000) { count("Last month's shop") == 1 && count("1 payment") == 1 }
+    }
+
+    @Test fun aCategoryWithOnePaymentOpensToo() {
+        val day = java.time.LocalDate.now()
+        var opened = ""
+        rule.setContent { MoneyTheme { StatsScreen(listOf(entry("Window cleaner", day, "Monzo", -1500, "Household")), emptyList(), emptyList(),
+            onSetBudget = { _, _ -> }, gifts = {}, onOpen = { opened = it.description }) } }
+        rule.onNodeWithTag("spending list").performScrollToNode(hasText("Household"))
+        rule.onNodeWithContentDescription("Show Household payments").performScrollTo()
+        assertEquals(0, count("Window cleaner"))
+        rule.onNodeWithText("Household").performClick()
+        rule.waitUntil(3000) { count("Window cleaner") == 1 }
+        rule.onNodeWithText("Window cleaner").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("Window cleaner", opened)
     }
 
     @Test fun clearButtonEmptiesTheBox() {

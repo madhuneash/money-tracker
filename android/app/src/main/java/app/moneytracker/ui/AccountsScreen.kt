@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,7 +39,68 @@ import java.util.Locale
 fun accountsFor(country: Country): List<String> =
     if (country == Country.INDIA) listOf("HDFC savings", "CUB savings") else listOf("HSBC Rewards credit card", "HSBC debit", "Monzo")
 private val D = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
+private val MONTH_NAME = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.UK)
+private val SHORT_MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.UK)
 private val SHORT_DAY = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
+
+/**
+ * One account's payments, a month at a time, in a box that scrolls by itself. It opens on this month, or on the latest
+ * month that has payments when this one's statement is not in yet. A tap on a payment opens it.
+ */
+@Composable
+private fun MonthPayments(account: String, mine: List<Entry>, onOpen: (Entry) -> Unit) {
+    val today = LocalDate.now()
+    var shown by androidx.compose.runtime.saveable.rememberSaveable(account) { mutableStateOf(Ledger.lastActiveMonth(mine, today).toString()) }
+    val month = YearMonth.parse(shown)
+    val list = remember(mine, shown) { Ledger.within(mine, month.atDay(1), month.atEndOfMonth()).sortedByDescending { it.date } }
+    val first = remember(mine) { YearMonth.from(mine.minOf { it.date }) }
+    val last = remember(mine) { maxOf(YearMonth.from(today), YearMonth.from(mine.maxOf { it.date })) }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        @Composable fun arrow(by: Long, on: Boolean) = IconButton(onClick = { shown = month.plusMonths(by).toString() }, enabled = on) {
+            Icon(if (by < 0) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight, if (by < 0) "Earlier month" else "Later month",
+                tint = if (on) Palette.AccentLight else Palette.Edge)
+        }
+        arrow(-1, month > first)
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            FitText(month.format(MONTH_NAME), month.format(SHORT_MONTH), style = MaterialTheme.typography.titleSmall)
+            Text(if (list.isEmpty()) "No payments" else "${list.size} ${if (list.size == 1) "payment" else "payments"}",
+                color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        arrow(1, month < last)
+    }
+    // At most about half the screen, so the page around it can still be moved.
+    val most = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.45f).coerceIn(150f, 360f).dp
+    val state = remember(shown) { androidx.compose.foundation.lazy.LazyListState() }
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = most).scrollBar(state, Palette.Muted).testTag("account payments"), state = state) {
+        items(list, key = { it.id }) { e ->
+            Row(Modifier.fillMaxWidth().clickable { onOpen(e) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(e.date.format(SHORT_DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, modifier = Modifier.width(textColumn(52.dp)))
+                Text(e.note.ifBlank { e.description }, maxLines = 1, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Spacer(Modifier.width(12.dp))
+                Text(Money.format(e.pence, true), color = amountColour(e), maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+/** A bar beside a list that has more than fits, always there so it is plain that it scrolls. It sits in the card's margin. */
+private fun Modifier.scrollBar(state: androidx.compose.foundation.lazy.LazyListState, colour: androidx.compose.ui.graphics.Color): Modifier = drawWithContent {
+    drawContent()
+    val info = state.layoutInfo
+    val seen = info.visibleItemsInfo
+    if (seen.isEmpty() || !(state.canScrollForward || state.canScrollBackward)) return@drawWithContent
+    // The rows are all one height, so the whole length follows from those on screen.
+    val row = seen.sumOf { it.size }.toFloat() / seen.size
+    val whole = row * info.totalItemsCount
+    val thumb = (size.height * size.height / whole).coerceIn(24.dp.toPx(), size.height)
+    val gone = ((state.firstVisibleItemIndex * row + state.firstVisibleItemScrollOffset) / (whole - size.height)).coerceIn(0f, 1f)
+    val wide = 4.dp.toPx()
+    val round = androidx.compose.ui.geometry.CornerRadius(wide / 2)
+    val x = size.width + 6.dp.toPx()
+    drawRoundRect(colour.copy(alpha = 0.2f), androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(wide, size.height), round)
+    drawRoundRect(colour, androidx.compose.ui.geometry.Offset(x, (size.height - thumb) * gone), androidx.compose.ui.geometry.Size(wide, thumb), round)
+}
 
 @Composable
 fun AccountsScreen(
@@ -51,7 +113,7 @@ fun AccountsScreen(
     /** The balance an account held at the end of a day, as its statement prints it. */
     onSetBalance: (String, LocalDate, Long) -> Unit = { _, _, _ -> },
     layouts: List<Repository.Layout> = emptyList(), onForgetLayout: (Repository.Layout) -> Unit = {},
-    onUndoImport: (Importer.Result) -> Unit = {},
+    onUndoImport: (Importer.Result) -> Unit = {}, onOpen: (Entry) -> Unit = {},
 ) {
     var balanceFor by remember { mutableStateOf<String?>(null) }
     var csvFor by remember { mutableStateOf(false) }
@@ -116,13 +178,16 @@ fun AccountsScreen(
             val spent = Ledger.totals(Ledger.within(mine, month.atDay(1), month.atEndOfMonth())).outcome
             // A statement is due about a month after the last imported transaction.
             val due = last != null && ChronoUnit.DAYS.between(last, LocalDate.now()) > 35
-            // A brushed money card: tap it to see its latest payments.
+            // A brushed money card: tap it to see every payment of the month.
             var openCard by remember(a) { mutableStateOf(false) }
             val haptic = rememberHaptic()
+            // With very large text the amount goes under the name, which would have no room beside it.
+            val large = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.5f
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).moneyCard()
-                .clickable { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick); openCard = !openCard }
-                .animateContentSize(spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow)).padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                .animateContentSize(spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow))) {
+                // Only the top line opens and closes it, so scrolling or a tap below never closes it by accident.
+                Row(Modifier.fillMaxWidth().clickable { haptic(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick); openCard = !openCard }
+                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconTile(accountIcon(a), Palette.Platinum)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -133,16 +198,18 @@ fun AccountsScreen(
                             last == null -> "$many typed in"
                             else -> "Up to ${last.format(D)} · $many"
                         }, if (last == null) (if (mine.isEmpty()) "Nothing yet" else many) else "To ${last.format(SHORT_DAY)} · $many", color = if (due) Palette.Amber else Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        if (large) Text(Money.format(-spent) + " this month", color = if (spent > 0) Palette.Red else Palette.Muted, style = MaterialTheme.typography.bodySmall)
                         if (due) Text("A new statement is probably ready", color = Palette.Amber, style = MaterialTheme.typography.bodySmall)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(horizontalAlignment = Alignment.End) {
+                    if (!large) Spacer(Modifier.width(12.dp))
+                    if (!large) Column(horizontalAlignment = Alignment.End) {
                         Text(Money.format(-spent), color = if (spent > 0) Palette.Red else Palette.Muted, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                         Text("this month", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
+                    Icon(if (openCard) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (openCard) "Hide $a payments" else "Show $a payments",
+                        tint = Palette.Muted, modifier = Modifier.padding(start = 4.dp).size(20.dp))
                 }
-                if (openCard) {
-                    Spacer(Modifier.height(10.dp))
+                if (openCard) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                     HorizontalDivider(color = Palette.Edge)
                     if (mine.isNotEmpty() && a !in Ledger.NOT_BANK && a != Ledger.AWAITING) EdgeRow(Modifier.padding(top = 8.dp)) {
                         val card = Ledger.isCreditCard(a)
@@ -156,15 +223,8 @@ fun AccountsScreen(
                         // Bank accounts count from 0, or from the balance their statement prints; only a card can start with a debt.
                         if (card) TextLink("Set amount owed", onClick = { balanceFor = a })
                     }
-                    val latest = mine.sortedByDescending { it.date }.take(5)
-                    if (latest.isEmpty()) Text("No payments yet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-                    for (e in latest) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(e.date.format(SHORT_DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, modifier = Modifier.width(textColumn(52.dp)))
-                        Text(e.note.ifBlank { e.description }, maxLines = 1, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Spacer(Modifier.width(12.dp))
-                        Text(Money.format(e.pence, true), color = amountColour(e), maxLines = 1, style = MaterialTheme.typography.bodyMedium)
-                    }
+                    if (mine.isEmpty()) Text("No payments yet.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    else MonthPayments(a, mine, onOpen)
                 }
             }
         }
