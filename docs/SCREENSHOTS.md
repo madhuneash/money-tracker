@@ -83,13 +83,14 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 <tr>
 <td align="center"><img src="images/phone-calendar.png" alt="Calendar view" width="200"><br><b>Calendar</b><br>Each day's total. Tap a day to see its payments.</td>
 <td align="center"><img src="images/phone-add.png" alt="Adding a payment" width="200"><br><b>Add a payment</b><br>A keypad for cash spending, with simple sums.</td>
-<td align="center"><img src="images/phone-accounts.png" alt="Accounts and import" width="200"><br><b>Accounts</b><br>Each account's payments, month by month, then importing statements and bills. Nothing is uploaded.</td>
+<td align="center"><img src="images/phone-accounts.png" alt="Accounts and import" width="200"><br><b>Accounts</b><br>Importing statements and bills at the top, then each account's payments, month by month.</td>
 <td align="center"><img src="images/phone-settings.png" alt="Settings" width="200"><br><b>Settings</b><br>Security, how your data is protected, and pairing with the laptop.</td>
 </tr>
 <tr>
 <td align="center"><img src="images/phone-gifts.png" alt="Gift cards" width="200"><br><b>Gift cards</b><br>What is left on each card. Name a card, and choose which card paid a gift card payment.</td>
 <td align="center"><img src="images/phone-trip.png" alt="A trip" width="200"><br><b>Trips</b><br>What a holiday went on, against its budget, with bookings paid earlier.</td>
 <td align="center"><img src="images/phone-savings.png" alt="Savings" width="200"><br><b>Savings</b><br>What is in savings now, what went in and came out, and every payment behind it.</td>
+<td align="center"><img src="images/phone-paid-back.png" alt="Paid back for a gift card" width="200"><br><b>Paid back</b><br>Money from a friend that matches the price of a card you passed on.</td>
 </tr>
 </table>
 

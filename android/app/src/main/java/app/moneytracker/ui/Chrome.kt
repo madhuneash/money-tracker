@@ -135,7 +135,7 @@ fun SettingsPage(session: Session, laptop: @Composable () -> Unit, toast: (Strin
         },
         snackbarHost = { SnackbarHost(snackbar) { Snackbar(it, containerColor = Palette.Platinum, contentColor = Palette.OnPlatinum) } },
     ) { pad ->
-        Box(Modifier.padding(pad)) {
+        Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
             SettingsScreen(session, laptop) { m -> scope.launch { snackbar.showSnackbar(m) } }
         }
     }

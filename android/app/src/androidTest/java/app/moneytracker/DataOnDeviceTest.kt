@@ -10,6 +10,7 @@ import app.moneytracker.core.Csv
 import app.moneytracker.core.Foreign
 import app.moneytracker.core.Trip
 import app.moneytracker.core.Trips
+import app.moneytracker.core.GiftBack
 import app.moneytracker.core.GiftCards
 import app.moneytracker.core.Row
 import app.moneytracker.data.Importer
@@ -520,6 +521,34 @@ class DataOnDeviceTest {
         assertEquals(listOf(10000L, 10000L, 0L), r.giftCards().map { it.left })
         assertEquals("one change for each card is sent", listOf("", "", "2026-02-28"), r.giftActions().filter { it.kind == "used" }.sortedByDescending { it.card }.map { it.label })
         assertEquals("nothing is spent", 0, r.entries().size)
+    }
+
+    @Test fun aFriendPaysYouBackForACard() {
+        val r = open()
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n10/02/2026,MADEUP FRIEND,175.00"), "statement")
+        val friend = r.entries().single().id
+        fun card(n: Int, back: org.json.JSONObject? = null) = org.json.JSONObject().put("id", "$n".repeat(24)).put("date", "2026-0$n-05").put("description", "VOUCHERSTORE")
+            .put("paid", 8000L).put("face", 10000L).put("label", "").put("assumed", false).put("closed", "").put("back", back ?: org.json.JSONObject.NULL).put("uses", org.json.JSONArray())
+        fun sync(vararg cards: org.json.JSONObject, done: Int = 0, not: List<String> = emptyList()) = r.mergeFromLaptop(org.json.JSONObject().put("transactions", org.json.JSONArray())
+            .put("giftCards", org.json.JSONArray(cards.toList())).put("giftActionsDone", done).put("giftNotBack", org.json.JSONArray(not)))
+        sync(card(3), card(2), card(1))
+        val (third, second, first) = r.giftCards().map { it.id }
+        fun refused(ids: List<String>) = runCatching { r.setCardsBack(ids, friend) }.exceptionOrNull()?.message
+        assertEquals("That was received before the card was bought.", refused(listOf(third)))
+        r.setCardsBack(listOf(first), friend)
+        r.setCardsBack(listOf(first, second), friend)
+        assertEquals(listOf(10000L, 0L, 0L), r.giftCards().map { it.left })
+        assertEquals("one change for each card, with its day and amount", listOf("2026-02-10|17500", "2026-02-10|17500"), r.giftActions().map { it.label })
+        assertEquals(1500L, GiftBack.received(r.entries(), r.giftCards()).single().free)
+        r.setCardsBack(listOf(second), null)
+        assertEquals(listOf(10000L, 10000L, 0L), r.giftCards().map { it.left })
+        // The laptop took both, and knows the payment by another id.
+        sync(card(2), card(1, org.json.JSONObject().put("id", "f".repeat(24)).put("date", "2026-02-10").put("description", "MADEUP FRIEND").put("pence", 17500L)), done = 2, not = listOf("x"))
+        assertEquals(0, r.giftActions().size)
+        assertEquals(9500L, GiftBack.received(r.entries(), r.giftCards()).single().free)
+        r.notCardBack(friend)
+        assertEquals(setOf("x", friend), r.notCardBacks())
+        assertEquals("no payment is changed", listOf(17500L), r.entries().map { it.pence })
     }
 
     @Test fun giftCardPartIsJoinedThoughItemsAreMisread() {

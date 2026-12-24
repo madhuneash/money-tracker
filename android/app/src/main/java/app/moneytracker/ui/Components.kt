@@ -219,12 +219,39 @@ fun SectionCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.
  */
 @Composable
 fun TypingSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    KeyboardAway()
+    // The dialog is given the same things every time, so it is not set up again with each letter typed: that
+    // changed how its window makes room for the keyboard and back, and what was typed in jumped up and down.
+    val close by rememberUpdatedState(onDismiss)
+    val inside by rememberUpdatedState(content)
+    val dismiss = remember { { close() } }
+    val properties = remember { androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false) }
+    val body: @Composable () -> Unit = remember { { SheetBody(dismiss) { inside() } } }
+    androidx.compose.ui.window.Dialog(dismiss, properties, body)
+}
+
+/**
+ * Whatever was being typed in before this opened is let go, so the keyboard does not come back by itself
+ * when this closes. The keyboard opens only when a text box is tapped.
+ */
+@Composable
+fun KeyboardAway() {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    DisposableEffect(focus) { focus.clearFocus(true); onDispose { focus.clearFocus(true) } }
+}
+
+@Composable
+private fun SheetBody(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    run {
         val nobody = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         // Only resized for the keyboard: left to itself, Android may slide the window up as well, away from what is typed.
         val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-        SideEffect { @Suppress("DEPRECATION") window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
+        LaunchedEffect(window) {
+            @Suppress("DEPRECATION") window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            // As large as the screen, not as its contents: sized by its contents, Android measures it at full height and
+            // then above the keyboard each time something changes, and what was scrolled into view slides under the keyboard.
+            window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
+        }
         // Pulled down by its handle, or from the top of what it holds, the sheet follows the finger and closes
         // when let go far enough down (or flicked); otherwise it slides back.
         var pulled by remember { mutableFloatStateOf(0f) }

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import app.moneytracker.Session
 import app.moneytracker.core.CardKind
 import app.moneytracker.core.Entry
+import app.moneytracker.core.GiftBack
 import app.moneytracker.core.GiftCard
 import app.moneytracker.core.GiftCards
 import app.moneytracker.core.Money
@@ -42,10 +43,17 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     var linking by remember { mutableStateOf<Entry?>(null) }
     var notGift by remember { mutableStateOf<GiftCard?>(null) }
     var closing by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf<GiftCard?>(null) }
     var showDone by remember { mutableStateOf(false) }
     val repo = session.repo
     val cards = remember(session.entries, version, repo) { runCatching { repo?.giftCards() }.getOrNull() ?: emptyList() }
     val waiting = remember(cards, session.entries) { GiftCards.unlinked(cards, session.entries) }
+    val received = remember(cards, session.entries) { GiftBack.received(session.entries, cards) }
+    // Money received that is exactly what one or more cards cost, by payment, for you to confirm.
+    val likely = remember(cards, received) {
+        val not = runCatching { repo?.notCardBacks() }.getOrNull() ?: emptySet()
+        GiftBack.likely(GiftBack.open(cards), received.filter { it.id !in not }).entries.groupBy({ it.value }, { e -> cards.first { it.id == e.key } })
+    }
     val queued = remember(version, repo, session.entries) { runCatching { repo?.giftActions()?.size }.getOrNull() ?: 0 }
 
     fun change(work: () -> Unit) {
@@ -62,6 +70,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                 TallyRow(if (t.count == 1) "1 gift card bought, worth" else "${t.count} gift cards bought, worth", Money.format(t.worth))
                 TallyRow("Paid by gift card", "-" + Money.format(t.spent))
                 if (t.gone > 0) TallyRow("Marked as used up", "-" + Money.format(t.gone))
+                if (t.back > 0) TallyRow("Passed on, paid back", "-" + Money.format(t.back))
                 HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Palette.Line)
                 TallyRow(if (t.left < 0) "Spent beyond the cards here" else "Left on your cards", Money.format(kotlin.math.abs(t.left)), bold = true)
                 for ((k, own) in left) if (own.count > 0 || own.spent > 0)
@@ -83,6 +92,30 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                 if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+        if (likely.isNotEmpty()) {
+            item { SectionHead("Did a friend pay you back?") }
+            item { Text("Money you received that is exactly what one or more cards cost you. Say yes and those cards no longer count as yours to spend.",
+                color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
+            items(likely.entries.toList(), key = { "b" + it.key }) { (id, own) ->
+                val p = session.entries.firstOrNull { it.id == id } ?: return@items
+                SectionCard {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.description, fontWeight = FontWeight.Medium)
+                            Text(p.date.format(DAY), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(Money.format(own.sumOf { it.paid }), color = Palette.Green, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                    Text((if (own.size == 1) "For the card bought " else "For ${own.size} cards bought ") + own.joinToString(" and ") { it.date.format(DAY) },
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                    EdgeRow {
+                        TextLink("Yes, paid back", onClick = { change { repo?.setCardsBack(own.map { it.id }, id) } })
+                        TextLink("No", onClick = { change { repo?.notCardBack(id) } }, color = Palette.Muted)
+                    }
+                }
             }
         }
         if (waiting.isNotEmpty()) {
@@ -109,22 +142,24 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
         }
         val cardRow: @Composable (GiftCard) -> Unit = { c ->
             CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } },
-                onUsed = { change { repo?.setCardsUsed(listOf(c.id), if (c.closed == null) java.time.LocalDate.now() else null) } })
+                onUsed = { change { repo?.setCardsUsed(listOf(c.id), if (c.closed == null) java.time.LocalDate.now() else null) } },
+                onBack = { if (c.back != null) change { repo?.setCardsBack(listOf(c.id), null) } else returning = c })
         }
         for (kind in CardKind.entries) {
-            val mine = cards.filter { it.group == kind && it.closed == null }
+            val mine = cards.filter { it.group == kind && !it.done }
             if (mine.isEmpty()) continue
             item(key = kind.key) { SectionHead("Your cards: ${kind.words[0]}") }
             items(mine, key = { "c" + it.id }) { cardRow(it) }
         }
         // Out of the way, but there to be put back.
-        val done = cards.filter { it.closed != null }
+        val done = cards.filter { it.done }
+        val used = done.filter { it.back == null }
         if (done.isNotEmpty()) {
             item(key = "used up") {
                 EdgeRow(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    TextLink("${done.size} used up", onClick = { showDone = !showDone },
+                    TextLink(if (used.size == done.size) "${done.size} used up" else "${done.size} used up or paid back", onClick = { showDone = !showDone },
                         trailing = if (showDone) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore)
-                    if (showDone) TextLink("Put all back", onClick = { change { repo?.setCardsUsed(done.map { it.id }, null) } }, color = Palette.Muted)
+                    if (showDone && used.isNotEmpty()) TextLink("Put all back", onClick = { change { repo?.setCardsUsed(used.map { it.id }, null) } }, color = Palette.Muted)
                 }
             }
             if (showDone) items(done, key = { "c" + it.id }) { cardRow(it) }
@@ -158,6 +193,42 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                 closing = false
             }) { ButtonText("Mark as used up", "Used up") } },
             dismissButton = { TextButton(onClick = { closing = false }) { Text("Cancel") } })
+    }
+
+    returning?.let { c ->
+        val byId = remember(session.entries) { session.entries.associateBy { it.id } }
+        val fit = remember(c, received) { GiftBack.options(GiftBack.Card(c.id, c.date, c.paid), received).take(12) }
+        // Chosen for you only when it is exactly the card's price.
+        var chosen by remember(c) { mutableStateOf(fit.firstOrNull()?.takeIf { it.free == c.paid }?.id) }
+        FormSheet(onDismissRequest = { returning = null },
+            title = { Text("Who paid you back?") },
+            text = {
+                Column {
+                    Text("${c.name} · bought ${c.date.format(DAY)} · paid ${Money.format(c.paid)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(if (fit.isEmpty()) "No money of ${Money.format(c.paid)} or more came in after you bought it. If it did, import that statement first."
+                        else "Only ${Money.format(c.paid)} of the payment goes to this card. The rest can cover another card, or be for something else.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                    for (r in fit) byId[r.id]?.let { p ->
+                        Row(Modifier.fillMaxWidth().clickable { chosen = r.id }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = chosen == r.id, onClick = { chosen = r.id })
+                            Column(Modifier.weight(1f)) {
+                                Text(p.description)
+                                Text(p.date.format(DAY) + when {
+                                    r.free > c.paid -> " · ${Money.format(r.free - c.paid)} more than the card"
+                                    else -> " · exactly the card's price"
+                                }, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(Money.format(r.free), maxLines = 1)
+                        }
+                    }
+                }
+            },
+            confirmButton = { if (fit.isNotEmpty()) PopButton(enabled = chosen != null, onClick = {
+                chosen?.let { id -> change { repo?.setCardsBack(listOf(c.id), id) } }
+                returning = null
+            }) { ButtonText("Paid back", "Paid") } },
+            dismissButton = { TextButton(onClick = { returning = null }) { Text(if (fit.isEmpty()) "Close" else "Cancel") } })
     }
 
     notGift?.let { c ->
@@ -247,7 +318,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
 }
 
 @Composable
-private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, onUnlink: (String) -> Unit, onUsed: () -> Unit) {
+private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, onUnlink: (String) -> Unit, onUsed: () -> Unit, onBack: () -> Unit) {
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -256,16 +327,21 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
                 Text((if (c.paid == 0L) "points" else "paid ${Money.format(c.paid)}") +
                     " · worth ${Money.format(c.face)}" + if (c.assumed) " (a guess)" else "",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                c.back?.let { Text("${it.from} paid you back on ${it.date.format(DAY)}", style = MaterialTheme.typography.bodySmall) }
             }
             Spacer(Modifier.width(12.dp))
             Column(horizontalAlignment = Alignment.End) {
-                Text(Money.format(c.left), fontWeight = FontWeight.SemiBold)
-                Text(if (c.closed == null) "left" else "used up", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Text(Money.format(if (c.back != null) c.paid else c.left), fontWeight = FontWeight.SemiBold)
+                Text(if (c.back != null) "paid back" else if (c.closed == null) "left" else "used up", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
         EdgeRow {
             TextLink("Edit card", onRename)
-            if (c.closed != null) TextLink("Put back", onUsed) else if (c.left > 0) TextLink("Used up", onUsed)
+            if (c.back != null) TextLink("Not paid back", onBack)
+            else {
+                if (c.closed != null) TextLink("Put back", onUsed) else if (c.left > 0) TextLink("Used up", onUsed)
+                if (c.paid > 0 && c.uses.isEmpty()) TextLink("Friend paid me", onBack)
+            }
             if (c.paid > 0) TextLink("Not a gift card", onNotGift, color = Palette.Muted) // points cards are not payments
         }
         for (u in c.uses) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {

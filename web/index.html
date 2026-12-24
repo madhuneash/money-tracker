@@ -509,6 +509,7 @@
           <p class="hint" id="usedNote" role="status"></p>
           <p class="hint"><b>Mark as used up</b> only says nothing is left on a card: no spending is added.
             <b>Record as spent</b> adds what is left to your spending, for the cards already named from a screenshot or by you.</p>
+          <div id="giftBack"></div>
           <div id="giftCards"></div>
         </section>
         <div class="grid two">
@@ -1537,9 +1538,9 @@ const CARD_GROUPS = [['groceries', 'Groceries'], ['shopping', 'Shopping & electr
 function tally(cards, unlinked) {
   const sum = (list, key) => list.reduce((s, c) => s + c[key], 0);
   const closed = cards.filter(c => c.closed), until = closed.map(c => c.closed).sort().pop() || '';
-  const spent = sum(cards, 'used') + sum(unlinked, 'value');
+  const spent = sum(cards, 'used') + sum(unlinked, 'value'), back = sum(cards.filter(c => c.back), 'face');
   const gone = Math.max(0, sum(closed, 'rest') - sum(unlinked.filter(p => p.date <= until), 'value'));
-  return { worth: sum(cards, 'face'), spent, gone, left: sum(cards, 'face') - spent - gone };
+  return { worth: sum(cards, 'face'), spent, gone, back, left: sum(cards, 'face') - spent - gone - back };
 }
 
 const setUsed = async (ids, until, said) => {
@@ -1549,6 +1550,29 @@ const setUsed = async (ids, until, said) => {
     toast(said, false, until ? () => setUsed(ids, '', 'Put back.') : null);
   } catch (e) { fail(e); }
 };
+// Cards passed on to a friend who paid you back. One payment may cover several cards, or be partly for something else.
+const setBack = async (ids, payment, said) => {
+  try {
+    await post('/api/giftcard/back', { cards: ids, payment });
+    await load();
+    toast(said, false, payment ? () => setBack(ids, '', 'Taken off again.') : null);
+  } catch (e) { fail(e); }
+};
+function renderBack(d) {
+  const { likely, payments } = d.giftBack, by = new Map(payments.map(p => [p.id, p])), groups = new Map();
+  for (const [card, payment] of Object.entries(likely)) groups.set(payment, [...(groups.get(payment) || []), d.giftCards.find(c => c.id === card)]);
+  const table = el('table');
+  for (const [id, own] of groups) {
+    const p = by.get(id), yes = el('button', 'Yes, paid back'), no = el('button', 'No'), box = el('div', undefined, 'row');
+    yes.onclick = () => setBack(own.map(c => c.id), id, own.length === 1 ? 'Card marked as paid back.' : own.length + ' cards marked as paid back.');
+    no.onclick = async () => { try { await post('/api/giftcard/notback', { payment: id }); await load(); } catch (e) { fail(e); } };
+    box.append(yes, no);
+    row(table, [p.date, p.description, num(money(p.free), 'good'),
+      (own.length === 1 ? 'the price of the card bought ' : `the price of ${own.length} cards bought `) + own.map(c => c.date).join(' and '), box]);
+  }
+  $('giftBack').replaceChildren(...(groups.size ? [el('h3', 'Did a friend pay you back for these?'),
+    el('p', 'Money you received that is exactly what one or more cards cost you. Say yes and those cards no longer count as yours to spend.', 'hint'), table] : []));
+}
 const dayBefore = day => { const d = new Date(day + 'T12:00'); d.setDate(d.getDate() - 1); return iso(d); };
 const oldCards = () => cards.filter(c => c.left > 0 && c.date < $('usedBefore').value);
 function countOld() {
@@ -1566,15 +1590,17 @@ $('markUsed').onclick = () => {
 function renderGifts(d) {
   cards = d.giftCards;
   renderStores(d.giftCards);
+  renderBack(d);
+  const received = new Map(d.giftBack.payments.map(p => [p.id, p]));
   const total = key => d.giftCards.reduce((sum, c) => sum + c[key], 0);
   // All cards against everything paid with them, whether or not it is known which card paid it.
   const groups = CARD_GROUPS.map(([group]) => tally(d.giftCards.filter(c => c.group === group), d.giftUnlinked.filter(p => p.group === group)));
-  const add = key => groups.reduce((sum, g) => sum + g[key], 0), spent = add('spent'), left = add('left'), gone = add('gone');
+  const add = key => groups.reduce((sum, g) => sum + g[key], 0), spent = add('spent'), left = add('left'), gone = add('gone'), back = add('back');
   if (!$('usedBefore').value) $('usedBefore').value = iso(new Date()).slice(0, 8) + '01';
   countOld();
   $('giftTotals').replaceChildren(
     kpi('🎁', 'Gift cards bought', money(total('face')), d.giftCards.length + (d.giftCards.length === 1 ? ' card, which cost you ' : ' cards, which cost you ') + money(total('paid')), 'var(--amber)'),
-    kpi('🛍', 'Paid by gift card', money(spent), gone ? 'and ' + money(gone) + ' marked as used up' : 'every bill paid with one', 'var(--blue)'),
+    kpi('🛍', 'Paid by gift card', money(spent), [gone && money(gone) + ' marked as used up', back && money(back) + ' passed on to friends'].filter(Boolean).join(', ') || 'every bill paid with one', 'var(--blue)'),
     kpi('💳', left < 0 ? 'Spent beyond the cards here' : 'Left on your cards', money(Math.abs(left)), left < 0 ? 'a card is missing, or a value is wrong' : 'bought less paid', 'var(--blue)'),
     kpi('％', 'Saved', money(total('saved')), 'discount on what you have used', 'var(--green)'));
 
@@ -1583,7 +1609,7 @@ function renderGifts(d) {
     const box = el('details');
     box.style.marginTop = '10px';
     box.open = c.left > 0 && d.giftCards.length <= 3;
-    box.append(el('summary', `${c.label || c.description} · bought ${c.date} · ${c.closed ? 'used up, ' + money(c.face) : money(c.left) + ' left of ' + money(c.face)}`
+    box.append(el('summary', `${c.label || c.description} · bought ${c.date} · ${c.back ? 'a friend paid you back ' + money(c.paid) : c.closed ? 'used up, ' + money(c.face) : money(c.left) + ' left of ' + money(c.face)}`
       + (c.assumed ? ' (value is a guess)' : '')));
 
     const details = el('div', undefined, 'row');
@@ -1611,7 +1637,21 @@ function renderGifts(d) {
       details.append(normal);
     }
 
-    if (c.closed || c.left > 0) {
+    if (c.back) {
+      const undo = el('button', 'Not paid back');
+      undo.onclick = () => setBack([c.id], '', 'Taken off again.');
+      details.append(el('span', `${c.back.description}, ${c.back.date}, ${money(c.back.pence)}`), undo);
+    } else if (d.giftBack.options[c.id]) {
+      // The closest amount first; more than the card's price means some of it was for something else.
+      const pick = el('select');
+      pick.setAttribute('aria-label', 'A friend paid me back with');
+      pick.append(new Option('A friend paid me back with…', ''), ...d.giftBack.options[c.id].map(id => received.get(id)).map(p =>
+        new Option(`${p.date} · ${p.description} · ${money(p.free)}` + (p.free > c.paid ? ` (${money(p.free - c.paid)} more than the card)` : ''), p.id)));
+      pick.onchange = () => pick.value && setBack([c.id], pick.value, 'Card marked as paid back.');
+      details.append(pick);
+    }
+
+    if (!c.back && (c.closed || c.left > 0)) {
       const used = el('button', c.closed ? 'Not used up' : 'Mark as used up');
       used.onclick = () => c.closed ? setUsed([c.id], '', 'Put back.') : setUsed([c.id], iso(new Date()), 'Marked as used up.');
       details.append(used);
@@ -1649,13 +1689,13 @@ function renderGifts(d) {
   $('giftCards').replaceChildren(...CARD_GROUPS.flatMap(([group, name]) => {
     const mine = d.giftCards.filter(c => c.group === group), paid = d.giftUnlinked.filter(p => p.group === group);
     if (!mine.length && !paid.length) return [];
-    const t = tally(mine, paid), open = mine.filter(c => !c.closed), closed = mine.filter(c => c.closed), old = el('details');
+    const t = tally(mine, paid), open = mine.filter(c => !c.closed && !c.back), closed = mine.filter(c => c.closed || c.back), old = el('details');
     old.style.marginTop = '10px';
-    old.append(el('summary', `${closed.length} used up`), ...closed.map(one));
+    old.append(el('summary', `${closed.length} used up or paid back`), ...closed.map(one));
     const head = el('h3', name);
     head.style.margin = '18px 0 2px';
     return [head, el('p', `${mine.length} card${mine.length === 1 ? '' : 's'} worth ${money(t.worth)} · ${money(t.spent)} spent · `
-      + (t.gone ? money(t.gone) + ' used up · ' : '')
+      + (t.gone ? money(t.gone) + ' used up · ' : '') + (t.back ? money(t.back) + ' passed on · ' : '')
       + (t.left < 0 ? money(-t.left) + ' beyond the cards here' : money(t.left) + ' left'), 'muted'), ...open.map(one), ...(closed.length ? [old] : [])];
   }));
   if (!d.giftCards.length) $('giftCards').append(el('p', 'No gift cards yet. Mark a payment as "Gift card" to add one.', 'muted'));
@@ -1722,6 +1762,7 @@ function renderHistory(d) {
     kpi('🏦', 'Left over so far', money(s.total), savingsNote, 'var(--blue)')].filter(Boolean));
   $('historyTotals').lastChild.title = `Income ${money(s.income)} − ${expense} ${money(s.spent)}` + (uk ? ` − sent to India ${money(s.india)}` : '')
     + (s.onCards ? ` − gift card money not recorded as spent ${money(s.onCards)}` : '')
+    + (s.back ? ` − paid back for gift cards ${money(s.back)}` : '')
     + (s.discount ? ` + saved by buying gift cards for less ${money(s.discount)}` : '') + ` = ${money(s.total)}`;
   $('historyNote').textContent = 'Monthly average ' + expense + ' ' + money(average) + ' (this month not counted)'
     + (highest ? ' · highest ' + money(highest.spent) + ' in ' + name(highest.month, { month: 'long', year: 'numeric' }) : '');

@@ -121,6 +121,7 @@ class DocsPicturesTest {
             shot("phone-savings")
             tap("Budget"); see("OVER BUDGET") // the pace line under an over-spent budget
             shot("phone-budget")
+            repo.add("Monzo", Csv.parse("Date,Description,Amount\n09/11/2026,SAM SAMPLE,24.00"), "statement") // a friend, for one of the cards
             // Invented gift cards, as a sync would bring them, and a bill paid by gift card waiting for its card.
             repo.saveBill(BillDraft("Morrisons", "2026-11-08", 1840, "gift",
                 listOf(BillItem("Groceries", 1, 1840))))
@@ -133,8 +134,11 @@ class DocsPicturesTest {
                 .put(card('a', "2026-10-03", "VOUCHERSTORE", 4000, 5000, "Argos card", org.json.JSONArray().put(argosUse)))
                 .put(card('b', "2026-11-02", "VOUCHERSTORE", 2400, 3000, "Morrisons card", org.json.JSONArray()))))
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.session.reload() }
-            tap("Gift cards"); see("YOUR CARDS"); see("Morrisons card")
+            see("Gift cards"); compose.waitForIdle(); tap("Gift cards"); see("YOUR CARDS"); see("Morrisons card")
             shot("phone-gifts")
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Yes, paid back"))
+            shot("phone-paid-back")
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Morrisons card"))
             compose.onAllNodesWithText("Not a gift card").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) // the Add button may cover it
             shot("phone-notgift", having = "Not a gift card?")
             tap("Cancel")
@@ -168,9 +172,10 @@ class DocsPicturesTest {
             tab("Accounts")
             shot("phone-accounts")
             // An opened credit card, and the box for what is owed on it.
+            compose.onNodeWithTag("accounts list").performScrollToNode(hasText("HSBC Rewards credit card"))
             compose.onAllNodesWithText("HSBC Rewards credit card").onFirst().performClick()
             compose.waitForIdle()
-            compose.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, 550f), 900) }
+            compose.onNodeWithTag("accounts list").performScrollToNode(hasText("HSBC Rewards credit card"))
             shot("phone-card-open")
             tap("Set amount owed"); see("Amount owed")
             shot("phone-card-owed", having = "owed")

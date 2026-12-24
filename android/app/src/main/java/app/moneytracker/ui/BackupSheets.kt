@@ -64,7 +64,7 @@ fun BackupSheet(session: Session, asking: Boolean, onClose: () -> Unit, onSaved:
                     b.isNotEmpty() && a != b -> "The passwords do not match."
                     else -> null
                 }
-                if (note != null) Text(note, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+                Text(note.orEmpty(), minLines = 1, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
                 Text("You need this password on the new phone. If you forget it, the backup cannot be opened.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
         },

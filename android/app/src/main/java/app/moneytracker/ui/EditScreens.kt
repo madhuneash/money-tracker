@@ -40,6 +40,7 @@ import java.util.Locale
 private val PICKED = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)", Locale.UK)
 
 /** Adding a payment by hand, such as cash, with the calculator pad from the design. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> Unit,
               parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { _, _ -> null },
@@ -104,7 +105,8 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
             }
             Field("Payee or shop") {
                 // Recent payees, one tap each.
-                if (payees.isNotEmpty() && payee.isEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+                // They stay while typing: without them the box would jump up at the first letter.
+                if (payees.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (p in payees.take(6)) Text(p, maxLines = 1, style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.silverCard(Palette.CardHigh, Palette.Edge, RoundedCornerShape(50)).clickable { pickPayee(p) }
@@ -137,12 +139,13 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                 }
             })
     }
-    if (short) Row(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+    // While the phone's keyboard is open the form takes the room above it, and the keypad waits.
+    if (short) Row(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding().imePadding(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).fillMaxHeight()) { form() }
-        keys(Modifier.weight(0.8f))
-    } else Column(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding()) {
+        if (!WindowInsets.isImeVisible) keys(Modifier.weight(0.8f))
+    } else Column(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding().imePadding()) {
         form()
-        keys(Modifier)
+        if (!WindowInsets.isImeVisible) keys(Modifier)
     }
     if (picking) DateDialog(date, onDismiss = { picking = false }, past = false) { date = it; picking = false }
 }
@@ -151,6 +154,7 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DateDialog(date: LocalDate, onDismiss: () -> Unit, past: Boolean = true, onPick: (LocalDate) -> Unit) {
+    KeyboardAway()
     fun millis(d: LocalDate) = d.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
     val state = rememberDatePickerState(initialSelectedDateMillis = millis(date), selectableDates = remember {
         if (!past) DatePickerDefaults.AllDates else object : SelectableDates {
@@ -191,7 +195,8 @@ fun DateDialog(date: LocalDate, onDismiss: () -> Unit, past: Boolean = true, onP
 fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chosen: String, onPick: (String) -> Unit,
                    onCreate: (String, String?) -> String?) {
     val groups = remember(categories, parents) { Categories.grouped(categories, parents) }
-    @Composable fun chip(c: String) = FilterChip(chosen == c, { onPick(c) }, { ChipText(c) },
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    @Composable fun chip(c: String) = FilterChip(chosen == c, { focus.clearFocus(); onPick(c) }, { ChipText(c) },
         leadingIcon = { Icon(categoryIcon(c), null, Modifier.size(16.dp)) })
     ChipFlow(Modifier.padding(top = 2.dp)) {
         for ((c, _) in groups) chip(c)
@@ -211,7 +216,7 @@ fun CategoryPicker(categories: List<String>, parents: Map<String, String>, chose
         InputField(newName, { newName = it.take(40) }, singleLine = true, label = { Text("New category") },
             modifier = Modifier.weight(1f).testTag("new category"))
         Spacer(Modifier.width(8.dp))
-        FilledTonalButton(onClick = { onCreate(newName.trim(), under)?.let { onPick(it); newName = "" } },
+        FilledTonalButton(onClick = { onCreate(newName.trim(), under)?.let { focus.clearFocus(); onPick(it); newName = "" } },
             enabled = newName.trim().length >= 2) { Text("Add") }
     }
     Box {

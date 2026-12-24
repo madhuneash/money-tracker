@@ -143,6 +143,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   there at its full value.
   **Mark old cards as used up** closes every card bought before a month you choose, and **Used up** closes one. Nothing is
   added to your spending. They move to the end of the list, where **Put back** undoes it.
+  **Did a friend pay you back?** lists money you received that is exactly what one or more cards cost. **Yes, paid back** takes
+  those cards off what you have left. When a friend sent more, for the card and something else, tap **Friend paid me** on the
+  card and choose the payment: only the card's price is taken from it. **Not paid back** undoes it.
   Grocery cards and shopping & electronics cards are listed apart, and **Edit card** moves one to the other.
   At the top, all cards are totalled against everything paid by gift card, whichever card it was.
   Under **Card not known (optional)**, **Link** says which card paid a gift card payment (the

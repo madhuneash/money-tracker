@@ -447,6 +447,12 @@ public final class App {
                 if (!(m.get("ids") instanceof List<?> ids)) throw new IllegalArgumentException("Choose some cards.");
                 store.setCardsUsed(ids, text(m, "until"));
             }
+            case "/api/giftcard/back" -> {
+                Map<?, ?> m = object(body);
+                if (!(m.get("cards") instanceof List<?> ids) || ids.isEmpty() || ids.size() > 50) throw new IllegalArgumentException("Choose some cards.");
+                for (Object id : ids) store.setCardBack(id instanceof String s ? s : "", text(m, "payment"));
+            }
+            case "/api/giftcard/notback" -> store.notCardBack(text(object(body), "payment"));
             case "/api/giftcard/link" -> {
                 Map<?, ?> m = object(body);
                 store.linkGiftPayment(text(m, "payment"), text(m, "card"));

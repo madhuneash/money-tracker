@@ -22,6 +22,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         const val AWAITING = "Awaiting statement" // a bill's payment until its statement is imported
         const val GIFT_ACCOUNT = GiftCards.ACCOUNT // paid with a gift card; linked to its card
         private const val GIFT_CARDS = "gift.cards" // the laptop's gift cards at the last sync (JSON)
+        private const val GIFT_NOT_BACK = "gift.notBack" // payments the laptop was told were not for a gift card (JSON)
         private const val GIFT_ACTIONS = "gift.actions" // changes made here, sent at the next sync (JSON)
         private const val SYNCED_IMPORT = "import.synced" // the last import the laptop has taken
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
@@ -1103,6 +1104,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         val giftNotes = mutableListOf<String>()
         reply.optJSONArray("giftCards")?.let { cards ->
             setSetting(GIFT_CARDS, cards.toString())
+            setSetting(GIFT_NOT_BACK, (reply.optJSONArray("giftNotBack") ?: org.json.JSONArray()).toString())
             val done = reply.optInt("giftActionsDone")
             setSetting(GIFT_ACTIONS, org.json.JSONArray(giftActionsJson().let { a -> (done until a.length()).map { a.get(it) } }).toString())
             reply.optJSONArray("giftFailed")?.let { f -> for (i in 0 until f.length()) giftNotes += f.getString(i) }
@@ -1151,7 +1153,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                         GiftUse(u.getString("id"), LocalDate.parse(u.getString("date")), u.optString("shop"), u.getLong("value"),
                             u.optLong("cost"), u.optBoolean("unlink"))
                     }, CardKind.entries.firstOrNull { it.key == c.optString("kind") },
-                    runCatching { LocalDate.parse(c.optString("closed")) }.getOrNull())
+                    runCatching { LocalDate.parse(c.optString("closed")) }.getOrNull(),
+                    c.optJSONObject("back")?.let { b -> GiftReturn(b.getString("id"), LocalDate.parse(b.getString("date")), b.optString("description"), b.getLong("pence")) })
             }.getOrNull()
         }
     }
@@ -1191,6 +1194,38 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         setSetting(GIFT_ACTIONS, org.json.JSONArray(left).toString())
         queue(*ids.map { GiftAction("used", card = it, label = until?.toString().orEmpty()) }.toTypedArray())
     }
+
+    /** Payments you said were not for a gift card, so they are not suggested again. */
+    fun notCardBacks(): Set<String> {
+        val a = runCatching { org.json.JSONArray(setting(GIFT_NOT_BACK) ?: "[]") }.getOrDefault(org.json.JSONArray())
+        val said = (0 until a.length()).map { a.getString(it) }.toMutableSet()
+        for (g in giftActions()) if (g.kind == "notback") said += g.payment
+        return said
+    }
+
+    /**
+     * Says a friend paid you back for these cards with one payment, or, when it is null, that nobody did. Only the
+     * cards' price is taken from it: the rest can cover other cards, or be for something else.
+     */
+    fun setCardsBack(ids: List<String>, paymentId: String?) = transaction {
+        val cards = giftCards()
+        val own = ids.map { id -> cards.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Unknown gift card.") }
+        val payment = paymentId?.let { id -> entries().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Unknown payment.") }
+        if (payment != null) {
+            if (own.any { it.uses.isNotEmpty() }) throw IllegalArgumentException("Something was bought with this card. Unlink that first.")
+            if (own.any { it.date.isAfter(payment.date) }) throw IllegalArgumentException("That was received before the card was bought.")
+            val free = GiftBack.received(entries(), cards.filter { it.id !in ids }).firstOrNull { it.id == payment.id }?.free ?: 0
+            if (own.sumOf { it.paid } > free) throw IllegalArgumentException("Only ${Money.format(free)} of that payment is left to match.")
+        }
+        // Your last word on each card is enough.
+        val left = giftActionsJson().let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+            .filterNot { it.optString("kind") == "back" && it.optString("card") in ids }
+        setSetting(GIFT_ACTIONS, org.json.JSONArray(left).toString())
+        queue(*ids.map { GiftAction("back", card = it, payment = payment?.id.orEmpty(), label = payment?.let { p -> "${p.date}|${p.pence}" }.orEmpty()) }.toTypedArray())
+    }
+
+    /** Says a payment was not for a gift card, so it is not suggested again. */
+    fun notCardBack(paymentId: String) = transaction { queue(GiftAction("notback", payment = paymentId)) }
 
     /** Moves a card to the grocery cards or the shopping ones. */
     fun setCardKind(id: String, kind: CardKind) = transaction {

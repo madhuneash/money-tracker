@@ -215,6 +215,12 @@ public class ApiTest {
         t.eq("Choose some cards.", web.error(), "which cards is needed");
         web.post("/api/giftcard/used", "{\"ids\":[\"" + perks + "\"],\"until\":\"\"}");
         t.eq(5000L, find(summary(web).get("giftCards"), "id", perks).get("left"), "put back");
+        web.post("/api/giftcard/back", "{\"cards\":[\"" + perks + "\"],\"payment\":\"nope\"}");
+        t.eq("Choose money you received.", web.error(), "paid back with what");
+        web.post("/api/giftcard/back", "{\"cards\":[\"" + perks + "\"],\"payment\":\"\"}");
+        t.eq(200, web.status, "nobody paid it back " + web.text);
+        web.post("/api/giftcard/notback", "{\"payment\":\"nope\"}");
+        t.eq("Unknown payment.", web.error(), "which payment is needed");
         web.post("/api/giftcard/mark", "{\"id\":\"" + perks + "\",\"gift\":false}");
         t.eq(200, web.status, "not a gift card " + web.text);
         t.eq(null, find(summary(web).get("giftCards"), "id", perks), "off the gift card list");

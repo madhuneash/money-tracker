@@ -160,7 +160,6 @@ fun AccountsScreen(
     }
     val accounts = (accountsFor(Money.country) + entries.map { it.account }).distinct()
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
-    val scope = rememberCoroutineScope()
     // What is being read, and what came of it, stays at the top wherever the import was started from.
     val news = busy || queue.isNotEmpty() || results.isNotEmpty() || bills.isNotEmpty()
     LaunchedEffect(news) { if (news) state.scrollToItem(0) }
@@ -184,15 +183,8 @@ fun AccountsScreen(
                 BillOutcomes(bills)
         } }
         item { PendingBills(pending, onOpenBill) }
-        // With nothing in yet, bringing something in is all there is to do here.
-        if (entries.isEmpty()) item { importCard() }
-        item {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                MicroHeader("Your accounts", Modifier.weight(1f))
-                // Past the notes above, this heading and each account.
-                if (entries.isNotEmpty()) TextLink("Add files", onClick = { scope.launch { state.animateScrollToItem(3 + accounts.size) } })
-            }
-        }
+        item { importCard() }
+        item { SectionHead("Your accounts") }
         items(accounts) { a ->
             val mine = entries.filter { it.account == a }
             val last = mine.filter { !it.typedIn }.maxOfOrNull { it.date }
@@ -249,7 +241,6 @@ fun AccountsScreen(
                 }
             }
         }
-        if (entries.isNotEmpty()) item { importCard() }
         if (layouts.isNotEmpty()) {
             item { SectionHead("Kinds of statement learned") }
             items(layouts, key = { "layout " + it.key }) { l ->
@@ -298,7 +289,7 @@ fun AccountsScreen(
                         start == null -> "Your credit limit is never counted as money. No payment is changed."
                         start.pence > 0 -> "Your imported payments already come to more than that. Check the amount, or import the missing statements."
                         else -> "So you owed ${Money.format(-start.pence)} before the first payment imported. If that looks wrong, check the amount."
-                    }, color = if (start != null && start.pence > 0) Palette.Amber else Palette.Muted,
+                    }, minLines = 3, color = if (start != null && start.pence > 0) Palette.Amber else Palette.Muted,
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                 }
             },

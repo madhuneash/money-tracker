@@ -26,7 +26,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
     var backingUp by remember { mutableStateOf(false) }
     var lastBackup by remember { mutableStateOf(session.main?.setting(LAST_BACKUP)) }
 
-    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(bottom = 96.dp)) {
 
         item { Heading("SECURITY") }
         item {
@@ -149,7 +149,8 @@ private fun PinChangeDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
                     InputField(value, { set(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
-                if (b.isNotEmpty() && a != b) Text("The PINs do not match.", color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+                // Always there, so the boxes do not move when it has something to say.
+                Text(if (b.isNotEmpty() && a != b) "The PINs do not match." else "", minLines = 1, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { TextButton(onClick = { onSave(a) }, enabled = ok) { Text("Save") } },

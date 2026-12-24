@@ -57,13 +57,13 @@ class FitsEveryScreenTest {
 
     private data class Shape(val name: String, val wide: Int, val high: Int, val text: Float = 1f)
 
-    @Test(timeout = 90_000) fun smallPhone() = fits(Shape("small", 320, 568))
-    @Test(timeout = 90_000) fun narrowPhone() = fits(Shape("narrow", 360, 800))
-    @Test(timeout = 90_000) fun largePhone() = fits(Shape("large", 430, 932))
-    @Test(timeout = 90_000) fun bigText() = fits(Shape("big-text", 360, 800, 1.3f))
-    @Test(timeout = 90_000) fun hugeTextOnASmallPhone() = fits(Shape("huge-text", 320, 640, 2f))
-    @Test(timeout = 90_000) fun sideways() = fits(Shape("sideways", 800, 360))
-    @Test(timeout = 90_000) fun tablet() = fits(Shape("tablet", 800, 1280))
+    @Test(timeout = 300_000) fun smallPhone() = fits(Shape("small", 320, 568))
+    @Test(timeout = 300_000) fun narrowPhone() = fits(Shape("narrow", 360, 800))
+    @Test(timeout = 300_000) fun largePhone() = fits(Shape("large", 430, 932))
+    @Test(timeout = 300_000) fun bigText() = fits(Shape("big-text", 360, 800, 1.3f))
+    @Test(timeout = 300_000) fun hugeTextOnASmallPhone() = fits(Shape("huge-text", 320, 640, 2f))
+    @Test(timeout = 300_000) fun sideways() = fits(Shape("sideways", 800, 360))
+    @Test(timeout = 300_000) fun tablet() = fits(Shape("tablet", 800, 1280))
 
     private fun shell(command: String) =
         ParcelFileDescriptor.AutoCloseInputStream(tools.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
@@ -145,7 +145,7 @@ class FitsEveryScreenTest {
             compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
             val repo = app.session.repo!!
             val m = LocalDate.now().withDayOfMonth(1)
-            repo.add("Monzo", Csv.parse("Date,Description,Amount\n$m,ACME LTD SALARY,12850.00\n$m,RENT LANDLORD SO,-1950.00\n$m,NETFLIX.COM,-10.99\n$m,COUNCIL TAX,-154.00\n$m,TO SAVINGS ACCOUNT,-10500.00"), "statement")
+            repo.add("Monzo", Csv.parse("Date,Description,Amount\n$m,ACME LTD SALARY,12850.00\n$m,RENT LANDLORD SO,-1950.00\n$m,NETFLIX.COM,-10.99\n$m,COUNCIL TAX,-154.00\n$m,TO SAVINGS ACCOUNT,-10500.00\n$m,A FRIEND WITH A RATHER LONG NAME,40.00"), "statement")
             repo.setCategory(repo.entries().first { it.description == "TO SAVINGS ACCOUNT" }.id, "Savings", similar = false)
             repo.add("HSBC Rewards credit card", Csv.parse("Date,Description,Amount\n$m,TESCO STORES,-1234.56\n$m,A SHOP WITH A VERY LONG NAME INDEED LTD,-19.99"), "statement")
             repo.setBudget("Groceries", 30000); repo.setBudget("Bills", 500000)
@@ -191,8 +191,17 @@ class FitsEveryScreenTest {
             back()
             compose.onAllNodesWithText("Edit card").onFirst().performClick(); see("What the card is worth"); at("edit gift card")
             back(); compose.waitUntil(5_000) { !has("What the card is worth") }
+            compose.onAllNodesWithText("Friend paid me").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("Who paid you back?"); Thread.sleep(400); at("who paid back")
+            back(); compose.waitUntil(5_000) { !has("Who paid you back?") }
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Yes, paid back")); compose.waitForIdle(); at("friend paid back")
+            compose.onAllNodesWithText("Yes, paid back").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Yes, paid back") }
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("1 used up or paid back"))
+            compose.onAllNodesWithText("1 used up or paid back").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Not paid back")); compose.waitForIdle(); at("paid back card")
+            compose.onAllNodesWithText("Not paid back").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Not paid back") }
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Used up")); compose.waitForIdle()
             compose.onAllNodesWithText("Used up").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitForIdle()
-            compose.onAllNodes(hasScrollAction()).onLast().swipeTo("1 used up"); compose.onAllNodesWithText("1 used up").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText("Put all back")) // the list is still open from the card paid back
             see("Put all back"); at("used up cards")
             compose.onAllNodesWithText("Put all back").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.waitUntil(5_000) { !has("Put all back") }

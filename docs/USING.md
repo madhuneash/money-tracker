@@ -297,6 +297,13 @@ beside **Cards bought before** and press **Mark as used up** (on the phone, **Ma
 your spending. Bills from before that day can still be put on them, and **Undo**, or **Not used up** on a card, puts it back.
 **Record as spent** is different: it adds what is left on the cards to your spending.
 
+**Passed on to a friend:** when money you received is exactly what a card cost you, or what two to five cards of one
+price did, it is listed under **Did a friend pay you back for these?** Press **Yes, paid back** or **No**. For a larger payment,
+say the card and a share of a meal out, open the card and choose it under **A friend paid me back with…** (on the phone,
+**Friend paid me**). Only the card's price is taken from the payment, so what is left of it can cover another card. A card
+paid back no longer counts as money left. Nothing is matched until you say so, and **Not paid back** undoes it. The
+payment itself stays as it is, so it still counts as money received that month.
+
 **Groceries and shopping apart:** cards are listed in two groups, each with what is left. A card belongs where the shop
 in its name does (Tesco, Waitrose: groceries; Amazon, one4all: shopping & electronics), else where it was used; a
 PerksAtWork card that says neither is for groceries, any other for shopping. **Save card** (**Edit card** on the phone)

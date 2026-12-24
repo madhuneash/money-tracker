@@ -54,6 +54,7 @@ public class ContractTest {
         for (int i = 0; i < Math.min(indiaWanted.size(), india.size()); i++)
             t.eq(indiaWanted.get(i), india.get(i), "India row " + (i + 1));
         trips(t);
+        giftBack(t);
         // A curled bill photo, as read: prices up to half a row above or below their names.
         List<String> bill = curledBill(Files.readAllLines(Path.of("test/fixtures/curled-bill.tsv")));
         List<String> wanted = Files.readAllLines(Path.of("test/fixtures/curled-bill-expected.txt"));
@@ -65,6 +66,21 @@ public class ContractTest {
         for (int i = 0; i < Math.min(expected.size(), actual.size()); i++)
             t.eq(expected.get(i), actual.get(i), "row " + (i + 1));
         System.exit(t.finish());
+    }
+
+    /** Which money received paid for a gift card. The phone's copy is GiftBackTest. */
+    static void giftBack(TestKit t) throws Exception {
+        for (String line : Files.readAllLines(Path.of("test/fixtures/gift-back.txt"))) {
+            if (line.startsWith("#")) continue;
+            String[] f = line.split("\\|", -1);
+            List<spend.money.GiftBack.Card> cards = java.util.Arrays.stream(f[1].split(",")).map(c -> c.split(" "))
+                    .map(c -> new spend.money.GiftBack.Card(c[0], java.time.LocalDate.parse(c[1]), Long.parseLong(c[2]))).toList();
+            List<spend.money.GiftBack.In> in = java.util.Arrays.stream(f[2].split(",")).map(c -> c.split(" "))
+                    .map(c -> new spend.money.GiftBack.In(c[0], java.time.LocalDate.parse(c[1]), Long.parseLong(c[2]))).toList();
+            t.eq(f[3], f[0].equals("likely")
+                    ? String.join(" ", spend.money.GiftBack.likely(cards, in).entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).toList())
+                    : String.join(" ", spend.money.GiftBack.options(cards.getFirst(), in).stream().map(spend.money.GiftBack.In::id).toList()), line);
+        }
     }
 
     /** Which payments are abroad and what they were for. The phone's copy is TripsTest. */

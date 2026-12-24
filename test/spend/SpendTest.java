@@ -2080,6 +2080,42 @@ public final class SpendTest {
         eq("[Amazon card 2026-09-02]", used.apply(synced), "on its card");
     }
 
+    static void paidBackCards() throws Exception {
+        // A friend paid you back for a card: only its price is taken from what they sent.
+        Store friends = new Store(Files.createTempDirectory("spend-back").resolve("spend.db"));
+        friends.add("Monzo", Csv.parse("Date,Description,Amount\n01/09/2026,VOUCHERSTORE,-80.00\n03/09/2026,VOUCHERSTORE,-80.00\n05/09/2026,VOUCHERSTORE,-80.00\n"
+                + "10/09/2026,MADEUP FRIEND,195.50\n12/09/2026,MADEUP COUSIN,80.00\n13/09/2026,MADEUP SHOP,-10.00\n", false));
+        java.util.function.IntFunction<Map<String, Object>> bought = day -> friends.giftCards().stream().filter(c -> c.get("date").equals("2026-09-0" + day)).findFirst().orElseThrow();
+        java.util.function.Function<String, String> sent = who -> (String) friends.linesForPhone().stream().filter(l -> l.get("description").equals(who)).findFirst().orElseThrow().get("id");
+        String first = (String) bought.apply(1).get("id"), second = (String) bought.apply(3).get("id"), last = (String) bought.apply(5).get("id");
+        java.util.function.Supplier<Map<?, ?>> offers = () -> (Map<?, ?>) friends.summary("2026-09").get("giftBack");
+        java.util.function.Supplier<Object> total = () -> friends.savings(java.time.LocalDate.parse("2026-09-30")).get("total");
+        eq(Map.of(last, sent.apply("MADEUP COUSIN")), offers.get().get("likely"), "the exact price, for the newest card");
+        eq(List.of(sent.apply("MADEUP COUSIN"), sent.apply("MADEUP FRIEND")), ((Map<?, ?>) offers.get().get("options")).get(first), "or a larger payment, by hand");
+        Object before1 = total.get();
+        friends.setCardBack(first, sent.apply("MADEUP FRIEND"));
+        eq("0 and MADEUP FRIEND", bought.apply(1).get("left") + " and " + ((Map<?, ?>) bought.apply(1).get("back")).get("description"), "nothing on it is yours");
+        eq(before1, total.get(), "what is left over is the same money");
+        friends.setCardBack(second, sent.apply("MADEUP FRIEND"));
+        String tooMuch = "";
+        try { friends.setCardBack(last, sent.apply("MADEUP FRIEND")); } catch (IllegalArgumentException e) { tooMuch = e.getMessage(); }
+        eq("Only £35.50 of that payment is left to match.", tooMuch, "two cards took their price");
+        try { friends.setCardBack(last, sent.apply("MADEUP SHOP")); } catch (IllegalArgumentException e) { tooMuch = e.getMessage(); }
+        eq("Choose money you received.", tooMuch, "not something you paid");
+        try { friends.useGiftCard(first, "2026-09-20", "Argos", 100, "Shopping"); tooMuch = "bought"; } catch (IllegalArgumentException e) { tooMuch = "no"; }
+        eq("no", tooMuch, "a card that is a friend's buys nothing");
+        friends.notCardBack(sent.apply("MADEUP COUSIN"));
+        eq(Map.of(), offers.get().get("likely"), "not suggested again");
+        eq(List.of(sent.apply("MADEUP COUSIN")), friends.notCardBacks(), "the phone is told");
+        // From the phone, which may know the payment by another id; its day and amount say which it is.
+        eq(List.of(), friends.applyGiftActions(List.of(Store.map("kind", "back", "card", last, "payment", "0".repeat(24), "label", "2026-09-12|8000"),
+                Store.map("kind", "back", "card", second, "payment", "", "label", ""))), "from the phone");
+        eq("MADEUP COUSIN and null", ((Map<?, ?>) bought.apply(5).get("back")).get("description") + " and " + bought.apply(3).get("back"), "one matched, one taken off");
+        eq(List.of(), friends.notCardBacks(), "saying yes takes back the no");
+        eq(8000L, bought.apply(3).get("paid"), "the card itself is unchanged");
+        eq(1, friends.applyGiftActions(List.of(Store.map("kind", "back", "card", second, "payment", "0".repeat(24), "label", "2026-09-12|7"))).size(), "an unknown payment");
+    }
+
     /** The gift card part of a bill may take several cards: this month's, then for more than one card's worth last month's. */
     private static void severalGiftCards() throws Exception {
         Path file = Files.createTempDirectory("spend-cards").resolve("spend.db");
@@ -2201,6 +2237,7 @@ public final class SpendTest {
         eq(List.of(), kinds.applyGiftActions(List.of(Store.map("kind", "used", "card", third, "label", ""), Store.map("kind", "used", "card", fifth, "label", "2026-11-30"))), "from the phone");
         eq(rest - 100 + " and 0", cardOn.apply(3).get("left") + " and " + cardOn.apply(5).get("left"), "one put back, one used up");
         eq(2, kinds.applyGiftActions(List.of(Store.map("kind", "used", "card", fifth, "label", "soon"), Store.map("kind", "used", "card", "nope", "label", ""))).size(), "neither is possible");
+        paidBackCards();
         // A database from before payments could take several cards.
         Path old = Files.createTempDirectory("spend-cards").resolve("spend.db");
         Store before = made.apply(old);

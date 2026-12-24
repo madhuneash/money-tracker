@@ -361,6 +361,11 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     }
     val refresh: suspend () -> Unit = { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) }; session.reload() }
 
+    // Going somewhere else ends any typing, such as in the search box, so the keyboard goes with it.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(tab, adding, settingsOpen) { focus.clearFocus(true) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { focus.clearFocus(true) }
+
     val short = isShort()
     val cramped = isCramped()
     if (settingsOpen) {

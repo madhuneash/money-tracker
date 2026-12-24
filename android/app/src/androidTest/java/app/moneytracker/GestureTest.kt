@@ -126,7 +126,7 @@ class GestureTest {
         rule.onNodeWithTag("accounts list").performScrollToNode(hasText("Monzo"))
         rule.onNodeWithText("Monzo").performClick()
         rule.waitUntil(3000) { count("30 payments") == 1 }
-        rule.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, height / 3f), 600) }
+        rule.onNodeWithTag("accounts list").performScrollToNode(hasText("Monzo")) // the opened card, from its top line
         // The month's list moves by itself, down to its last payment, and a tap opens one.
         fun last() = rule.onAllNodes(hasText("Shop number 30")).let { it.fetchSemanticsNodes().isNotEmpty() && it[0].isDisplayed() }
         repeat(15) { if (!last()) { rule.onNodeWithTag("account payments").performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, height / 3f), 300) }; rule.waitForIdle() } }

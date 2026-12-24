@@ -104,6 +104,9 @@ public final class Store {
         db.run("CREATE TABLE IF NOT EXISTS gift_kinds (transaction_id TEXT PRIMARY KEY, kind TEXT NOT NULL)");
         // Cards you said are used up, and the last day a bill can still have been paid with them.
         db.run("CREATE TABLE IF NOT EXISTS gift_closed (transaction_id TEXT PRIMARY KEY, until TEXT NOT NULL)");
+        // Cards passed on to a friend, and the payment they paid you back with, which may cover several cards.
+        // Without a card: a payment you said was not for one, so it is not suggested again.
+        db.run("CREATE TABLE IF NOT EXISTS gift_returns (card_id TEXT NOT NULL, transaction_id TEXT NOT NULL, PRIMARY KEY (card_id, transaction_id))");
         // Rules that were removed, so that a phone still holding one does not bring it back at the next sync.
         db.run("CREATE TABLE IF NOT EXISTS removed_rules (keyword TEXT PRIMARY KEY)");
 
@@ -865,6 +868,88 @@ public final class Store {
             db.run("INSERT INTO gift_closed (transaction_id, until) VALUES (?, ?)", id, LocalDate.parse(until).toString());
     }
 
+    /**
+     * Says a friend paid you back for a card with this payment, or, when it is empty, that nobody did. Only the card's
+     * price is taken from the payment: the rest of it can cover other cards, or be for something else.
+     */
+    public synchronized void setCardBack(String id, String payment) throws IOException {
+        change(() -> {
+            cardBack(id, payment);
+            return null;
+        });
+    }
+
+    private void cardBack(String id, String payment) {
+        Map<String, Object> card = card(id);
+        db.run("DELETE FROM gift_returns WHERE card_id = ?", id);
+        if (payment.isEmpty()) return;
+        if (!((List<?>) card.get("uses")).isEmpty())
+            throw new IllegalArgumentException("Something was bought with this card. Undo that first.");
+        long paid = (Long) card.get("paid");
+        Map<String, Object> in = received(true).stream().filter(p -> p.get("id").equals(payment)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Choose money you received."));
+        if (paid <= 0) throw new IllegalArgumentException("This card cost you nothing.");
+        if (((String) in.get("date")).compareTo((String) card.get("date")) < 0)
+            throw new IllegalArgumentException("That was received before the card was bought.");
+        if ((Long) in.get("free") < paid) throw new IllegalArgumentException("Only " + money((Long) in.get("free")) + " of that payment is left to match.");
+        db.run("DELETE FROM gift_returns WHERE card_id = '' AND transaction_id = ?", payment);
+        db.run("INSERT INTO gift_returns (card_id, transaction_id) VALUES (?, ?)", id, payment);
+    }
+
+    /** Says a payment was not for a gift card, so it is not suggested again. It can still be chosen on a card. */
+    public synchronized void notCardBack(String payment) throws IOException {
+        change(() -> {
+            if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", payment) == 0) throw new IllegalArgumentException("Unknown payment.");
+            db.run("INSERT OR IGNORE INTO gift_returns (card_id, transaction_id) VALUES ('', ?)", payment);
+            return null;
+        });
+    }
+
+    /** Payments you said were not for a gift card. */
+    public synchronized List<String> notCardBacks() {
+        return db.rows("SELECT transaction_id AS id FROM gift_returns WHERE card_id = ''").stream().map(r -> (String) r.get("id")).toList();
+    }
+
+    /** Money received that could be a friend's, with what is not matched to a card yet ("free"). [all]: also what you said was not for one. */
+    private List<Map<String, Object>> received(boolean all) {
+        Map<String, Long> taken = new HashMap<>();
+        for (var c : giftCards())
+            if (c.get("back") instanceof Map<?, ?> b) taken.merge((String) b.get("id"), (Long) c.get("paid"), Long::sum);
+        Set<String> not = all ? Set.of() : Set.copyOf(notCardBacks());
+        List<Map<String, Object>> in = new ArrayList<>();
+        for (var r : db.rows("SELECT id, date, description, pence FROM spend_lines WHERE pence > 0 AND kind IN ('income', 'spend') "
+                + "AND category NOT IN (?, ?, ?) AND lower(account) NOT LIKE '%credit card%' AND account NOT IN (?, ?) ORDER BY date, id",
+                GIFT_CARDS, SAVINGS, SENT_TO_INDIA, GIFT_ACCOUNT, POINTS_ACCOUNT)) {
+            long free = (Long) r.get("pence") - taken.getOrDefault((String) r.get("id"), 0L);
+            if (free <= 0 || not.contains((String) r.get("id"))) continue;
+            r.put("free", free);
+            in.add(r);
+        }
+        return in;
+    }
+
+    /**
+     * For the dashboard: "likely", card to payment, for you to confirm; "options", per card the payments to choose
+     * from, the closest amount first; and those payments.
+     */
+    private Map<String, Object> cardBacks() {
+        List<GiftBack.Card> open = giftCards().stream()
+                .filter(c -> c.get("back") == null && ((List<?>) c.get("uses")).isEmpty() && (Long) c.get("paid") > 0)
+                .map(c -> new GiftBack.Card((String) c.get("id"), LocalDate.parse((String) c.get("date")), (Long) c.get("paid"))).toList();
+        Set<String> not = Set.copyOf(notCardBacks()), wanted = new HashSet<>();
+        List<Map<String, Object>> received = received(true);
+        List<GiftBack.In> in = received.stream().map(r -> new GiftBack.In((String) r.get("id"), LocalDate.parse((String) r.get("date")), (Long) r.get("free"))).toList();
+        Map<String, String> likely = GiftBack.likely(open, in.stream().filter(p -> !not.contains(p.id())).toList());
+        Map<String, Object> options = new LinkedHashMap<>();
+        for (var c : open) {
+            List<String> ids = GiftBack.options(c, in).stream().limit(12).map(GiftBack.In::id).toList();
+            if (!ids.isEmpty()) options.put(c.id(), ids);
+            wanted.addAll(ids);
+        }
+        wanted.addAll(likely.values());
+        return map("likely", likely, "options", options, "payments", received.stream().filter(r -> wanted.contains((String) r.get("id"))).toList());
+    }
+
     /** What a card can still pay on [day]: one marked as used up only pays for what was bought by then. */
     public static long leftOn(Map<String, Object> card, String day) {
         String until = (String) card.get("closed");
@@ -878,6 +963,9 @@ public final class Store {
                 + "FROM spend_lines s LEFT JOIN gift_cards g ON g.transaction_id = s.id "
                 + "WHERE s.category = ? AND (s.pence < 0 OR s.account = ?) ORDER BY s.date DESC, s.id",
                 GIFT_CARDS, POINTS_ACCOUNT);
+        Map<Object, Map<String, Object>> backs = new HashMap<>();
+        for (var b : db.rows("SELECT r.card_id AS card, s.id, s.date, s.description, s.pence FROM gift_returns r "
+                + "JOIN spend_lines s ON s.id = r.transaction_id WHERE r.card_id <> ''")) backs.put(b.remove("card"), b);
         for (var card : cards) {
             long paid = (Long) card.get("paid");
             // PerksAtWork charges the full value (rewards come as points), so there is nothing to assume.
@@ -899,8 +987,11 @@ public final class Store {
             card.put("assumed", assumed);
             card.put("label", card.get("label") == null ? "" : card.get("label"));
             card.put("used", used);
-            card.put("rest", face - used); // not accounted for, though nothing is left on one marked as used up
-            card.put("left", "".equals(card.get("closed")) ? face - used : 0L);
+            // The payment a friend paid you back with, or null. The card is theirs then: nothing on it is yours to spend.
+            var back = backs.get(card.get("id"));
+            card.put("back", back);
+            card.put("rest", back != null ? 0L : face - used); // not accounted for, though nothing is left on one marked as used up
+            card.put("left", back == null && "".equals(card.get("closed")) ? face - used : 0L);
             card.put("saved", used - cost);
             card.put("uses", uses);
             card.put("group", cardGroup((String) card.get("kind"), (String) card.get("label"), perks, uses));
@@ -1464,6 +1555,16 @@ public final class Store {
                         if (!until.isEmpty() && !until.matches("\\d{4}-\\d\\d-\\d\\d")) throw new IllegalArgumentException("Unknown date.");
                         closeCard(card, until);
                     }
+                    // A friend paid you back for it with "payment", which this laptop may know by another id: "label" is its day and amount.
+                    case "back" -> {
+                        String label = a.get("label") instanceof String l ? l : "";
+                        if (!payment.isEmpty() && db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", payment) == 0 && label.matches("\\d{4}-\\d\\d-\\d\\d\\|\\d{1,11}")) {
+                            var same = db.rows("SELECT id FROM transactions WHERE date = ? AND pence = ?", label.substring(0, 10), Long.parseLong(label.substring(11)));
+                            if (same.size() == 1) payment = (String) same.getFirst().get("id");
+                        }
+                        setCardBack(card, payment);
+                    }
+                    case "notback" -> notCardBack(payment);
                     // What the card is worth, in pence.
                     case "value" -> setGiftCard(card, a.get("label") instanceof String l && l.matches("\\d{1,9}") ? Long.parseLong(l) : 0,
                             (String) card(card).get("label"));
@@ -2057,7 +2158,7 @@ public final class Store {
 
         String total = "SELECT -SUM(pence) FROM spend_lines WHERE kind = 'spend' AND month = ?";
         return map("month", month, "months", months, "overview", overview(), "savings", savings(LocalDate.now()), "savingsPot", savingsPot(),
-                "suspects", suspects(), "giftCards", giftCards(), "giftUnlinked", unlinkedGiftPayments(), "giftParts", giftParts(),
+                "suspects", suspects(), "giftCards", giftCards(), "giftBack", cardBacks(), "giftUnlinked", unlinkedGiftPayments(), "giftParts", giftParts(),
                 "orders", orders(), "orderedIn", orderedIn(month),
                 "pendingCards", extras.pending(), "unmatchedBills", purchases.unmatched(), "toConfirm", purchases.toConfirm(), "autoNamed", purchases.autoNamed(), "reminders", extras.reminders(LocalDate.now()),
                 "groceries", extras.groceries(month),
@@ -2451,7 +2552,7 @@ public final class Store {
      */
     public synchronized Map<String, Object> savings(LocalDate today) {
         List<Map<String, Object>> accounts = statementRange();
-        if (accounts.isEmpty()) return map("to", null, "income", 0L, "spent", 0L, "india", 0L, "onCards", 0L, "discount", 0L,
+        if (accounts.isEmpty()) return map("to", null, "income", 0L, "spent", 0L, "india", 0L, "onCards", 0L, "back", 0L, "discount", 0L,
                 "total", 0L, "behind", List.of(), "ahead", 0L);
         LocalDate newest = accounts.stream().map(a -> LocalDate.parse((String) a.get("last")))
                 .max(LocalDate::compareTo).orElse(today);
@@ -2463,8 +2564,11 @@ public final class Store {
         long income = db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND date <= ?", end);
         long spent = -db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'spend' AND date <= ?", end);
         long india = -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND date <= ?", SENT_TO_INDIA, end);
+        // Cards a friend had paid you back for by then: that part of the money received was yours to begin with.
+        java.util.function.Predicate<Map<String, Object>> returned = c -> c.get("back") instanceof Map<?, ?> b && ((String) b.get("date")).compareTo(end) <= 0;
+        long back = giftCards().stream().filter(returned).mapToLong(c -> (Long) c.get("paid")).sum();
         // Paid for cards bought by then, less the part of their price already counted as spending.
-        long onCards = giftCards().stream().filter(c -> ((String) c.get("date")).compareTo(end) <= 0)
+        long onCards = giftCards().stream().filter(c -> ((String) c.get("date")).compareTo(end) <= 0 && !returned.test(c))
                 .mapToLong(c -> (Long) c.get("paid") - ((Long) c.get("used") - (Long) c.get("saved"))).sum();
         // Those purchases count as spending at their full value; what the cards were discounted by was never paid.
         long discount = giftCards().stream().flatMap(c -> ((List<?>) c.get("uses")).stream()).map(u -> (Map<?, ?>) u)
@@ -2472,8 +2576,8 @@ public final class Store {
         // Income after the cut-off, shown so it is clear why the figure stops there.
         long ahead = db.number("SELECT SUM(pence) FROM spend_lines WHERE kind = 'income' AND date > ?", end);
         List<String> behind = inUse.stream().filter(a -> a.get("last").equals(end)).map(a -> (String) a.get("account")).toList();
-        return map("to", end, "income", income, "spent", spent, "india", india, "onCards", onCards, "discount", discount,
-                "total", income - spent - india - onCards + discount, "behind", behind, "ahead", ahead);
+        return map("to", end, "income", income, "spent", spent, "india", india, "onCards", onCards, "back", back, "discount", discount,
+                "total", income - spent - india - onCards - back + discount, "behind", behind, "ahead", ahead);
     }
 
     /**
