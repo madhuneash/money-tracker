@@ -282,13 +282,12 @@
     #findOpen span, #findOpen kbd { display:none; }
     #findOpen svg { display:block; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
     #toast { right:16px; left:16px; }
-    /* The name keeps its place and only the pages beside it scroll. */
-    .nav { overflow:hidden; }
+    /* The name has a line of its own; only the pages under it scroll. */
+    .nav { overflow:hidden; flex-wrap:wrap; }
     .brand { flex:none; }
-    .nav nav { flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
+    .nav nav { flex:1 0 100%; min-width:0; overflow-x:auto; scrollbar-width:none; }
     .nav nav .tab { flex:none; width:auto; }
   }
-  @media (max-width:600px) { .nav { flex-wrap:wrap; } .nav nav { flex:1 0 100%; } }
   .cards td > button:only-child { white-space:nowrap; }
   .cards td .row { gap:8px; }
   .cards select { max-width:260px; }
@@ -2319,6 +2318,13 @@ async function notGift(id, how) {
   } catch (e) { fail(e); }
 }
 
+/** The links again in place of the form that was open, and the keyboard back on them. */
+function closeLinks(box, t) {
+  const again = billLinks(t), had = box.contains(document.activeElement);
+  box.replaceWith(again);
+  if (had) again.querySelector('button').focus();
+}
+
 // Under a payment from a bill: correct its date, or say that its card was a gift card.
 function billLinks(t) {
   const box = el('div'), rest = money(t.gift ? -t.gift.rest : -t.pence);
@@ -2346,25 +2352,29 @@ function billLinks(t) {
       change('/api/date', { id: t.id, date: day.value });
     };
     line.append(day, save, cancel);
-    openInline(box, line, () => {
-      const again = billLinks(t), had = box.contains(document.activeElement);
-      box.replaceWith(again);
-      if (had) again.querySelector('button').focus();
-    });
+    openInline(box, line, () => closeLinks(box, t));
     cancel.onclick = () => inline?.close();
     day.focus();
   });
   if (t.pence < 0 && (t.account === 'Awaiting statement' || t.account === 'Cash' && t.listed))
-    link(t.gift ? 'The ' + rest + ' was a gift card too' : 'Paid by gift card', async () => {
-      try {
-        await post('/api/giftcard/paid', { id: t.id, how: 'gift' });
-        await load();
-        $('changed').textContent = '';
-        toast(rest + ' is now counted as paid by gift card.', false, () => notGift(t.id, t.account === 'Cash' ? 'cash' : 'card'));
-      } catch (e) { fail(e); }
+    link(t.gift ? 'The ' + rest + ' was a gift card too' : 'Paid by gift card', () => {
+      const line = el('div', undefined, 'row'), yes = el('button', 'Yes, gift card'), no = el('button', 'Cancel');
+      yes.onclick = async () => {
+        yes.disabled = true;
+        try {
+          await post('/api/giftcard/paid', { id: t.id, how: 'gift' });
+          await load();
+          $('changed').textContent = '';
+          toast(rest + ' is now counted as paid by gift card.', false, () => notGift(t.id, t.account === 'Cash' ? 'cash' : 'card'));
+        } catch (e) { yes.disabled = false; fail(e); }
+      };
+      no.onclick = () => inline?.close();
+      line.append(el('span', 'Was ' + rest + ' paid by gift card?' + (t.account === 'Cash' ? '' : ' It will stop waiting for a bank statement.')), yes, no);
+      openInline(box, line, () => closeLinks(box, t));
+      yes.focus();
     });
-  if (t.account === 'Gift card' && t.gift) link('The ' + rest + ' was not a gift card', () => change('/api/giftcard/paid', { id: t.id, how: 'card' },
-    rest + ' waits for your bank statement again.'));
+  // Stays on the row, so it can be put back long after the message has gone.
+  if (t.account === 'Gift card') link(t.gift ? 'The ' + rest + ' was not a gift card' : 'Not paid by gift card', () => notGift(t.id, 'card'));
   return box;
 }
 

@@ -101,6 +101,7 @@ public class WebTest {
         String row = "[...$('transactions').rows].find(r => r.innerText.includes('Gadgetshop'))";
         t.yes(page.eval(row + ".innerText").toString().contains("£50.00 awaiting its statement"), "part by gift card");
         page.eval("[..." + row + ".querySelectorAll('button')].find(b => b.textContent === 'The £50.00 was a gift card too').click()");
+        page.eval("[..." + row + ".querySelectorAll('button')].find(b => b.textContent === 'Yes, gift card').click()");
         page.waitFor("$('transactions').innerText.includes('£50.00 by another gift card')");
         t.yes(page.eval(row + ".innerText").toString().contains("£300.00"), "still one payment at its full value");
         page.eval("[..." + row + ".querySelectorAll('button')].find(b => b.textContent === 'Change date').click(); " + row + ".querySelector('input[type=date]').value = '2025-11-20'");
@@ -180,6 +181,21 @@ public class WebTest {
             tab(page, "transactions");
             String row = "[...$('transactions').rows].find(r => r.innerText.includes('Gadgetshop'))", press = row + ".querySelectorAll('button')].find(b => b.textContent === ";
             page.eval("[..." + press + "'Paid by gift card').click()");
+            t.yes(page.eval(row + ".innerText").toString().contains("Was £300.00 paid by gift card?"), "asks first");
+            Thread.sleep(300);
+            t.eq("Awaiting statement", page.eval("latest.transactions.find(x => x.description === 'Gadgetshop').account"), "nothing changed by the first click");
+            page.eval("[..." + press + "'Cancel').click()");
+            page.eval("[..." + press + "'Paid by gift card').click()");
+            key(page, "Escape");
+            t.eq(false, page.eval(row + ".innerText.includes('paid by gift card?')"), "Esc closes the question");
+            t.eq(0, store.summary("2026-12").get("transactions") instanceof List<?> l ? (int) l.stream().filter(x -> "Gadgetshop".equals(((Map<?, ?>) x).get("description")) && "Gift card".equals(((Map<?, ?>) x).get("account"))).count() : -1, "still not a gift card");
+            page.eval("[..." + press + "'Paid by gift card').click()");
+            page.eval("[..." + press + "'Yes, gift card').click()");
+            page.waitFor(row + ".innerText.includes('Not paid by gift card')");
+            page.eval("hideToast(); [..." + press + "'Not paid by gift card').click()");
+            page.waitFor(row + ".innerText.includes('Awaiting statement') && $('toast').textContent === 'Put back.'");
+            page.eval("[..." + press + "'Paid by gift card').click()");
+            page.eval("[..." + press + "'Yes, gift card').click()");
             page.waitFor(row + ".innerText.includes('Gift card') && $('toast').textContent.includes('now counted as paid by gift card')");
             page.eval("document.querySelector('#toast button').click()");
             page.waitFor(row + ".innerText.includes('Awaiting statement') && $('toast').textContent === 'Put back.'");
@@ -227,12 +243,13 @@ public class WebTest {
 
             // ---- every page at a laptop's, a tablet's and a phone's size
             String pictures = System.getProperty("layout.pictures");
-            for (int[] size : new int[][] {{1280, 800}, {720, 900}, {375, 812}}) {
+            for (int[] size : new int[][] {{1280, 800}, {720, 800}, {375, 812}}) {
                 page.call("Emulation.setDeviceMetricsOverride", Map.of("width", size[0], "height", size[1], "deviceScaleFactor", 1, "mobile", size[0] < 600));
                 page.go(base);
                 page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
                 t.eq(true, page.eval("(() => { const b = document.querySelector('.brand'), r = b.getBoundingClientRect(); return b.scrollWidth <= b.clientWidth && r.left >= 0 && r.right <= innerWidth; })()"),
                         "the name is whole at " + size[0]);
+                t.eq(true, page.eval("$('tabs').getBoundingClientRect().top >= document.querySelector('.brand').getBoundingClientRect().bottom"), "no page names beside it at " + size[0]);
                 t.eq(true, page.eval("(() => { const r = $('findOpen').getBoundingClientRect(); return r.width >= 36 && r.right <= innerWidth && $('findOpen').getAttribute('aria-label') === 'Search or jump to'; })()"),
                         "search can be reached at " + size[0]);
                 for (String tab : TABS) {
