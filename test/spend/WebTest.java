@@ -54,6 +54,7 @@ public class WebTest {
             run(t, page, base);
             orderDates(t, page, base, store);
             correctedBill(t, page, base, store);
+            everySize(t, page, dir);
         } catch (Exception e) {
             e.printStackTrace();
             t.eq("no exception", e.toString(), "suite ran to the end");
@@ -125,6 +126,153 @@ public class WebTest {
         page.eval("[...$('toast').querySelectorAll('button')].find(b => b.textContent === 'Undo').click()");
         page.waitFor("!$('giftCards').textContent.includes('1 used up')");
         t.eq(10000L, store.giftCards().get(1).get("left"), "put back");
+    }
+
+    /** A fuller invented household: empty forms, messages, Undo, Esc and the groceries checks, then every page at three sizes. */
+    static void everySize(TestKit t, Cdp page, Path dir) throws Exception {
+        Store store = new Store(dir.resolve("sizes.db"));
+        Screenshots.fill(store);
+        store.saveBill(new java.util.HashMap<>(Store.map("shop", "Gadgetshop", "date", "2026-12-03", "total", 30000L, "tender", "", "gift", 0L, "items",
+                List.of(Store.map("name", "Monitor", "quantity", 1, "pence", 30000L)))));
+        store.saveBill(new java.util.HashMap<>(Store.map("shop", "Kettle and Lamp Warehouse", "date", "2026-12-04", "total", 4500L, "tender", "gift", "gift", 0L, "items",
+                List.of(Store.map("name", "Kettle", "quantity", 1, "pence", 4500L)))));
+        store.addItems(spend.bills.Receipts.simple("date,store,item,quantity,total\n05/12/2026,Bookbarn,Atlas,1,12.00\n05/12/2026,Lidl,Oat milk,2,3.10\n"));
+        var server = App.start(store, 0);
+        String base = "http://localhost:" + server.getAddress().getPort() + "/";
+        try {
+            page.go(base);
+            page.waitFor("latest && latest.month === '2026-12' && $('transactions').innerText !== undefined && $('trips').children.length > 0");
+
+            // ---- a message goes with its page, and can be closed
+            tab(page, "import");
+            for (String[] b : new String[][] {{"importReceipt", "Choose a receipt file first.", "receiptStatus"}, {"import", "Choose a CSV file first.", "status"},
+                    {"importStatements", "Choose one or more PDFs first.", "statementResults"}}) {
+                page.eval("$('" + b[0] + "').click()");
+                t.eq(b[1], page.eval("$('toast').textContent"), "says so: " + b[0]);
+                t.eq(b[1], page.eval("$('" + b[2] + "').textContent"), "and beside the button: " + b[0]);
+            }
+            t.yes((Boolean) page.eval("$('toast').classList.contains('show')"), "message shown");
+            page.eval("location.hash = '#/overview'");
+            page.waitFor("!$('toast').classList.contains('show') && getComputedStyle($('toast')).visibility === 'hidden'");
+            tab(page, "import");
+            page.eval("$('import').click()");
+            tab(page, "spending");
+            t.eq(false, page.eval("$('toast').classList.contains('show')"), "gone after clicking another page");
+            page.eval("$('budgetAmount').value = ''; $('budget').click(); document.querySelector('#toast .close').click()");
+            t.eq(false, page.eval("$('toast').classList.contains('show')"), "closed by its button");
+
+            // ---- empty forms say what they need
+            for (String[] f : new String[][] {{"trips", "tripForm", "tripStatus", "Enter a name for the trip.", "tripName"},
+                    {"goals", "balanceForm", "balanceStatus", "Enter a name for the balance.", "balanceName"},
+                    {"goals", "goalForm", "goalStatus", "Enter a name for the goal.", "goalName"},
+                    {"insights", "ask", "answer", "Type a question first.", "question"}}) {
+                tab(page, f[0]);
+                page.eval("$('" + f[1] + "').querySelector('button:not([type=button])').click()");
+                t.eq(f[3], page.eval("$('" + f[2] + "').textContent"), "empty form explained: " + f[1]);
+                t.eq(f[4], page.eval("document.activeElement.id"), "and taken to the field: " + f[1]);
+            }
+            tab(page, "goals");
+            page.eval("$('goalName').value = 'Boat'; $('goalForm').dispatchEvent(new Event('input')); $('goalForm').requestSubmit()");
+            t.eq("Enter the target amount.", page.eval("$('goalStatus').textContent"), "then the next thing missing");
+            t.eq(2, store.summary("2026-12").get("goals") instanceof List<?> g ? g.size() : -1, "nothing saved");
+
+            // ---- Paid by gift card can be undone where it was done
+            tab(page, "transactions");
+            String row = "[...$('transactions').rows].find(r => r.innerText.includes('Gadgetshop'))", press = row + ".querySelectorAll('button')].find(b => b.textContent === ";
+            page.eval("[..." + press + "'Paid by gift card').click()");
+            page.waitFor(row + ".innerText.includes('Gift card') && $('toast').textContent.includes('now counted as paid by gift card')");
+            page.eval("document.querySelector('#toast button').click()");
+            page.waitFor(row + ".innerText.includes('Awaiting statement') && $('toast').textContent === 'Put back.'");
+
+            // ---- Change date closes with Esc, and with a click elsewhere
+            String open = "[..." + press + "'Change date').click()", shown = "!!" + row + ".querySelector('input[type=date]')";
+            page.eval(open);
+            t.eq(true, page.eval(shown), "date box open");
+            key(page, "Escape");
+            t.eq(false, page.eval(shown), "Esc closes it");
+            t.eq("Change date", page.eval("document.activeElement.textContent"), "back on its link");
+            page.eval(open);
+            page.eval(row + ".querySelector('input[type=date]').click()");
+            t.eq(true, page.eval(shown), "a click inside keeps it");
+            page.eval("$('pageTitle').click()");
+            t.eq(false, page.eval(shown), "a click elsewhere closes it");
+            for (String[] d : new String[][] {{"bell", "$('drawer').classList.contains('open')"}, {"gear", "$('settings').open"}, {"findOpen", "$('finder').open"}}) {
+                page.eval("$('" + d[0] + "').click()");
+                t.eq(true, page.eval(d[1]), d[0] + " opens");
+                key(page, "Escape");
+                t.eq(false, page.eval(d[1]), "Esc closes " + d[0]);
+            }
+
+            // ---- groceries: other shops apart, and a misread bill easy to put right
+            tab(page, "groceries");
+            t.yes(page.eval("$('items').innerText").toString().contains("Oat milk"), "a grocer's receipt file");
+            t.yes(!page.eval("$('items').textContent").toString().matches("(?s).*(Atlas|Monitor|Kettle).*"), "no other shops among groceries");
+            t.eq("From other shops, not groceries (3)", page.eval("$('otherItemsTitle').textContent"), "they are listed apart");
+            String tesco = "$('groceries').rows[0]", in = "[..." + tesco + ".querySelectorAll('button')].find(b => b.textContent === ";
+            page.eval("(() => { const g = latest.groceries[0]; g.items[0].pence += 1250; g.items[1].pence = 0; g.items[2].name = '~| 0£ 4'; renderExtras(latest); })()");
+            String check = page.eval(tesco + ".innerText").toString();
+            t.yes(check.contains("Items come to £7.30 more than the payment") && check.contains("1 item has no price") && check.contains("1 name looks misread"), "a misread bill stands out: " + check);
+            page.eval(in + "'Review items').click()");
+            t.eq(2L, page.eval(tesco + ".querySelectorAll('.line.flag').length"), "the doubtful lines are marked");
+            t.yes(page.eval(tesco + ".innerText").toString().contains("£7.30 too much"), "with a running total");
+            page.eval(tesco + ".querySelector('[aria-label=\"Remove item\"]').click()");
+            t.yes(!page.eval(tesco + ".innerText").toString().contains("too much"), "which follows the lines");
+            page.eval(in + "'Cancel').click()");
+            t.eq(0L, page.eval(tesco + ".querySelectorAll('.line').length"), "Cancel closes the editor");
+            page.eval("window.confirm = () => false; " + in + "'Edit items').click(); " + in + "'Do not remember').click()");
+            Thread.sleep(300);
+            t.eq(4, ((List<?>) ((Map<?, ?>) ((List<?>) store.summary("2026-12").get("groceries")).get(0)).get("items")).size(), "asks before removing items");
+            page.eval("window.confirm = () => true; " + in + "'Do not remember').click()");
+            page.waitFor("$('groceries').rows[0].innerText.includes('items unknown')");
+
+            // ---- every page at a laptop's, a tablet's and a phone's size
+            String pictures = System.getProperty("layout.pictures");
+            for (int[] size : new int[][] {{1280, 800}, {720, 900}, {375, 812}}) {
+                page.call("Emulation.setDeviceMetricsOverride", Map.of("width", size[0], "height", size[1], "deviceScaleFactor", 1, "mobile", size[0] < 600));
+                page.go(base);
+                page.waitFor("document.querySelectorAll('#kpis > *').length > 0");
+                t.eq(true, page.eval("(() => { const b = document.querySelector('.brand'), r = b.getBoundingClientRect(); return b.scrollWidth <= b.clientWidth && r.left >= 0 && r.right <= innerWidth; })()"),
+                        "the name is whole at " + size[0]);
+                t.eq(true, page.eval("(() => { const r = $('findOpen').getBoundingClientRect(); return r.width >= 36 && r.right <= innerWidth && $('findOpen').getAttribute('aria-label') === 'Search or jump to'; })()"),
+                        "search can be reached at " + size[0]);
+                for (String tab : TABS) {
+                    tab(page, tab);
+                    String at = " on " + tab + " at " + size[0];
+                    if (tab.equals("overview")) page.eval("document.querySelector('#overview').closest('details').open = true");
+                    t.eq("", page.eval("""
+                            [...document.querySelectorAll('.panel:not([hidden]) *, .topbar *')].filter(e => {
+                              if (e.closest('.scroll, details:not([open]), .bars, svg')) return false;
+                              const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); })
+                              .slice(0, 3).map(e => e.tagName + '#' + e.id + '.' + e.className).join(', ')"""), "nothing runs off" + at);
+                    t.eq(true, page.eval("document.documentElement.scrollWidth <= innerWidth"), "the page does not scroll sideways" + at);
+                    t.eq(true, page.eval("(() => { const s = $('tabs').getBoundingClientRect(), r = document.querySelector('.tab[aria-selected=true]').getBoundingClientRect(); return r.left >= s.left - 1 && r.right <= s.right + 1; })()"),
+                            "the chosen page's tab is in view" + at);
+                    if (tab.equals("gifts"))
+                        t.eq("", page.eval("[...document.querySelectorAll('#giftUnlinked button')].filter(b => b.offsetHeight > 44).map(b => b.textContent).join(', ')"), "buttons on one line" + at);
+                    if (tab.equals("gifts"))
+                        t.eq(1L, page.eval("new Set([...document.querySelectorAll('#giftUnlinked .row button')].map(b => b.offsetTop)).size"), "side by side" + at);
+                    if (pictures != null) {
+                        if (tab.equals("overview")) page.eval("$('overview').scrollIntoView({ block: 'center' })");
+                        if (tab.equals("gifts")) page.eval("$('giftUnlinkedBox').scrollIntoView({ block: 'center' })");
+                        Files.write(Path.of(pictures, size[0] + "-" + tab + ".png"), java.util.Base64.getDecoder().decode((String) page.call("Page.captureScreenshot", Map.of("format", "png")).get("data")));
+                        page.eval("scrollTo(0, 0)");
+                    }
+                }
+            }
+            page.call("Emulation.clearDeviceMetricsOverride", Map.of());
+            t.eq(List.of(), page.errors, "no browser errors at any size");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void tab(Cdp page, String name) throws Exception {
+        page.eval("document.querySelector('.tab[data-tab=\"" + name + "\"]').click()");
+    }
+
+    private static void key(Cdp page, String key) throws Exception {
+        for (String type : List.of("keyDown", "keyUp"))
+            page.call("Input.dispatchKeyEvent", Map.of("type", type, "key", key, "code", key, "windowsVirtualKeyCode", 27));
     }
 
     static final List<String> TABS = List.of("overview", "spending", "transactions", "groceries", "gifts", "trips", "goals",

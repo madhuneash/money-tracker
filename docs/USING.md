@@ -256,6 +256,8 @@ text**.
 ### Grocery items from memory
 
 Under **Grocery payments** you can type items from memory (price optional), or choose **Do not remember**.
+A payment whose items look misread (they come to more than was paid, have no price, or have a garbled name) says
+so: click **Review items** to correct or remove them. Items from other shops are listed apart from groceries.
 
 ### Food types
 

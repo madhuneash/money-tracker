@@ -254,15 +254,56 @@
   #toast { left:auto; right:24px; transform:translateY(20px); border-radius:16px; background:var(--accent); color:var(--on-accent); font-weight:600; }
   #toast.show { transform:none; }
   #toast.error { background:var(--red-solid); color:#fff; }
+  #toast:not(.show) { visibility:hidden; transition:opacity .2s, transform .2s, visibility .2s; }
+  #toast .close { padding:3px 6px; border-color:transparent; }
+  #toast .close::before { content:"✕"; } /* drawn here, so it is not read out with the message */
   #toast button { margin-left:14px; padding:3px 12px; background:none; border-color:currentColor; color:inherit; font-weight:700; }
 
   /* While the figures load, their places shimmer. */
   .kpis:empty::before { content:""; flex:1; height:104px; border-radius:16px;
     background:linear-gradient(100deg,var(--surface) 30%,var(--surface-2) 50%,var(--surface) 70%) 0 0/200% 100%; animation:shimmer 1.3s linear infinite; }
   @keyframes shimmer { to { background-position:-200% 0; } }
+  #findOpen svg { display:none; }
+  /* Tables wider than the page scroll by themselves, with a shadow on the side that has more. */
+  .wide { overflow-x:auto; padding-bottom:8px; border-radius:8px; }
+  .scroll { scrollbar-width:thin;
+    background:linear-gradient(90deg,var(--surface) 40%,transparent) 0 0/40px 100% no-repeat local,
+      linear-gradient(270deg,var(--surface) 40%,transparent) 100% 0/40px 100% no-repeat local,
+      linear-gradient(90deg,var(--block),transparent) 0 0/12px 100% no-repeat scroll,
+      linear-gradient(270deg,var(--block),transparent) 100% 0/12px 100% no-repeat scroll; }
+  .wide th, .wide td { white-space:nowrap; padding:9px 12px 9px 4px; }
+  .wide td > button:only-child { white-space:nowrap; }
+  .warn { color:var(--amber); font-weight:600; }
+  .check { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; margin-top:4px; }
+  .line.flag input { border-color:var(--amber); }
+  [aria-invalid="true"] { border-color:var(--red); }
   @media (max-width:900px) {
-    #findOpen { display:none; }
+    #findOpen { position:relative; width:38px; height:38px; padding:0; display:grid; place-items:center; border-radius:50%; background:none; color:inherit; }
+    #findOpen span, #findOpen kbd { display:none; }
+    #findOpen svg { display:block; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
     #toast { right:16px; left:16px; }
+    /* The name keeps its place and only the pages beside it scroll. */
+    .nav { overflow:hidden; }
+    .brand { flex:none; }
+    .nav nav { flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
+    .nav nav .tab { flex:none; width:auto; }
+  }
+  @media (max-width:600px) { .nav { flex-wrap:wrap; } .nav nav { flex:1 0 100%; } }
+  .cards td > button:only-child { white-space:nowrap; }
+  .cards td .row { gap:8px; }
+  .cards select { max-width:260px; }
+  /* Rows with several buttons become small cards while there is no room for a line of them. */
+  @media (max-width:1400px) {
+    .cards, .cards tbody { display:block; }
+    .cards tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
+    .cards tr:last-child { border-bottom:0; }
+    .cards td { padding:0; border:0; }
+    .cards td:nth-child(1) { grid-area:2 / 1; color:var(--muted); font-size:12px; }
+    .cards td:nth-child(2) { grid-area:1 / 1; font-weight:600; }
+    .cards td:nth-child(3) { grid-area:1 / 2; }
+    .cards td:nth-child(n+4) { grid-column:1 / -1; }
+    .cards td[colspan] { grid-area:auto / 1 / auto / -1; color:inherit; font-size:inherit; }
+    .cards select { width:100%; max-width:none; }
   }
   /* On a phone-sized window each payment takes two lines, so its amount is never cut off. */
   @media (max-width:600px) {
@@ -307,7 +348,7 @@
           <select id="month" aria-label="Month"></select>
           <button id="nextMonth" class="icon-btn" aria-label="Next month">›</button>
         </div>
-        <button id="findOpen" title="Go anywhere">Search or jump to <kbd>Ctrl K</kbd></button>
+        <button id="findOpen" title="Search or jump to (Ctrl K)" aria-label="Search or jump to"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Search or jump to</span> <kbd>Ctrl K</kbd></button>
         <button id="theme" class="round" aria-label="Switch light or dark theme" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
         <button id="eye" class="round" aria-label="Hide amounts" title="Hide amounts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path id="eyeSlash" d="M4 4l16 16"/></svg></button>
         <button id="bell" class="round" aria-label="Notifications" title="Notifications" aria-expanded="false" aria-controls="drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="count" id="bellCount" hidden></span></button>
@@ -330,7 +371,7 @@
           <p class="hint">Click a bar to see that month. Transfers between your accounts are left out.</p>
           <details><summary>Month-by-month table</summary>
             <p class="hint">A dash means nothing is imported for that account that month.</p>
-            <div class="scroll"><table id="overview"></table></div>
+            <div class="scroll wide" tabindex="0" role="region" aria-label="Month-by-month table"><table id="overview"></table></div>
           </details>
         </section>
 
@@ -479,7 +520,8 @@
           <details id="alikeSection" hidden style="margin-top:12px"><summary>Names that look like the same product</summary><table id="alike"></table></details>
         </section>
 
-        <section><h2>Receipt items this month</h2><p class="hint">From imported receipt files. Not added to bank spending.</p><table id="items"></table></section>
+        <section><h2>Grocery receipt items this month</h2><p class="hint">From your bills and receipt files. Not added to bank spending.</p><table id="items"></table>
+          <details id="otherItemsBox" hidden style="margin-top:12px"><summary id="otherItemsTitle"></summary><table id="otherItems"></table></details></section>
       </div>
 
       <!-- ============ Gift cards ============ -->
@@ -499,7 +541,7 @@
           <h2>Card not known (optional)</h2>
           <p class="hint">These bills are already in the totals above. Choose the card each was paid with if
             you want to, and it comes off that card's balance.</p>
-          <table id="giftUnlinked"></table>
+          <table id="giftUnlinked" class="cards"></table>
         </section>
         <section>
           <div class="card-head"><h2>Your cards</h2>
@@ -515,7 +557,7 @@
           <div id="giftCards"></div>
         </section>
         <div class="grid two">
-          <section><h2>Purchases by store</h2><div class="scroll"><table id="giftStores"></table></div></section>
+          <section><h2>Purchases by store</h2><div class="scroll wide" tabindex="0" role="region" aria-label="Purchases by store"><table id="giftStores"></table></div></section>
           <section><h2>Waiting for the next statement</h2><table id="pending"></table></section>
         </div>
       </div>
@@ -525,7 +567,7 @@
         <div id="trips"></div>
         <section>
           <h2 id="tripFormTitle">Add a trip</h2>
-          <form id="tripForm">
+          <form id="tripForm" novalidate>
             <div class="row">
               <input id="tripName" maxlength="40" required placeholder="e.g. Goa 2027" aria-label="Trip name">
               <label>from <input id="tripFirst" type="date" required></label>
@@ -550,7 +592,7 @@
             <div class="tiles" id="worth"></div>
             <table id="balances" style="margin-top:12px"></table>
             <h3>Add or update a balance</h3>
-            <form id="balanceForm" class="row">
+            <form id="balanceForm" class="row" novalidate>
               <input id="balanceName" maxlength="40" required placeholder="e.g. Savings account" aria-label="Balance name">
               <select id="balanceKind" aria-label="Asset or debt"><option value="asset">Asset</option><option value="liability">Debt</option></select>
               <input id="balanceAmount" type="number" min="0" step="0.01" required placeholder="£ now" aria-label="Current amount" style="width:120px">
@@ -563,7 +605,7 @@
             <h2>Savings goals</h2>
             <div id="savings"></div>
             <h3>Add or update a goal</h3>
-            <form id="goalForm" class="row">
+            <form id="goalForm" class="row" novalidate>
               <input id="goalName" maxlength="40" required placeholder="e.g. Emergency fund" aria-label="Goal name">
               <input id="goalTarget" type="number" min="0.01" step="0.01" required placeholder="£ target" aria-label="Target amount" style="width:110px">
               <input id="goalSaved" type="number" min="0" step="0.01" required placeholder="£ saved" aria-label="Saved so far" style="width:110px">
@@ -580,7 +622,7 @@
           <div class="scroll"><table id="pot"></table></div>
           <details id="potMore" style="margin-top:12px"><summary>Already had savings before your first statement? (optional)</summary>
             <p class="hint" id="potStart"></p>
-            <form id="potForm" class="row">
+            <form id="potForm" class="row" novalidate>
               <input id="potAmount" type="number" min="0.01" step="0.01" required placeholder="£ already saved" aria-label="Savings you already had" style="width:160px">
               <button>Save</button>
               <button type="button" id="potRemove" hidden>Remove</button>
@@ -836,17 +878,25 @@ function showCountry() {
 const post = (url, body) => call(url, { method: 'POST', body: JSON.stringify(body) });
 // Messages appear at the bottom of the screen, wherever you are on the page.
 let toastTimer;
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('toast').classList.remove('show');
+}
 function toast(text, error = false, undo = null) {
   const t = $('toast');
   t.textContent = text;
   if (undo) {
     const button = el('button', 'Undo');
-    button.onclick = () => { clearTimeout(toastTimer); t.className = ''; undo(); };
+    button.onclick = () => { hideToast(); undo(); };
     t.append(button);
   }
+  const close = el('button', undefined, 'close');
+  close.setAttribute('aria-label', 'Close message');
+  close.onclick = hideToast;
+  t.append(close);
   t.className = 'show' + (error ? ' error' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.className = error ? 'error' : '', error || undo ? 7000 : 3500);
+  toastTimer = setTimeout(hideToast, error || undo ? 7000 : 3500);
 }
 const fail = e => toast(e.message || 'Something went wrong.', true);
 
@@ -858,8 +908,11 @@ const TITLES = { overview: 'Overview', spending: 'Spending', transactions: 'Tran
   gifts: 'Gift cards', trips: 'Trips', goals: 'Goals & net worth', insights: 'Insights', import: 'Import' };
 function showTab(name) {
   if (!TITLES[name]) name = 'overview';
+  if (document.querySelector('.panel:not([hidden])')?.dataset.panel !== name) hideToast(); // it was about the page being left
   document.querySelectorAll('.panel').forEach(p => p.hidden = p.dataset.panel !== name);
   document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
+  const tab = document.querySelector('.tab[data-tab="' + name + '"]'), strip = $('tabs');
+  strip.scrollLeft = tab.offsetLeft - strip.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2; // the chosen page in view
   $('pageTitle').textContent = TITLES[name];
   if (location.hash !== '#/' + name) history.replaceState(null, '', '#/' + name);
   remember('tab', name);
@@ -1162,8 +1215,22 @@ function renderWorth(d) {
 }
 
 const pence = id => Math.round(Number($(id).value) * 100);
-async function save(event, url, body, status) {
+/** Says what is missing or wrong in a form, beside it, and goes to that field. */
+function complete(form, status, needs) {
+  for (const input of form.querySelectorAll('input')) {
+    if (input.validity.valid && !(input.required && !input.value.trim())) continue;
+    $(status).textContent = needs[input.id] || 'Check the amount for ' + (input.getAttribute('aria-label') || 'this field').toLowerCase() + '.';
+    if (input.closest('details')) input.closest('details').open = true;
+    input.setAttribute('aria-invalid', 'true');
+    form.addEventListener('input', () => { input.removeAttribute('aria-invalid'); $(status).textContent = ''; }, { once: true });
+    input.focus();
+    return false;
+  }
+  return true;
+}
+async function save(event, url, body, status, needs) {
   event.preventDefault();
+  if (!complete(event.target, status, needs)) return;
   try {
     await post(url, body);
     event.target.reset();
@@ -1172,8 +1239,9 @@ async function save(event, url, body, status) {
   } catch (e) { $(status).textContent = e.message; }
 }
 $('balanceForm').onsubmit = e => save(e, '/api/balance',
-  { name: $('balanceName').value, kind: $('balanceKind').value, pence: pence('balanceAmount') }, 'balanceStatus');
-$('potForm').onsubmit = e => save(e, '/api/savings/start', { pence: pence('potAmount') }, 'potStatus');
+  { name: $('balanceName').value, kind: $('balanceKind').value, pence: pence('balanceAmount') }, 'balanceStatus',
+  { balanceName: 'Enter a name for the balance.', balanceAmount: 'Enter the amount now, such as 1250.00.' });
+$('potForm').onsubmit = e => save(e, '/api/savings/start', { pence: pence('potAmount') }, 'potStatus', { potAmount: 'Enter the amount you had already saved.' });
 $('potRemove').onclick = async () => {
   try { await post('/api/savings/start', { pence: 0 }); $('potStatus').textContent = ''; await load(); }
   catch (e) { $('potStatus').textContent = e.message; }
@@ -1309,6 +1377,8 @@ function editTrip(t) {
 $('tripCancel').onclick = () => editTrip(null);
 $('tripForm').onsubmit = async e => {
   e.preventDefault();
+  if (!complete($('tripForm'), 'tripStatus', { tripName: 'Enter a name for the trip.', tripFirst: 'Choose the first day.', tripLast: 'Choose the last day.',
+    tripBudget: 'Enter the budget as an amount, or leave it empty.' })) return;
   const limits = trips.kinds.filter(k => pence('limit-' + k.key) > 0).map(k => k.key + ':' + pence('limit-' + k.key)).join(',');
   try {
     await post('/api/trip', { id: editing, name: $('tripName').value, first: $('tripFirst').value, last: $('tripLast').value, budget: pence('tripBudget'), limits });
@@ -1331,7 +1401,8 @@ function tripPick(t) {
 }
 
 $('goalForm').onsubmit = e => save(e, '/api/goal',
-  { name: $('goalName').value, target: pence('goalTarget'), saved: pence('goalSaved'), due: $('goalDue').value }, 'goalStatus');
+  { name: $('goalName').value, target: pence('goalTarget'), saved: pence('goalSaved'), due: $('goalDue').value }, 'goalStatus',
+  { goalName: 'Enter a name for the goal.', goalTarget: 'Enter the target amount.', goalSaved: 'Enter what you have saved so far. It can be 0.', goalDue: 'Choose a full date, or clear it.' });
 
 function field(type, placeholder, value = '') {
   const input = el('input');
@@ -1919,6 +1990,9 @@ $('readText').onclick = async () => {
   $('readText').disabled = false;
 };
 
+/** A name a bill was misread into: hardly any letters in it. */
+const garbled = name => (name.match(/\p{L}/gu) || []).length < Math.max(2, name.replace(/\s/g, '').length * .4);
+
 function renderExtras(d) {
   $('reminderSection').hidden = !d.reminders.length;
   $('reminders').replaceChildren(...d.reminders.map(r => {
@@ -1963,32 +2037,57 @@ function renderExtras(d) {
     const state = t.items.length
       ? t.items.map(i => i.quantity + ' × ' + i.name + (i.pence ? ' ' + money(i.pence) : '')).join(', ')
         + (t.pence > listed ? ' · ' + money(t.pence - listed) + ' not listed' : '')
-        + (listed > t.pence && t.pence ? ' · check: items exceed the payment by ' + money(listed - t.pence) : '')
       : t.unknown ? 'items unknown' : 'no items yet';
     what.append(el('div', state, t.items.length || t.unknown ? 'muted' : 'over'));
+    // What a misread bill looks like: too much in total, lines without a price, names that are not words.
+    const free = t.items.filter(i => !i.pence).length, odd = t.items.filter(i => garbled(i.name)).length;
+    const doubts = [listed > t.pence && t.pence && 'Items come to ' + money(listed - t.pence) + ' more than the payment',
+      free && free + (free === 1 ? ' item has' : ' items have') + ' no price', odd && odd + (odd === 1 ? ' name looks' : ' names look') + ' misread'].filter(Boolean);
+    if (doubts.length) {
+      const check = el('div', undefined, 'check'), review = el('button', 'Review items', 'link');
+      review.onclick = () => open.onclick();
+      check.append(el('span', '⚠ ' + doubts.join(' · '), 'warn'), review);
+      what.append(check);
+    }
 
     const editor = el('div');
     const open = el('button', t.items.length ? 'Edit items' : 'Add items');
     open.onclick = () => {
-      const lines = [], list = el('div');
+      const lines = [], list = el('div'), sum = el('p', '', 'muted');
+      const total = () => {
+        const now = lines.reduce((all, l) => all + Math.round(Number(l.price.value) * 100), 0), more = t.pence && now > t.pence;
+        sum.textContent = 'Items come to ' + money(now) + ' of the ' + money(t.pence) + ' paid' + (more ? ', ' + money(now - t.pence) + ' too much.' : '.');
+        sum.className = more ? 'warn' : 'muted';
+      };
       const addLine = (item = { name: '', quantity: 1, pence: 0 }) => {
-        const line = el('div', undefined, 'row');
+        const line = el('div', undefined, 'row line' + (item.name && (!item.pence || garbled(item.name)) ? ' flag' : ''));
         const name = field('text', 'Item', item.name), quantity = field('number', 'How many', item.quantity),
-          price = field('number', sym() + ' total, if known', item.pence ? (item.pence / 100).toFixed(2) : '');
+          price = field('number', sym() + ' total, if known', item.pence ? (item.pence / 100).toFixed(2) : ''), drop = el('button', '✕');
         quantity.step = '1';
         quantity.min = '1';
-        line.append(name, quantity, price);
+        const entry = { name, quantity, price, saved: item.saved || 0 };
+        price.oninput = total;
+        drop.setAttribute('aria-label', 'Remove item');
+        drop.onclick = () => { lines.splice(lines.indexOf(entry), 1); line.remove(); total(); };
+        line.append(name, quantity, price, drop);
         list.append(line);
-        lines.push({ name, quantity, price, saved: item.saved || 0 });
+        lines.push(entry);
       };
       (t.items.length ? t.items : [undefined]).forEach(i => addLine(i));
-      const more = el('button', 'Another item'), keep = el('button', 'Save items');
+      total();
+      const more = el('button', 'Another item'), keep = el('button', 'Save items'), cancel = el('button', 'Cancel'), forget = el('button', 'Do not remember');
       more.onclick = () => addLine();
+      cancel.onclick = () => { editor.replaceChildren(); $('itemStatus').textContent = ''; open.focus(); };
+      forget.onclick = () => {
+        if (t.items.length && !confirm('Remove the ' + t.items.length + (t.items.length === 1 ? ' item' : ' items') + ' listed for this payment?')) return;
+        send('/api/items', { id: t.id, items: [], unknown: true }, 'itemStatus');
+      };
       keep.onclick = () => send('/api/items', { id: t.id, items: lines.filter(l => l.name.value.trim()).map(l => ({
         name: l.name.value, quantity: Math.round(Number(l.quantity.value) || 1), pence: Math.round(Number(l.price.value) * 100), saved: l.saved })) }, 'itemStatus');
       const buttons = el('div', undefined, 'row');
-      buttons.append(more, keep);
-      editor.replaceChildren(list, buttons);
+      buttons.append(more, keep, forget, cancel);
+      editor.replaceChildren(list, sum, buttons);
+      list.querySelector('input').focus();
     };
     what.append(editor);
 
@@ -2197,6 +2296,29 @@ function renderUnmatched(bills) {
   }));
 }
 
+// A small form opened inside a payment's row. Only one is open: Esc, or a click elsewhere, closes it.
+let inline = null;
+function openInline(box, line, close) {
+  inline?.close();
+  box.replaceChildren(line);
+  inline = { box, close: () => { inline = null; close(); } };
+}
+document.addEventListener('click', e => {
+  if (inline && e.target.isConnected && !inline.box.contains(e.target)) inline.close();
+});
+
+/** Puts a payment back as it was before "Paid by gift card", first off any card it was put on by itself. */
+async function notGift(id, how) {
+  try {
+    const use = latest.giftCards.flatMap(c => c.uses).find(u => u.id === id);
+    if (use && !use.unlink) throw new Error('It is on a gift card now. Undo it on the Gift cards page first.');
+    if (use) await post('/api/giftcard/undo', { id });
+    await post('/api/giftcard/paid', { id, how });
+    await load();
+    toast('Put back.');
+  } catch (e) { fail(e); }
+}
+
 // Under a payment from a bill: correct its date, or say that its card was a gift card.
 function billLinks(t) {
   const box = el('div'), rest = money(t.gift ? -t.gift.rest : -t.pence);
@@ -2219,15 +2341,28 @@ function billLinks(t) {
     const line = el('div', undefined, 'row'), save = el('button', 'Save date'), cancel = el('button', 'Cancel');
     const day = field('date', t.dated ? 'Date' : 'Order date', t.dated ? t.date : t.ordered[0] || t.date);
     day.max = iso(new Date());
-    save.onclick = () => day.value && change('/api/date', { id: t.id, date: day.value });
-    cancel.onclick = () => box.replaceWith(billLinks(t));
+    save.onclick = () => {
+      if (!day.value) { day.focus(); return fail(new Error('Choose a date first.')); }
+      change('/api/date', { id: t.id, date: day.value });
+    };
     line.append(day, save, cancel);
-    box.replaceChildren(line);
+    openInline(box, line, () => {
+      const again = billLinks(t), had = box.contains(document.activeElement);
+      box.replaceWith(again);
+      if (had) again.querySelector('button').focus();
+    });
+    cancel.onclick = () => inline?.close();
     day.focus();
   });
   if (t.pence < 0 && (t.account === 'Awaiting statement' || t.account === 'Cash' && t.listed))
-    link(t.gift ? 'The ' + rest + ' was a gift card too' : 'Paid by gift card', () => change('/api/giftcard/paid', { id: t.id, how: 'gift' },
-      rest + ' is now counted as paid by gift card.'));
+    link(t.gift ? 'The ' + rest + ' was a gift card too' : 'Paid by gift card', async () => {
+      try {
+        await post('/api/giftcard/paid', { id: t.id, how: 'gift' });
+        await load();
+        $('changed').textContent = '';
+        toast(rest + ' is now counted as paid by gift card.', false, () => notGift(t.id, t.account === 'Cash' ? 'cash' : 'card'));
+      } catch (e) { fail(e); }
+    });
   if (t.account === 'Gift card' && t.gift) link('The ' + rest + ' was not a gift card', () => change('/api/giftcard/paid', { id: t.id, how: 'card' },
     rest + ' waits for your bank statement again.'));
   return box;
@@ -2282,9 +2417,9 @@ function refundLinks(t) {
       pick.setAttribute('aria-label', t.pence < 0 ? 'The money that came back' : 'The payment it gave back');
       pick.append(...options.map(o => new Option(shortDay(o.date) + ' · ' + money(Math.abs(o.pence)) + ' · ' + o.description, o.id)));
       yes.onclick = () => t.pence < 0 ? save(pick.value, t.id, 'Marked as refunded.') : save(t.id, pick.value, 'Marked as a refund.');
-      no.onclick = () => box.replaceChildren(...refundLinks(t).children);
       row.append(pick, yes, no);
-      box.replaceChildren(row);
+      openInline(box, row, () => box.replaceChildren(...refundLinks(t).children));
+      no.onclick = () => inline?.close();
     } catch (e) { fail(e); }
   }));
   return box;
@@ -2429,14 +2564,18 @@ async function load(month = $('month').value) {
   unusualPayments(d.unusual);
 
   $('items').replaceChildren();
+  $('otherItems').replaceChildren();
+  const others = d.items.filter(i => !i.grocery);
+  $('otherItemsBox').hidden = !others.length;
+  $('otherItemsTitle').textContent = 'From other shops, not groceries (' + others.length + ')';
   for (const i of d.items) {
     const what = el('div', i.name);
     what.append(el('div', i.store + ' · ' + i.quantity + ' bought', 'muted'));
     const change = i.previousUnit === null || i.previousUnit === i.unit ? ''
       : { text: (i.unit > i.previousUnit ? 'up from ' : 'down from ') + money(i.previousUnit), cls: i.unit > i.previousUnit ? 'over' : 'muted' };
-    row($('items'), [what, num(money(i.pence)), num(money(i.unit) + ' each'), change]);
+    row($(i.grocery ? 'items' : 'otherItems'), [what, num(money(i.pence)), num(money(i.unit) + ' each'), change]);
   }
-  if (!d.items.length) row($('items'), ['No receipts for this month.']);
+  if (others.length === d.items.length) row($('items'), ['No grocery receipts for this month.']);
 
   $('transfers').replaceChildren();
   for (const t of d.transfers) {
@@ -2636,6 +2775,7 @@ $('month').onchange = () => { $('advice').replaceChildren(); load().catch(fail);
 $('account').onchange = () => { $('flip').checked = false; };
 $('import').onclick = async () => {
   const file = $('file').files[0];
+  $('status').textContent = file ? '' : 'Choose a CSV file first.';
   if (!file) return fail(new Error('Choose a CSV file first.'));
   $('import').disabled = true;
   try {
@@ -2651,7 +2791,10 @@ $('import').onclick = async () => {
 $('ask').onsubmit = async event => {
   event.preventDefault();
   const answer = $('answer'), button = $('ask').querySelector('button');
-  if (!$('question').value.trim()) return;
+  if (!$('question').value.trim()) {
+    answer.replaceChildren(el('p', 'Type a question first.', 'over'));
+    return $('question').focus();
+  }
   answer.replaceChildren(el('p', 'Thinking…', 'muted'));
   button.disabled = true;
   try {
@@ -2677,7 +2820,10 @@ $('ask').onsubmit = async event => {
 $('importStatements').onclick =async () => {
   const results = $('statementResults');
   results.replaceChildren();
-  if (!$('statements').files.length) return fail(new Error('Choose one or more PDFs first.'));
+  if (!$('statements').files.length) {
+    results.append(el('li', 'Choose one or more PDFs first.', 'over'));
+    return fail(new Error('Choose one or more PDFs first.'));
+  }
   $('importStatements').disabled = true;
   let added = 0, failed = 0;
   const files = [...$('statements').files], lines = files.map(f => el('li'));
@@ -2736,6 +2882,7 @@ $('importStatements').onclick =async () => {
 };
 $('importReceipt').onclick =async () => {
   const file = $('receiptFile').files[0];
+  $('receiptStatus').textContent = file ? '' : 'Choose a receipt file first.';
   if (!file) return fail(new Error('Choose a receipt file first.'));
   try {
     const r = await call('/api/receipts?' + new URLSearchParams({ type: $('receiptType').value, file: file.name }), { method: 'POST', body: await file.text() });
@@ -2988,6 +3135,7 @@ addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openFinder(); }
   else if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
     if ($('drawer').classList.contains('open')) drawer(false);
+    else if (inline) inline.close();
     else if (picked.size) clearPicked();
   }
 });
@@ -3027,7 +3175,8 @@ function takeFiles(files) {
     tables = files.filter(f => /\.(csv|tsv|txt)$/i.test(f.name));
   const onBills = !document.querySelector('[data-panel="groceries"]').hidden, bills = [...photos, ...(onBills ? pdfs : [])];
   const other = files.length - pdfs.length - photos.length - tables.length;
-  if (other) fail(new Error(other + (other === 1 ? ' file was' : ' files were') + ' skipped: only PDFs, photos and CSVs can be read.'));
+  const skipped = () => other && fail(new Error(other + (other === 1 ? ' file was' : ' files were') + ' skipped: only PDFs, photos and CSVs can be read.'));
+  if (!bills.length && !pdfs.length && !tables.length) return skipped();
   if (bills.length) {
     if ($('readBill').disabled) return fail(new Error('Bills are still being read. Drop these again when that is done.'));
     showTab('groceries');
@@ -3046,6 +3195,7 @@ function takeFiles(files) {
     $('import').focus();
     toast('Check the account for ' + tables[0].name + ', then press Import CSV.' + (tables.length > 1 ? ' One CSV at a time.' : ''));
   }
+  skipped();
 }
 
 function afterLoad(d) {

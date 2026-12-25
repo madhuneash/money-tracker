@@ -2797,15 +2797,16 @@ public final class Store {
     /** What was bought in the month, with the unit price last paid before that. */
     private List<Object> bought(String month) {
         Map<Object, List<Map<String, Object>>> byProduct = new LinkedHashMap<>();
-        for (var r : db.rows("SELECT p.id AS product, p.name, m.name AS store, r.date, i.quantity, i.pence "
+        for (var r : db.rows("SELECT p.id AS product, p.name, m.name AS store, r.date, i.quantity, i.pence, s.category, s.parent "
                 + "FROM receipt_items i JOIN receipts r ON r.id = i.receipt_id "
                 + "JOIN products p ON p.id = i.product_id JOIN merchants m ON m.id = r.merchant_id "
-                + "WHERE substr(r.date, 1, 7) <= ? ORDER BY r.date, i.rowid", month))
+                + "LEFT JOIN spend_lines s ON s.id = r.transaction_id WHERE substr(r.date, 1, 7) <= ? ORDER BY r.date, i.rowid", month))
             byProduct.computeIfAbsent(r.get("product"), k -> new ArrayList<>()).add(r);
 
         List<Map<String, Object>> out = new ArrayList<>();
         for (var history : byProduct.values()) {
             long quantity = 0, pence = 0;
+            boolean grocery = false;
             Long previous = null, unit = null;
             for (var i : history) {
                 if ((Long) i.get("pence") > 0) previous = unit;
@@ -2813,15 +2814,23 @@ public final class Store {
                 if (((String) i.get("date")).startsWith(month)) {
                     quantity += (Long) i.get("quantity");
                     pence += (Long) i.get("pence");
+                    grocery |= grocery(i);
                 }
             }
             var latest = history.get(history.size() - 1);
             if (quantity > 0)
                 out.add(map("store", latest.get("store"), "name", latest.get("name"), "quantity", quantity,
-                        "pence", pence, "unit", unit == null ? 0L : unit, "previousUnit", previous));
+                        "pence", pence, "unit", unit == null ? 0L : unit, "previousUnit", previous, "grocery", grocery));
         }
         out.sort(Comparator.comparing((Map<String, Object> m) -> (Long) m.get("pence")).reversed());
         return new ArrayList<>(out);
+    }
+
+    /** By its payment's category; a receipt from a file has no payment, so by its shop. */
+    private static boolean grocery(Map<String, Object> item) {
+        if (item.get("category") != null) return "Groceries".equals(item.get("category")) || "Groceries".equals(item.get("parent"));
+        String store = (String) item.get("store");
+        return GROCERS.matcher(store.toLowerCase(Locale.UK)).find() || "Groceries".equals(Categories.categorise(store, -1, Map.of()));
     }
 
     /**
