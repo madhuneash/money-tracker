@@ -167,6 +167,7 @@ public final class PhoneLink {
                 // Before the payments: it says which waiting bills were already paid together.
                 store.mergeOrders(body.get("orders") instanceof List<?> o ? o : none);
                 store.mergeDates(body.get("dates") instanceof List<?> d ? d : none);
+                store.mergeShops(body.get("shops") instanceof List<?> s ? s : none);
                 store.mergeRuleChanges(body.get("ruleChanges") instanceof List<?> r ? r : none);
                 Map<String, Object> reply = new LinkedHashMap<>(store.syncWithPhone(
                         body.get("transactions") instanceof List<?> t ? t : none,
@@ -197,6 +198,7 @@ public final class PhoneLink {
                 reply.put("trips", store.tripsForPhone());
                 reply.put("orders", store.ordersForPhone());
                 reply.put("dates", store.datesForPhone());
+                reply.put("shops", store.shopsForPhone());
                 store.mergeLayouts(body.get("layouts") instanceof List<?> l ? l : none);
                 reply.put("layouts", store.layoutsForPhone());
                 // Tells the phone which countries this laptop keeps apart, so it syncs each of them.

@@ -34,8 +34,6 @@ object Invoice {
     private val COMPANY = Regex("^\\W*(.{2,45}?),?\\s+(?:ltd|limited|plc|llp|inc|gmbh|pvt\\.? ltd|private limited|s\\.?a\\.?r\\.?l|b\\.?v)\\b.*", I)
     private val BILL_TO = Regex(".*\\b(bill(ed)?|ship|deliver(ed)?) to\\b.*", I)
     private val MANY = Regex("^(\\d{1,3})\\s?(?:x|of:?)\\s+(?=\\S)", I)
-    private val SITE = Regex("(?<![@\\w.-])(?:https?://)?(?:www\\.)?([a-z0-9-]{2,40})\\.(?:com|co\\.uk|co\\.in|bank\\.in|bank|in|uk|net|org)\\b", I)
-    private val NOT_A_SHOP = Regex("fscs|fca|visa|mastercard|financial-ombudsman|gov|rbi|google|apple")
 
     private val GRAND_TOTAL = Regex("\\bgrand total\\b", I)
     private val SUBTOTAL = Regex("\\b(items?(\\(s\\))? )?sub ?-?total\\b", I)
@@ -499,14 +497,17 @@ object Invoice {
     private fun shop(rows: List<Row>, inTable: Set<Int>): String {
         if (rows.any { AMAZON_ORDER.containsMatchIn(it.text) }) return "Amazon"
         // "Boots, size 9" inside the table is not the shop.
-        val outside = rows.filterIndexed { i, _ -> i !in inTable }.joinToString("\n") { it.text }
-        Bills.shop(outside).takeIf { it.isNotEmpty() }?.let { return it }
+        val all = rows.filterIndexed { i, _ -> i !in inTable }.map { it.text }
+        ShopName.thanked(all).takeIf { it.isNotEmpty() }?.let { return it }
+        val outside = ShopName.own(all)
+        Bills.known(outside.joinToString("\n")).takeIf { it.isNotEmpty() }?.let { return it }
         val sellers = rows.mapNotNull { SELLER.find(it.text) }.map { company(it.groupValues[1]) }.distinct()
         if (sellers.size == 1) return sellers[0]
         // Several sellers on one bill sell through a shop, and none of them is it.
         if (sellers.isEmpty()) rows.flatMap(::cells).map(::text).firstOrNull { COMPANY.matches(it) && !BILL_TO.matches(it) }?.let { return company(it) }
-        val sites = SITE.findAll(outside).map { it.groupValues[1].lowercase() }.filter { !NOT_A_SHOP.matches(it) }.groupingBy { it }.eachCount()
-        return sites.maxByOrNull { it.value }?.key?.replaceFirstChar { it.uppercase() } ?: ""
+        val site = ShopName.titled(ShopName.site(outside))
+        if (ShopName.letter(outside)) return site
+        return ShopName.heading(outside).ifEmpty { site }
     }
 
     private fun company(name: String) =

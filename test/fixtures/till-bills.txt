@@ -1,0 +1,93 @@
+== The shop at the top is not one we know, and the footer names another company
+shop Lamp & Candle Co | date 2026-11-14 | total 700 | 1 x LCC Tea Light 700
+Lamp & Candle Co
+L&C Exampletown 0042
+TEL 01632 960001
+Sat 14 Nov 2026 10:12:13   01 0001
+111-222-333-004444 1 £7.00
+LCC Tea Light
+TOTAL SALE £7.00
+MASTERCARD £7.00
+CHANGE £0.00
+MASTERCARD SALE
+Card No: ************0000 Contactless
+PLEASE DEBIT MY ACCOUNT WITH £7.00
+SAM SERVED YOU TODAY
+PLEASE HOLD ONTO RECEIPTS
+CUSTOMER COPY
+* Lamp and Candle Co is brought to
+* you exclusively by ACME in the UK
+* and Ireland
+* Shop your favourite Lamp and Candle
+* items instore and online at
+* Acme.co.uk
+== One word at the top, two of a product named below its code, and a known shop's name in another
+shop ACME | date 2026-11-14 | total 6300 | 2 x Blue Shirt 2400 | 1 x Boots Brown 3900
+ACME
+Exampletown Mall 0043
+TEL 0333 0000 000
+Sat 14 Nov 2026 11:22:33   05 0002
+Z11-222-333-004444 2 £24.00
+Blue Shirt
+Z11-222-333-005555 1 39.00
+Boots Brown
+TOTAL SALE £63.00
+VISA £63.00
+CHANGE £0.00
+VICTORIA SERVED YOU TODAY
+== An e-mailed receipt whose name is a picture, with what each thing is like under it
+shop Example Outfitters | date 2026-11-16 | total 5498 | 1 x RIDGE WOMENS RAINCOAT 2999 | 2 x TRAIL SOCKS 2499
+18:14 Vo 4G R4G 51
+E MPLE Men | Women | Kids
+Your eReceipt: Thank you for your recent visit
+Thank you for shopping at Example Outfitters.
+Your requested eReceipt is below. We hope you enjoy your purchases.
+Monday, 16 November 2026 17:26
+Salesperson: Sam
+Item Qty Price
+RIDGE WOMENS RAINCOAT 1
+Style : 000001 £29.99
+Colour : DARK GREEN
+Size : 10
+TRAIL SOCKS 2 £24.99
+Style : 000002
+Size : M
+TOTAL: £54.98
+Tax Summary
+Net Pct Tax
+Standard VAT £45.82 20.00% £9.16
+Thank you for shopping at Example Outfitters!
+www.exampleoutfitters.com
+== A name on two rows, and its town and postcode under it
+shop Salt & Pepper Stores | date 2026-11-17 | total 450 | 1 x Mug 450
+Salt &
+Pepper StoreS
+1 Madeup Road
+Exampletown EX1 1CC
+Mug £4.50
+TOTAL £4.50
+CASH £5.00
+CHANGE £0.50
+17/11/2026
+== A shop we know in its web address only
+shop Tesco | date 2026-11-18 | total 120 | 1 x Milk 120
+EXTRA VALUE
+Tel 0345 0000 000
+Milk £1.20
+TOTAL £1.20
+18/11/2026
+www.tesco.com/feedback
+== Nothing says whose it is
+shop  | date 2026-11-19 | total 300 | 1 x Tea 300
+Customer copy
+Tea £3.00
+TOTAL £3.00
+19/11/2026
+Thank you for shopping with us
+== Thanked by its web address
+shop Exampleshop | date 2026-11-20 | total 200 | 1 x Pen 200
+Customer copy
+Pen £2.00
+TOTAL £2.00
+20/11/2026
+Thank you for shopping at www.exampleshop.co.uk.

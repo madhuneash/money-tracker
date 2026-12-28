@@ -242,6 +242,14 @@ public class ApiTest {
         t.eq("This date is from your bank's statement.", web.error(), "nor is its date changed");
         web.post("/api/date", "{\"id\":\"" + perks + "\",\"date\":\"soon\"}");
         t.eq(400, web.status, "a date is needed");
+        web.post("/api/shop", "{\"id\":\"" + perks + "\",\"shop\":\"Lidl\"}");
+        t.eq("This name is from your bank's statement.", web.error(), "nor is its name");
+        web.post("/api/bill/add", "{\"shop\":\"\",\"date\":\"2026-11-01\",\"total\":300,\"items\":[]}");
+        t.eq(400, web.status, "a checked bill needs its shop");
+        web.post("/api/bill/add", "{\"shop\":\"Corner Shop\",\"date\":\"\",\"total\":300,\"items\":[]}");
+        t.eq(400, web.status, "and its date");
+        web.post("/api/bill/add", "{\"shop\":\"Corner Shop\",\"date\":\"2026-11-01\",\"total\":0,\"items\":[]}");
+        t.eq("Enter the total that was paid.", web.error(), "and its total");
         web.post("/api/giftcard/points", "{\"date\":\"2026-11-20\",\"face\":1000,\"label\":\"Points card\",\"ref\":\"IOC-1234-123456\"}");
         t.eq(200, web.status, "points card added " + web.text);
         web.post("/api/giftcard/points", "{\"date\":\"2026-11-20\",\"face\":1000,\"label\":\"Points card\",\"ref\":\"IOC-1234-123456\"}");

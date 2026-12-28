@@ -29,7 +29,7 @@ object Bills {
     private val NOT_AN_ITEM = Regex("\\b(sold it\\w*|sub\\s?total|total|balance|to pay|change|cash|visa|" +
         "mastercard|card|contactless|vat|savings?|you saved|points|auth|merchant|tender|amount)\\b", RegexOption.IGNORE_CASE)
     private val MANY = Regex("^(\\d{1,2})\\s?[xX@]\\s?[£E]?\\s?[\\d.,]+.*$")
-    private val PHONE_BAR = Regex("(\\bLTE\\b|\\b[KMB]/S\\b|\\bR?[45]G\\b.*\\bR?[45]G\\b|\\bVo\\b.*\\b(R?4G|5G)\\b|^\\d{1,2}:\\d{2}\\b)",
+    internal val PHONE_BAR = Regex("(\\bLTE\\b|\\b[KMB]/S\\b|\\bR?[45]G\\b.*\\bR?[45]G\\b|\\bVo\\b.*\\b(R?4G|5G)\\b|^\\d{1,2}:\\d{2}\\b)",
         RegexOption.IGNORE_CASE)
     private val UNIT = Regex("(?:\\s+[xX])?\\s+[£EQ]\\s?([\\dOolI]{1,3}\\s?[.,]\\s?[\\dOo]{2})$")
     private val EACH = Regex("(\\d{1,2})\\s?[xX]\\s+[£EQ]?\\s?[\\dOoQlI]{0,3}\\s?[.,]\\s?[\\dOo]{2}$")
@@ -38,6 +38,14 @@ object Bills {
     /** Rows of an order page that are not part of a product's name. */
     private val ORDER_WORDS = Regex("(:|\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|return\\w*|orders?|ordered|sold by|details)\\b)", RegexOption.IGNORE_CASE)
     private val SKIP_UNPRICED = Regex(".*(kg|/kg|@|coupon|reward|off|cut|plus).*", RegexOption.IGNORE_CASE)
+    /** A product code alone beside the price, with how many; the name is on the row below. */
+    private val CODE = Regex("^[A-Za-z]{0,2}\\d{2,}(?:-\\d{2,})+(?:\\s+(\\d{1,2}))?$")
+    private val AFTER_CODE = Regex("[A-Za-z]{0,2}\\d{2,}(-\\d{2,})+\\s.*")
+    /** What a product is like, under its name: "Colour : Blue". */
+    private val TRAIT = Regex("^(style|colou?r|size|sku|product code|item (no|code))\\s*[:.#]", RegexOption.IGNORE_CASE)
+    /** Columns "Item  Qty  Price": how many is the last figure before the price. */
+    private val ITEM_QTY_PRICE = Regex("\\b(item|description|product)\\b.*\\bqty\\b.*\\b(price|total|amount)\\b", RegexOption.IGNORE_CASE)
+    private val LAST_COUNT = Regex("(?<=\\S)\\s+(\\d{1,2})$")
     private val BARE_COUNT = Regex("(\\d)\\s?[xX]$")
     /** A column heading for the money off beside each price ("AMOUNT SAVING"), as on Iceland's bills. */
     private val SAVING_COLUMN = Regex("\\bamount\\b.*\\bsavings?\\b", RegexOption.IGNORE_CASE)
@@ -79,20 +87,24 @@ object Bills {
         val unpricedSaved = mutableListOf<Long>() // money off read under each of them
         var savingColumn = false
         var qtyColumn = false
+        val countLast = rows.any { ITEM_QTY_PRICE.containsMatchIn(it) }
+        var taken = -1 // a row already used as the name of the code above it
         var due = 0L // what was left to pay after money off taken at the end
         // The heading is often faint, or its words sit at different heights, so it cannot be relied on. A row
         // that ends in a price and then 0.00 or money off shows the second column is there all the same.
         if (rows.any(::hasSavingColumn)) savingColumn = true
         for ((index, text) in rows.withIndex()) {
             // A leading 1 read apart ("1 0.50" is 10.50), or read as a small L or capital i ("l.89").
-            val row = text.replace(Regex("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))"), "$11")
-                .replace(Regex("(?<![\\d.,])([-£E]?1) (?=\\d{1,2}[.,]\\d\\d)"), "$1")
+            var row = text.replace(Regex("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))"), "$11")
+            // After a product code, "1 9.00" is one at 9.00.
+            if (!AFTER_CODE.matches(row)) row = row.replace(Regex("(?<![\\d.,])([-£E]?1) (?=\\d{1,2}[.,]\\d\\d)"), "$1")
+            if (index == taken) continue
             if (PHONE_BAR.containsMatchIn(row)) continue
             val price = PRICE.find(row)
             if (price == null) {
                 if (items.isEmpty() && SAVING_COLUMN.containsMatchIn(row)) savingColumn = true
                 if (items.isEmpty() && QTY_COLUMN.containsMatchIn(row)) qtyColumn = true
-                if (!pastItems && items.isNotEmpty() && !NOT_AN_ITEM.containsMatchIn(row) && !SKIP_UNPRICED.matches(row)
+                if (!pastItems && items.isNotEmpty() && !NOT_AN_ITEM.containsMatchIn(row) && !SKIP_UNPRICED.matches(row) && !TRAIT.containsMatchIn(row)
                     && row.count { it.isLetter() } >= 4) {
                     unpriced.add(row)
                     unpricedAt.add(items.size)
@@ -149,6 +161,27 @@ object Bills {
                 continue
             }
             var quantity = 1
+            fun counted() {
+                val last = (if (countLast) LAST_COUNT.find(name) else null) ?: return
+                quantity = last.groupValues[1].toInt().coerceAtLeast(1)
+                name = name.substring(0, last.range.first)
+            }
+            counted()
+            // The price level with "Style" or "Colour": the name is the first row above that is neither.
+            if (TRAIT.containsMatchIn(name)) {
+                val up = rows.take(index).indexOfLast { !TRAIT.containsMatchIn(it) }
+                if (up < 0 || PRICE.containsMatchIn(rows[up]) || !named(rows[up])) continue
+                name = rows[up]
+                counted()
+                val k = unpriced.lastIndexOf(rows[up])
+                if (k >= 0) { unpriced.removeAt(k); unpricedAt.removeAt(k); unpricedSaved.removeAt(k) }
+            }
+            CODE.matchEntire(name)?.let { code ->
+                val below = rows.getOrNull(index + 1)?.takeIf { named(it) && !PRICE.containsMatchIn(it) } ?: return@let
+                quantity = (code.groupValues[1].toIntOrNull() ?: 1).coerceAtLeast(1)
+                taken = index + 1
+                name = below
+            }
             QTY_ROW.find(name)?.let {
                 val above = nameAbove(rows, index)
                 if (above.isNotEmpty()) {
@@ -215,8 +248,7 @@ object Bills {
         // Part gift card, part bank card or cash: only when the two amounts printed make up the total.
         val gift = listOf(byGift.sum(), byGift.firstOrNull() ?: 0L).firstOrNull { it in 1 until total && (total - it) in others } ?: 0L
         if (gift > 0) tender = if (cash) "cash" else "card"
-        val all = rows.joinToString("\n")
-        return BillDraft(shop(all).ifEmpty { shopByPage(all) }, BillDate.find(rows, today), total, tender, items.take(100), gift)
+        return BillDraft(ShopName.of(rows).ifEmpty { shopByPage(rows.joinToString("\n")) }, BillDate.find(rows, today), total, tender, items.take(100), gift)
     }
 
     /** A price, then a second one that is 0.00 or money off: "LARGE EGGS £2.50 £0.00". */
@@ -248,8 +280,11 @@ object Bills {
     private fun shopByPage(text: String): String =
         if (listOf("trolley", "wishlist").all { Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) }) "Argos" else ""
 
-    /** The shop named nearest the top. */
-    fun shop(text: String): String {
+    /** Whether a row may be a product's name. */
+    private fun named(row: String) = row.count { it.isLetter() } >= 3 && !NOT_AN_ITEM.containsMatchIn(row)
+
+    /** Of the shops this app knows, the one named nearest the top. */
+    fun known(text: String): String {
         val lower = alike(text.lowercase(Locale.UK))
         return SHOPS.mapNotNull { s ->
             Regex("(?<![\\p{L}])" + Regex.escape(alike(s.lowercase(Locale.UK).replace("'s", ""))) + "(?![\\p{L}])").find(lower)?.let { it.range.first to s }

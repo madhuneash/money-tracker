@@ -247,6 +247,12 @@ public final class LayoutTest {
             String[] lines = part.split("\\r?\\n", 3);
             eq(lines[1], String.join(" || ", spend.bills.Invoice.bills(PdfWords.laidOut(lines[2]), TODAY).stream().map(LayoutTest::bill).toList()), lines[0]);
         }
+        // Till receipts and e-mailed ones: whose they are, and a name printed under its product code.
+        for (String part : Files.readString(Path.of("test/fixtures/till-bills.txt")).split("(?m)^== ")) {
+            if (part.isBlank()) continue;
+            String[] lines = part.split("\\r?\\n", 3);
+            eq(lines[1], bill(spend.bills.Bill.fromText(lines[2])), lines[0]);
+        }
         eq(true, refused(() -> spend.bills.Invoice.read(List.of(), TODAY)).startsWith("No text found"), "a scanned bill");
         // A gift card taken off before the grand total: the bill is what both came to.
         String gift = "Order placed 12 February 2026\nItem(s) Subtotal:      £20.00\nPostage & Packing:     £0.00\nTotal:                 £20.00\n"

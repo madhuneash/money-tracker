@@ -2018,6 +2018,7 @@ public final class SpendTest {
         joinedGiftCards();
         ordersAndDates();
         correctedBill();
+        correctedShop();
         severalGiftCards();
         // Waiting without a date: the payment you choose takes the items, and the gift card part follows.
         halves.add("HSBC debit", Csv.parse("20/10/2026,BOOTS,-7.00\n", false));
@@ -2359,6 +2360,44 @@ public final class SpendTest {
                 "items", List.of(Store.map("name", "Cable", "quantity", 1, "pence", 700L)))));
         s.setDate((String) of.apply(Store.AWAITING).get("id"), "2026-11-03");
         eq(0L, s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).count(), "matched once its date is right");
+    }
+
+    /** A shop read wrongly is corrected, here or on the phone, and a bill with none is added once you type it. */
+    private static void correctedShop() throws Exception {
+        Store s = new Store(Files.createTempDirectory("spend-shops").resolve("spend.db"));
+        s.add("Monzo", Csv.parse("15/11/2026,LAMP AND CANDLE EXAMPLETOWN,-7.00\n02/11/2026,TESCO STORES,-5.00\n", false));
+        java.util.function.BiFunction<String, String, Map<String, Object>> bill = (shop, date) -> new HashMap<>(Store.map("shop", shop, "date", date, "total", 700L,
+                "tender", "card", "gift", 0L, "items", List.of(Store.map("name", "Tea Light", "quantity", 1, "pence", 700L))));
+        java.util.function.Supplier<List<Map<String, Object>>> waiting = () -> s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).toList();
+        s.saveBill(bill.apply("Acme", "2026-10-14"));
+        String id = (String) waiting.get().getFirst().get("id");
+        eq("Shop changed to Salt & Pepper.", s.setShop(id, "  Salt &  Pepper "), "says so");
+        eq("Salt & Pepper", waiting.get().getFirst().get("description"), "corrected");
+        eq("[Salt & Pepper]", s.bought(LocalDate.parse("2026-10-01"), LocalDate.parse("2026-10-31"), Set.of(), "tea light").get("shops").toString()
+                .replaceAll("(?i).*(salt[^,}\\]]*).*", "[Salt & Pepper]"), "what was bought is found there");
+        for (String shop : List.of("Acme", "Salt & Pepper")) s.saveBill(bill.apply(shop, "2026-10-14"));
+        eq(1, waiting.get().size(), "read again, by either name: still once");
+        s.mergeShops(List.of(Store.map("transaction_id", id, "shop", "Old", "changed", "2020-01-01T00:00:00Z")));
+        eq("Salt & Pepper", waiting.get().getFirst().get("description"), "an older change on the phone does not win");
+        s.mergeShops(List.of(Store.map("transaction_id", id, "shop", "Newer", "changed", "2099-01-01T00:00:00Z"), Store.map("transaction_id", "x", "shop", "Bad", "changed", "soon")));
+        eq("Newer", waiting.get().getFirst().get("description"), "a newer one does");
+        eq("[Newer]", s.shopsForPhone().stream().map(m -> m.get("shop")).toList().toString(), "and is kept for the phone");
+        String tesco = (String) s.linesForPhone().stream().filter(l -> ((String) l.get("description")).startsWith("TESCO")).findFirst().orElseThrow().get("id");
+        for (java.util.concurrent.Callable<Object> t : List.<java.util.concurrent.Callable<Object>>of(() -> s.setShop(tesco, "Lidl"), () -> s.setShop(id, " "), () -> s.setShop(id, "x".repeat(61)),
+                () -> s.addChecked("", bill.apply("Shop", "2999-01-01"))))
+            try { t.call(); eq("refused", "done", "refused"); } catch (IllegalArgumentException refused) { eq(false, refused.getMessage().isEmpty(), "says why"); }
+        // Given the right name, a waiting bill finds the bank's payment.
+        s.saveBill(bill.apply("Acme", "2026-11-14"));
+        String wrong = (String) waiting.get().stream().filter(l -> "Acme".equals(l.get("description"))).findFirst().orElseThrow().get("id");
+        s.setShop(wrong, "Lamp & Candle Co");
+        eq(1, waiting.get().size(), "matched once its shop is right");
+        // No shop read: it is kept to be checked, then added with the one you type.
+        var held = s.saveBill(bill.apply("", "2026-09-14"));
+        eq("review", held.get("status"), "to be checked");
+        var filled = bill.apply("Corner Shop", "2026-09-14");
+        eq("saved", s.addChecked((String) held.get("id"), filled).get("status"), "added");
+        eq("[Corner Shop, Newer]", waiting.get().stream().map(l -> (String) l.get("description")).sorted().toList().toString(), "as a payment");
+        eq(0, ((List<?>) s.summary("2026-09").get("unmatchedBills")).size(), "and no longer to be checked");
     }
 
     private static void ordersAndDates() throws Exception {

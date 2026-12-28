@@ -141,7 +141,7 @@ class DataOnDeviceTest {
 
     @Test fun anOlderDatabaseIsBroughtUpToDate() {
         open().add("Monzo", Csv.parse(statement), "statement")
-        raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts")) db.execSQL("DROP TABLE $t"); db.version = 10 }
+        raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts", "payment_shops")) db.execSQL("DROP TABLE $t"); db.version = 10 }
         val r = open()
         assertEquals("nothing lost", 6, r.entries().size)
         assertEquals("changes since the last sync can be read", 0, r.syncPayload().getJSONArray("ruleChanges").length())
@@ -150,6 +150,9 @@ class DataOnDeviceTest {
         assertEquals(1, r.syncPayload().getJSONArray("ruleChanges").length())
         r.saveTrip(Trip("", "Goa", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 9)))
         assertEquals("Goa", r.trips().single().name)
+        r.saveBill(BillDraft("Acme", "2026-10-14", 700, "card", listOf(BillItem("Tea", 1, 700))))
+        r.setShop(r.entries().single { it.description == "Acme" }.id, "Corner Shop")
+        assertEquals("the shop can be corrected", 1, r.syncPayload().getJSONArray("shops").length())
     }
 
     private fun Repository.views() = Trips.views(trips(), entries(), tripChoices(), foreignAmounts(), Country.UK)
@@ -197,7 +200,7 @@ class DataOnDeviceTest {
             column("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'android_metadata' ORDER BY name", 0)
                 .joinToString(" ") { it + ":" + column("PRAGMA table_info($it)", 1).size }
         }
-        assertEquals("12 bill_orders:5 bills:8 budgets:6 categories:2 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
+        assertEquals("13 bill_orders:5 bills:8 budgets:6 categories:2 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 payment_shops:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
             "${Repository.version} $tables")
     }
 
@@ -645,6 +648,44 @@ class DataOnDeviceTest {
         r.saveBill(BillDraft("Gadgetshop", "2026-08-03", 700, "card", listOf(BillItem("Cable", 1, 700))))
         r.setDate(r.entries().single { it.account == Repository.AWAITING }.id, LocalDate.of(2026, 11, 3))
         assertEquals(0, r.entries().count { it.account == Repository.AWAITING })
+    }
+
+    /** A shop read wrongly is corrected, here or on the laptop, and a bill with none is added once you type it. */
+    @Test fun correctedShop() {
+        val r = open()
+        r.add("Monzo", Csv.parse("Date,Description,Amount\n15/11/2026,LAMP AND CANDLE EXAMPLETOWN,-7.00\n02/11/2026,TESCO STORES,-5.00"), "statement")
+        fun bill(shop: String, date: String) = BillDraft(shop, date, 700, "card", listOf(BillItem("Tea Light", 1, 700)))
+        fun waiting() = r.entries().filter { it.account == Repository.AWAITING }
+        r.saveBill(bill("Acme", "2026-10-14"))
+        val id = waiting().single().id
+        assertEquals("Shop changed to Salt & Pepper.", r.setShop(id, "  Salt &  Pepper "))
+        assertEquals("Salt & Pepper", waiting().single().description)
+        r.saveBill(bill("Acme", "2026-10-14")); r.saveBill(bill("Salt & Pepper", "2026-10-14"))
+        assertEquals("read again, by either name: still once", 1, waiting().size)
+        assertEquals("Salt & Pepper", r.syncPayload().getJSONArray("shops").getJSONObject(0).getString("shop"))
+        fun shop(name: String, changed: String) = org.json.JSONObject().put("transactions", org.json.JSONArray()).put("shops", org.json.JSONArray()
+            .put(org.json.JSONObject().put("transaction_id", id).put("shop", name).put("changed", changed)))
+        r.mergeFromLaptop(shop("Old", "2020-01-01T00:00:00Z"))
+        assertEquals("Salt & Pepper", waiting().single().description)
+        r.mergeFromLaptop(shop("Newer", "2099-01-01T00:00:00Z"))
+        assertEquals("Newer", waiting().single().description)
+        assertThrows(IllegalArgumentException::class.java) { r.setShop(r.entries().single { it.description.startsWith("TESCO") }.id, "Lidl") }
+        assertThrows(IllegalArgumentException::class.java) { r.setShop(id, " ") }
+        // Given the right name, a waiting bill finds the bank's payment.
+        r.saveBill(bill("Acme", "2026-11-14"))
+        r.setShop(waiting().single { it.description == "Acme" }.id, "Lamp & Candle Co")
+        assertEquals(1, waiting().size)
+        assertEquals("Tea Light", r.itemsOf(r.entries().single { it.description.startsWith("LAMP") }.id).single().name)
+        // No shop read: it is kept to be checked, then added with the one you type. So is one whose prices are too faint.
+        for (b in listOf(bill("", "2026-09-14"), BillDraft("Faint", "2026-09-15", 0, "card", emptyList()))) {
+            val held = r.saveBill(b)
+            assertEquals("review", held.status)
+            assertEquals(held.waiting, r.pendingBills().single().id)
+            assertThrows(IllegalArgumentException::class.java) { r.addChecked(held.waiting, b.copy(shop = "")) }
+            assertEquals("saved", r.addChecked(held.waiting, b.copy(shop = b.shop.ifEmpty { "Corner Shop" }, total = 700)).status)
+            assertEquals(0, r.pendingBills().size)
+        }
+        assertEquals(setOf("Corner Shop", "Faint", "Newer"), waiting().map { it.description }.toSet())
     }
 
     @Test fun unreadGiftCardLineIsWorkedOut() {

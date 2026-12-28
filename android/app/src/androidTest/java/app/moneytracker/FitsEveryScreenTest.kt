@@ -29,6 +29,7 @@ import app.moneytracker.data.Importer
 import app.moneytracker.data.Repository
 import app.moneytracker.data.Shared
 import app.moneytracker.ui.BalancesSheet
+import app.moneytracker.ui.BillSheet
 import app.moneytracker.ui.LearnSheet
 import app.moneytracker.ui.MoneyTheme
 import app.moneytracker.ui.ShareSheet
@@ -340,13 +341,31 @@ class FitsEveryScreenTest {
                 if (now != last) { last = now; since = System.currentTimeMillis() }
             }
         }
+        // A bill whose shop and total could not be read.
+        val unread = Repository.Pending("x", BillDraft("", "2026-11-14", 0, "card",
+            listOf(BillItem("A product with quite a long name in it", 12, 123456))), "The shop could not be read.")
+        val near = listOf(Repository.Candidate("p", "2026-11-15", "Madeup Building Society", "A SHOP WITH QUITE A LONG NAME IN A LONG STREET", -123456))
+        val billing = androidx.compose.runtime.mutableStateOf(true)
+        var added: BillDraft? = null
         val scenario = ActivityScenario.launch(androidx.activity.ComponentActivity::class.java)
         try {
             scenario.onActivity { a -> a.setContent { MoneyTheme {
-                if (sharing.value) ShareSheet(shared, listOf("Example savings"), {}, { _, _ -> sharing.value = false }) {}
+                if (billing.value) BillSheet(unread, { _, _ -> near }, {}, onAdd = { added = it; billing.value = false }, onSave = { _, _ -> }) {}
+                else if (sharing.value) ShareSheet(shared, listOf("Example savings"), {}, { _, _ -> sharing.value = false }) {}
                 else if (asking.value) LearnSheet("statement_november.pdf", found) { learned = it; asking.value = false }
                 else BalancesSheet("statement_november.pdf", "Found 3 payments, but not its balances.") { typed = it }
             } } }
+            see("Check this bill"); Thread.sleep(500); check("${s.name} bill")
+            compose.onNodeWithText("Shop name").performScrollTo().performTextReplacement("Lamp & Candle Co")
+            compose.onNodeWithText("Total paid").performScrollTo().performTextReplacement("1234.56")
+            Thread.sleep(800); check("${s.name} bill typed")
+            // The bank's payment of that amount is chosen by itself; this bill is added as a new one instead.
+            see("Save"); compose.onNodeWithText("Not here yet: add it as a new payment").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle()
+            fun adds() = compose.onAllNodesWithText("Add").fetchSemanticsNodes().isNotEmpty()
+            val button = if (adds()) "Add" else "Add to payments"
+            compose.onNodeWithText(button).performScrollTo(); still(button); check("${s.name} bill button")
+            compose.onNodeWithText(button).performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle()
+            assertTrue("$added", added?.shop == "Lamp & Candle Co" && added!!.total == 123456L)
             see("What are these files?"); Thread.sleep(500); check("${s.name} share")
             compose.onNodeWithText("Bank statement").performScrollTo(); Thread.sleep(300); compose.onNodeWithText("Bank statement").performClick()
             see("New kind of statement"); see("Keep \"credit card\""); Thread.sleep(500); check("${s.name} new statement")

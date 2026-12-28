@@ -23,6 +23,18 @@ class InvoiceTest {
         }
     }
 
+    /** Till receipts and e-mailed ones: whose they are, and a name printed under its product code. */
+    @Test fun tillReceiptsReadAsOnTheLaptop() {
+        val file = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "test/fixtures/till-bills.txt") }.first { it.exists() }
+        val parts = file.readText().split(Regex("(?m)^== ")).filter { it.isNotBlank() }
+        assertEquals(7, parts.size)
+        for (part in parts) {
+            val (name, expected, page) = part.split(Regex("\\r?\\n"), 3)
+            val b = app.moneytracker.core.Bills.fromText(page)
+            assertEquals(name, expected, "shop ${b.shop} | date ${b.date} | total ${b.total}" + b.items.joinToString("") { " | ${it.quantity} x ${it.name} ${it.pence}" })
+        }
+    }
+
     @Test fun charactersBecomeWordsAndRows() {
         fun glyphs(text: String, x: Double, y: Double) = text.mapIndexed { i, c -> PdfWords.Glyph(1, x + i * 6, x + i * 6 + 5.5, y, 7.0, c.toString()) }
             .filter { it.text != " " }

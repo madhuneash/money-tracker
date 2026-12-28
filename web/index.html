@@ -1879,9 +1879,16 @@ async function shrink(file) {
 
 function showBill(bill, out) {
   const lines = [], list = el('div'), sum = el('p', '', 'muted');
+  const shop = field('text', 'Shop name', bill.shop || ''), day = field('date', 'Date on the bill', bill.date || ''),
+    paid = field('number', 'Total paid, ' + sym(), bill.total ? (bill.total / 100).toFixed(2) : '');
+  shop.maxLength = 60;
+  day.max = iso(new Date());
+  const paidPence = () => Math.round(Number(paid.value) * 100);
+  const items = () => lines.filter(l => l.name.value.trim()).map(l => ({
+    name: l.name.value, quantity: Math.round(Number(l.quantity.value) || 1), pence: Math.round(Number(l.price.value) * 100), saved: l.saved }));
   const total = () => {
     const listed = lines.reduce((all, l) => all + Math.round(Number(l.price.value) * 100), 0);
-    sum.textContent = 'Items add up to ' + money(listed) + (bill.total ? ' · bill total read as ' + money(bill.total) : ' · no total read');
+    sum.textContent = 'Items add up to ' + money(listed) + (paidPence() ? ' · total ' + money(paidPence()) : ' · no total read');
   };
   const addLine = (item = { name: '', quantity: 1, pence: 0 }) => {
     const line = el('div', undefined, 'row');
@@ -1897,6 +1904,7 @@ function showBill(bill, out) {
     list.append(line);
     lines.push(entry);
   };
+  paid.oninput = total;
   bill.items.forEach(addLine);
   if (!bill.items.length) addLine();
   total();
@@ -1912,18 +1920,35 @@ function showBill(bill, out) {
     const chosen = bill.payments.find(p => p.id === pick.value);
     if (chosen.has_items && !confirm('That payment already has items. Replace them?')) return;
     try {
-      await post('/api/items', { id: pick.value, bill: bill.id, items: lines.filter(l => l.name.value.trim()).map(l => ({
-        name: l.name.value, quantity: Math.round(Number(l.quantity.value) || 1), pence: Math.round(Number(l.price.value) * 100), saved: l.saved })) });
+      await post('/api/items', { id: pick.value, bill: bill.id, items: items() });
       out.replaceChildren(el('p', 'Saved.', 'good'));
       await load();
     } catch (e) { problem.textContent = e.message; }
   };
-  const buttons = el('div', undefined, 'row');
-  buttons.append(more, pick, keep);
+  // Its bank payment need not be here yet: it is added now, and matched when the statement is imported.
+  const add = el('button', 'Add to payments', 'pop');
+  add.onclick = async () => {
+    for (const [box, ok, what] of [[shop, shop.value.trim(), 'Type the shop name first.'], [day, day.value, 'Choose the date on the bill first.'], [paid, paidPence() > 0, 'Enter the total that was paid first.']])
+      if (!ok) { problem.textContent = what; box.focus(); return; }
+    add.disabled = true;
+    try {
+      const total = paidPence();
+      const r = await post('/api/bill/add', { id: bill.id || '', shop: shop.value.trim(), date: day.value, total, tender: bill.tender || '',
+        gift: total === bill.total ? bill.gift || 0 : 0, items: items() });
+      if (r.status === 'review') { bill.id = r.id; add.disabled = false; problem.textContent = r.note; }
+      else out.replaceChildren(el('p', r.note, 'good'));
+      await load();
+    } catch (e) { add.disabled = false; problem.textContent = e.message; }
+  };
+  const about = el('div', undefined, 'row'), buttons = el('div', undefined, 'row');
+  about.append(shop, day, paid);
+  buttons.append(more, add);
+  if (bill.payments.length) buttons.append(pick, keep);
   out.replaceChildren(
     el('p', `Read ${bill.items.length} items${bill.shop ? ' from ' + bill.shop : ''}${bill.date ? ', dated ' + bill.date : ', no date found'}. Check every line before saving.`, 'muted'),
-    list, sum, buttons, problem);
-  if (!bill.payments.length) out.append(el('p', 'No payment near that date. Import the statement first, then read the bill again.', 'over'));
+    about, list, sum, buttons, problem);
+  out.append(el('p', bill.payments.length ? 'Already in your payments? Choose it and save to it. Otherwise add the bill.'
+    : 'The bank\'s payment is not here yet. Add the bill now; it is matched when the statement is imported.', 'muted'));
 }
 
 /** A PDF bill; a locked one asks for its password. */
@@ -2322,7 +2347,7 @@ async function notGift(id, how) {
 function closeLinks(box, t) {
   const again = billLinks(t), had = box.contains(document.activeElement);
   box.replaceWith(again);
-  if (had) again.querySelector('button').focus();
+  if (had) ([...again.querySelectorAll('button')].find(b => b.textContent === box.dataset.opened) || again.querySelector('button')).focus();
 }
 
 // Under a payment from a bill: correct its date, or say that its card was a gift card.
@@ -2340,9 +2365,22 @@ function billLinks(t) {
     b.type = 'button';
     b.className = 'link';
     b.style.marginRight = '14px';
-    b.onclick = action;
+    b.onclick = () => { box.dataset.opened = text; action(); };
     box.append(b);
   };
+  if (t.dated) link('Change shop', () => {
+    const line = el('div', undefined, 'row'), save = el('button', 'Save shop'), cancel = el('button', 'Cancel');
+    const shop = field('text', 'Shop name', t.description);
+    shop.maxLength = 60;
+    save.onclick = () => {
+      if (!shop.value.trim()) { shop.focus(); return fail(new Error('Type the shop name first.')); }
+      change('/api/shop', { id: t.id, shop: shop.value });
+    };
+    line.append(shop, save, cancel);
+    openInline(box, line, () => closeLinks(box, t));
+    cancel.onclick = () => inline?.close();
+    shop.focus();
+  });
   link(t.dated ? 'Change date' : 'Change order date', () => {
     const line = el('div', undefined, 'row'), save = el('button', 'Save date'), cancel = el('button', 'Cancel');
     const day = field('date', t.dated ? 'Date' : 'Order date', t.dated ? t.date : t.ordered[0] || t.date);

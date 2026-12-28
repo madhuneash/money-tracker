@@ -29,7 +29,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
         private const val SAVINGS_START = "savings.start" // savings from before the first statement: "pence changed"; optional
         // Raise it with every new table or column: without that, only new installs get them.
-        private const val VERSION = 12 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
+        private const val VERSION = 13 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -139,6 +139,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 "budget INTEGER NOT NULL, limits TEXT NOT NULL, removed INTEGER NOT NULL, changed TEXT NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS trip_payments (transaction_id TEXT PRIMARY KEY, trip TEXT NOT NULL, kind TEXT NOT NULL, changed TEXT NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS foreign_amounts (transaction_id TEXT PRIMARY KEY, currency TEXT NOT NULL, amount INTEGER NOT NULL)")
+            // 13: shops you corrected, as for dates.
+            db.execSQL("CREATE TABLE IF NOT EXISTS payment_shops (transaction_id TEXT PRIMARY KEY, shop TEXT NOT NULL, changed TEXT NOT NULL)")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -433,7 +435,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     // ------------------------------------------------------------ bills and items
 
     /** [status]: saved, already or review. [payment]: the one it is on. */
-    data class BillResult(val status: String, val note: String, val payment: String = "")
+    /** [waiting]: the id of a bill kept for you to check. */
+    data class BillResult(val status: String, val note: String, val payment: String = "", val waiting: String = "")
 
     data class Pending(val id: String, val draft: BillDraft, val note: String)
 
@@ -487,7 +490,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
      */
     fun saveBill(draft: BillDraft): BillResult = transaction {
         // Nothing priced and no total: not a receipt. Keeping it would only leave an empty bill to check.
-        if (draft.items.isEmpty() && draft.total <= 0)
+        // One whose prices are too faint can still be filled in by you, when its shop, date and payment were read.
+        if (draft.items.isEmpty() && draft.total <= 0 && (draft.shop.isEmpty() || draft.date.isEmpty() || draft.tender.isEmpty()))
             return@transaction BillResult("error", "No receipt could be read. Try again with the whole bill flat, in focus and well lit.")
         val result = match(draft)
         when {
@@ -511,7 +515,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                     else -> "Added to your payments as \"$AWAITING\". It is matched to the bank's payment when the statement is imported."
                 } + giftPart(draft, joined ?: id))
             }
-            else -> { keepBill(draft, result.note); result }
+            else -> result.copy(waiting = keepBill(draft, result.note))
         }
     }
 
@@ -539,7 +543,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         }
         // The laptop gives the same id, so a bill read on both is counted once.
         val id = sha("bill-payment|${b.shop}|${b.date}|${b.gift}|0")
-        if (id == main) return ""
+        // The same, with its shop corrected since.
+        if (id == main || db.rawQuery("SELECT 1 FROM payment_shops WHERE transaction_id = ?", arrayOf(id)).use { it.moveToFirst() }) return ""
         val values = ContentValues().apply {
             put("id", id); put("date", day.toString())
             put("account", GIFT_ACCOUNT); put("description", mask(b.shop).take(300))
@@ -560,8 +565,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
      * it is "Awaiting statement" and is swapped for the bank's payment when that arrives ([resolveAwaiting]).
      */
     private fun addAwaiting(b: BillDraft): String {
-        // Read again after its date was corrected to this one: it is the same bill.
-        db.rawQuery("SELECT t.id FROM payment_dates d JOIN transactions t ON t.id = d.transaction_id WHERE t.date = ? AND t.description = ? AND t.pence = ?",
+        // Read again after its date or shop was corrected to this one: it is the same bill.
+        db.rawQuery("SELECT t.id FROM (SELECT transaction_id FROM payment_dates UNION SELECT transaction_id FROM payment_shops) d JOIN transactions t ON t.id = d.transaction_id WHERE t.date = ? AND t.description = ? AND t.pence = ?",
             arrayOf(b.date, mask(b.shop).take(300), (-b.due).toString())).use { if (it.moveToFirst()) return it.getString(0) }
         val id = sha("bill-payment|${b.shop}|${b.date}|${b.total}|${b.items.size}")
         val values = ContentValues().apply {
@@ -656,6 +661,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     private fun dropWaiting(id: String, manual: Boolean) {
         forgetTrip(id)
         db.execSQL("DELETE FROM payment_dates WHERE transaction_id = ?", arrayOf<Any>(id))
+        db.execSQL("DELETE FROM payment_shops WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM bill_orders WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM items WHERE transaction_id = ?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM transactions WHERE id = ?", arrayOf<Any>(id))
@@ -719,12 +725,13 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         return BillResult("review", "No payment of ${Money.format(b.due)} at ${b.shop} yet. It is tried again after each import or sync.")
     }
 
-    private fun keepBill(b: BillDraft, note: String) {
+    private fun keepBill(b: BillDraft, note: String): String {
         val id = sha("bill|${b.shop}|${b.date}|${b.total}|" + b.items.joinToString("|") { "${it.name}:${it.pence}" })
         val items = org.json.JSONArray(b.items.map { org.json.JSONObject().put("name", it.name).put("quantity", it.quantity)
             .put("pence", it.pence).put("saved", it.saved) })
         db.execSQL("INSERT OR REPLACE INTO bills (id, shop, date, total, tender, items, note, gift) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             arrayOf<Any>(id, b.shop, b.date, b.total, b.tender, items.toString(), note, b.gift))
+        return id
     }
 
     fun pendingBills(): List<Pending> = db.rawQuery("SELECT id, shop, date, total, tender, items, note, gift FROM bills ORDER BY date DESC",
@@ -765,15 +772,67 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     }
 
     /** You chose the payment (and perhaps corrected the items). */
-    fun attachBill(billId: String, transactionId: String, items: List<BillItem>) = transaction {
+    fun attachBill(billId: String, transactionId: String, items: List<BillItem>, checked: BillDraft? = null) = transaction {
         replaceItems(transactionId, items)
-        val bill = pendingBills().firstOrNull { it.id == billId }?.draft
+        val bill = checked ?: pendingBills().firstOrNull { it.id == billId }?.draft
         if (!bill?.date.isNullOrEmpty()) putOrder(transactionId, listOf(bill!!.date), 1)
         val paid = entries().firstOrNull { it.id == transactionId }
         // A part paid by gift card is a payment of its own, unless the one you chose covers the whole bill.
         if (bill != null && bill.gift > 0 && paid != null && -paid.pence < bill.total && paid.account != GIFT_ACCOUNT)
             giftPart(bill.copy(date = bill.date.ifEmpty { paid.date.toString() }, shop = bill.shop.ifBlank { paid.description }), transactionId)
         db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(billId))
+    }
+
+    /**
+     * A waiting bill you checked, with the shop, date, total or items you corrected: matched to its payment, or added as one.
+     */
+    fun addChecked(billId: String, bill: BillDraft): BillResult = transaction {
+        val name = shopName(bill.shop)
+        val day = runCatching { LocalDate.parse(bill.date) }.getOrNull() ?: throw IllegalArgumentException("Choose the date on the bill.")
+        checkDay(day)
+        require(bill.total in 1..100_000_000L) { "Enter the total that was paid." }
+        val result = saveBill(bill.copy(shop = name))
+        if (result.waiting != billId) dropBill(billId)
+        result
+    }
+
+    /** A shop's name as it is kept: tidy, without long numbers, and with a letter in it. */
+    private fun shopName(shop: String): String {
+        val name = mask(shop.replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim())
+        require(name.length <= 60 && name.count { it.isLetterOrDigit() } >= 2) { "Type the shop's name, up to 60 characters." }
+        return name
+    }
+
+    /**
+     * Corrects the shop of a payment that came from a bill, or was typed in, with its gift card part. The bank's own payment
+     * keeps the bank's words. It may be the name the bank's payment was waiting for, so that is tried again.
+     */
+    fun setShop(id: String, shop: String): String = transaction {
+        val name = shopName(shop)
+        val entry = entries().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Unknown payment.")
+        require(entry.ownDate) { "This name is from your bank's statement." }
+        for (moved in listOfNotNull(id, giftParts()[id]?.id)) putShop(moved, name, now())
+        applyShops()
+        retryBills()
+        refresh()
+        "Shop changed to $name."
+    }
+
+    private fun putShop(id: String, shop: String, changed: String) =
+        db.execSQL("INSERT INTO payment_shops (transaction_id, shop, changed) VALUES (?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET " +
+            "shop = excluded.shop, changed = excluded.changed WHERE excluded.changed >= payment_shops.changed", arrayOf<Any>(id, shop, changed))
+
+    private fun applyShops() = db.execSQL("UPDATE transactions SET description = (SELECT s.shop FROM payment_shops s WHERE s.transaction_id = transactions.id) " +
+        "WHERE id IN (SELECT transaction_id FROM payment_shops)")
+
+    private fun shopsJson() = org.json.JSONArray().also { list ->
+        db.rawQuery("SELECT transaction_id, shop, changed FROM payment_shops", emptyArray<String>()).use { c ->
+            while (c.moveToNext()) list.put(org.json.JSONObject().put("transaction_id", c.getString(0)).put("shop", c.getString(1)).put("changed", c.getString(2)))
+        }
+    }
+
+    private fun checkDay(date: LocalDate) {
+        if (date.isAfter(LocalDate.now().plusDays(1)) || date.year < 2015) throw IllegalArgumentException("Choose a date up to today.")
     }
 
     fun dropBill(billId: String) = db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(billId))
@@ -783,7 +842,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
      * own payment stays on the bank's date, and the date its bill was ordered is corrected. Returns what was done.
      */
     fun setDate(id: String, date: LocalDate): String = transaction {
-        if (date.isAfter(LocalDate.now().plusDays(1)) || date.year < 2015) throw IllegalArgumentException("Choose a date up to today.")
+        checkDay(date)
         val entry = entries().firstOrNull { it.id == id } ?: throw IllegalArgumentException("Unknown payment.")
         if (entry.ownDate) {
             for (moved in listOfNotNull(id, giftParts()[id]?.id)) putDate(moved, date.toString(), now())
@@ -1031,7 +1090,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .put("categoryParents", org.json.JSONObject(parents() as Map<*, *>))
             .put("openings", org.json.JSONArray(openings().map {
                 org.json.JSONObject().put("account", it.account).put("date", it.date.toString()).put("pence", it.pence)
-            })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson()).put("trips", tripsJson()).put("refunds", refundsJson())
+            })).put("layouts", layoutsJson()).put("orders", ordersJson()).put("dates", datesJson()).put("shops", shopsJson()).put("trips", tripsJson()).put("refunds", refundsJson())
             .also { sent -> savingsStartParts()?.let { (pence, changed) -> sent.put("savingsStart", org.json.JSONObject().put("pence", pence).put("changed", changed)) } }
     }
 
@@ -1153,6 +1212,15 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                     runCatching { LocalDate.parse(date) }.isSuccess) putDate(it.optString("transaction_id"), date, changedAt)
             }
             applyDates()
+        }
+        reply.optJSONArray("shops")?.let { list ->
+            for (i in 0 until list.length()) list.optJSONObject(i)?.let {
+                val shop = it.optString("shop")
+                val changedAt = it.optString("changed")
+                if (Regex("[0-9a-f]{24}").matches(it.optString("transaction_id")) && Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt) &&
+                    shop.isNotBlank() && shop.length <= 60) putShop(it.optString("transaction_id"), mask(shop), changedAt)
+            }
+            applyShops()
         }
         setSetting(SYNCED_IMPORT, lastImport().toString())
         // Subcategories as the laptop now has them (it has taken any made here).

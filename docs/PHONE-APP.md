@@ -131,7 +131,11 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   full value, waiting for you to choose its card (below). One paid part by gift card and part by bank card
   is one row, at what the bank card paid, with its gift card part noted and taken off your gift cards. A PDF
   may hold several bills: each is read, and invoices paid together are saved as one.
-- **Putting a bill right:** open its payment. **Change date** moves it, for example when the bill printed no year.
+- **The shop's name** is read from the top of the bill, or from "Thank you for shopping at …". A company named only in the
+  small print ("brought to you by …") is not taken for the shop. If the name, date or total cannot be read, the bill opens
+  under **Check this bill**: type what is missing and press **Add to payments**.
+- **Putting a bill right:** open its payment. **Change shop** corrects the name, until your bank's payment is matched (after
+  that, the bank's name stays). **Change date** moves it, for example when the bill printed no year.
   Once your bank's payment is matched, the bank's date stays and **Change order date** corrects when it was ordered.
   If what the bill calls a card was a gift card, such as a one4all Visa, switch on **Paid by gift card** (or
   **The £… was a gift card too**, where a gift card already paid part): it stays one payment, counts as paid by gift

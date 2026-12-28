@@ -492,17 +492,28 @@ public final class App {
                 Map<?, ?> m = object(body);
                 if (!(m.get("items") instanceof List<?> list) || list.size() > 100)
                     throw new IllegalArgumentException("Up to 100 items.");
-                List<Receipts.Line> lines = new ArrayList<>();
-                for (Object o : list) {
-                    if (!(o instanceof Map<?, ?> item) || !(item.get("name") instanceof String name))
-                        throw new IllegalArgumentException("Each item needs a name.");
-                    long quantity = whole(item, "quantity");
-                    lines.add(new Receipts.Line(java.time.LocalDate.now(), "", name.strip(),
-                            (int) Math.min(quantity, 1000), whole(item, "pence"), "",
-                            item.get("saved") == null ? 0 : Math.max(0, whole(item, "saved"))));
-                }
+                List<Receipts.Line> lines = itemLines(list);
                 if (m.get("bill") instanceof String bill) store.attachWaiting(bill, text(m, "id"), lines);
                 else store.setItems(text(m, "id"), lines, Boolean.TRUE.equals(m.get("unknown")));
+            }
+            case "/api/bill/add" -> {
+                // {"id" of a waiting bill or "", "shop", "date", "total", "tender", "gift", "items"}, as you checked them
+                Map<?, ?> m = object(body);
+                if (!(m.get("items") instanceof List<?> list) || list.size() > 100) throw new IllegalArgumentException("Up to 100 items.");
+                String tender = m.get("tender") instanceof String t && Set.of("card", "cash", "gift").contains(t) ? t : "";
+                List<Map<String, Object>> items = new ArrayList<>();
+                for (var l : itemLines(list)) {
+                    if (l.name().isBlank() || l.name().length() > 60 || l.quantity() < 1 || l.pence() < 0)
+                        throw new IllegalArgumentException("Check the item name, quantity and price.");
+                    items.add(Store.map("name", l.name(), "quantity", l.quantity(), "pence", l.pence(), "saved", l.saved()));
+                }
+                if (!text(m, "date").matches("\\d{4}-\\d\\d-\\d\\d")) throw new IllegalArgumentException("Choose the date on the bill.");
+                result = store.addChecked(m.get("id") instanceof String id ? id : "", Store.map("shop", text(m, "shop"), "date", text(m, "date"),
+                        "total", whole(m, "total"), "tender", tender, "gift", m.get("gift") == null ? 0L : whole(m, "gift"), "items", items));
+            }
+            case "/api/shop" -> {
+                Map<?, ?> m = object(body);
+                result = Store.map("note", store.setShop(text(m, "id"), text(m, "shop")));
             }
             case "/api/bill/delete" -> store.dropBill(text(object(body), "id"));
             case "/api/product/undo" -> store.undoAutoName(text(object(body), "name"));
@@ -553,8 +564,23 @@ public final class App {
     }
 
     /** Words or a photo with no prices and no total are not a receipt; saving them would leave an empty bill to check. */
+    private static List<Receipts.Line> itemLines(List<?> list) {
+        List<Receipts.Line> lines = new ArrayList<>();
+        for (Object o : list) {
+            if (!(o instanceof Map<?, ?> item) || !(item.get("name") instanceof String name))
+                throw new IllegalArgumentException("Each item needs a name.");
+            long quantity = whole(item, "quantity");
+            lines.add(new Receipts.Line(java.time.LocalDate.now(), "", name.strip(),
+                    (int) Math.min(quantity, 1000), whole(item, "pence"), "",
+                    item.get("saved") == null ? 0 : Math.max(0, whole(item, "saved"))));
+        }
+        return lines;
+    }
+
+    /** A bill whose prices are too faint can still be filled in by you, when its shop, date and payment were read. */
     private static Map<String, Object> readable(Map<String, Object> bill) {
-        if (((List<?>) bill.get("items")).isEmpty() && Long.valueOf(0).equals(bill.get("total")))
+        if (((List<?>) bill.get("items")).isEmpty() && Long.valueOf(0).equals(bill.get("total"))
+                && ("".equals(bill.get("shop")) || "".equals(bill.get("date")) || "".equals(bill.get("tender"))))
             throw new IllegalArgumentException("No receipt could be read from that. Use the whole receipt, with its prices.");
         return bill;
     }

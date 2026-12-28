@@ -44,6 +44,13 @@ public final class Bill {
     private static final Pattern DUE = Pattern.compile("(?i)\\b(balance d\\w{0,2}|to pay|amount due)\\b");
     /** An order page puts how many beside the price, under the name: "Qty: 1  £9.99". */
     private static final Pattern QTY_ROW = Pattern.compile("(?i)^[qo0][ti1l][yv]\\s?[:.]?\\s?(\\d{1,2}|[Il|])$");
+    /** A product code alone beside the price, with how many; the name is on the row below. */
+    private static final Pattern CODE = Pattern.compile("^[A-Za-z]{0,2}\\d{2,}(?:-\\d{2,})+(?:\\s+(\\d{1,2}))?$");
+    /** What a product is like, under its name: "Colour : Blue". */
+    private static final Pattern TRAIT = Pattern.compile("(?i)^(style|colou?r|size|sku|product code|item (no|code))\\s*[:.#]");
+    /** Columns "Item  Qty  Price": how many is the last figure before the price. */
+    private static final Pattern ITEM_QTY_PRICE = Pattern.compile("(?i)\\b(item|description|product)\\b.*\\bqty\\b.*\\b(price|total|amount)\\b");
+    private static final Pattern LAST_COUNT = Pattern.compile("(?<=\\S)\\s+(\\d{1,2})$");
     /** Rows of an order page that are not part of a product's name. */
     private static final Pattern ORDER_WORDS = Pattern.compile(
             "(?i)(:|\\b(deliver\\w*|arriv\\w*|collect\\w*|di?e?spatch\\w*|return\\w*|orders?|ordered|sold by|details)\\b)");
@@ -288,7 +295,8 @@ public final class Bill {
         List<String> unpriced = new ArrayList<>(); // names among the items whose price was not read
         List<Integer> unpricedAt = new ArrayList<>();
         List<Long> unpricedSaved = new ArrayList<>(); // money off read under each of them
-        boolean savingColumn = false, qtyColumn = false;
+        boolean savingColumn = false, qtyColumn = false, countLast = rows.stream().anyMatch(r -> ITEM_QTY_PRICE.matcher(r).find());
+        int used = -1; // a row already used as the name of the code above it
         long due = 0; // what was left to pay after money off taken at the end
         // The heading is often faint, or its words sit at different heights, so it cannot be relied on. A row
         // that ends in a price and then 0.00 or money off shows the second column is there all the same.
@@ -297,14 +305,16 @@ public final class Bill {
             String text = rows.get(index);
             // A leading 1 is often read apart from the rest of its number: "1 0.50" is 10.50.
             // It may also come out as a small L or capital i: "l.89" is 1.89.
-            String row = text.replaceAll("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))", "$11")
-                    .replaceAll("(?<![\\d.,])([-£E]?1) (?=\\d{1,2}[.,]\\d\\d)", "$1");
+            String row = text.replaceAll("(?<![\\p{L}\\d])([-£E]?)[lI]\\s?(?=[.,]\\s?\\d\\d(?!\\d))", "$11");
+            // After a product code, "1 9.00" is one at 9.00.
+            if (!row.matches("[A-Za-z]{0,2}\\d{2,}(-\\d{2,})+\\s.*")) row = row.replaceAll("(?<![\\d.,])([-£E]?1) (?=\\d{1,2}[.,]\\d\\d)", "$1");
+            if (index == used) continue;
             if (PHONE_BAR.matcher(row).find()) continue;
             Matcher price = PRICE.matcher(row);
             if (!price.find()) {
                 if (items.isEmpty() && SAVING_COLUMN.matcher(row).find()) savingColumn = true;
                 if (items.isEmpty() && QTY_COLUMN.matcher(row).find()) qtyColumn = true;
-                if (!pastItems && !items.isEmpty() && !NOT_AN_ITEM.matcher(row).find()
+                if (!pastItems && !items.isEmpty() && !NOT_AN_ITEM.matcher(row).find() && !TRAIT.matcher(row).find()
                         && !row.matches("(?i).*(kg|/kg|@|coupon|reward|off|cut|plus).*")
                         && row.chars().filter(Character::isLetter).count() >= 4) {
                     unpriced.add(row);
@@ -368,6 +378,35 @@ public final class Bill {
             // "2 x £2.89" on the same row as the item gives the quantity. The line's price divided by the
             // unit price is more reliable than the count read, which can merge with a product code.
             int quantity = 1;
+            Matcher last = countLast ? LAST_COUNT.matcher(name) : null;
+            if (last != null && last.find()) {
+                quantity = Math.max(1, Integer.parseInt(last.group(1)));
+                name = name.substring(0, last.start());
+            }
+            // The price level with "Style" or "Colour": the name is the first row above that is neither.
+            if (TRAIT.matcher(name).find()) {
+                int up = index - 1;
+                while (up >= 0 && TRAIT.matcher(rows.get(up)).find()) up--;
+                if (up < 0 || PRICE.matcher(rows.get(up)).find() || !named(rows.get(up))) continue;
+                name = rows.get(up);
+                Matcher many2 = countLast ? LAST_COUNT.matcher(name) : null;
+                if (many2 != null && many2.find()) {
+                    quantity = Math.max(1, Integer.parseInt(many2.group(1)));
+                    name = name.substring(0, many2.start());
+                }
+                int k = unpriced.lastIndexOf(rows.get(up));
+                if (k >= 0) {
+                    unpriced.remove(k);
+                    unpricedAt.remove(k);
+                    unpricedSaved.remove(k);
+                }
+            }
+            Matcher code = CODE.matcher(name);
+            if (code.matches() && index + 1 < rows.size() && named(rows.get(index + 1)) && !PRICE.matcher(rows.get(index + 1)).find()) {
+                if (code.group(1) != null) quantity = Math.max(1, Integer.parseInt(code.group(1)));
+                used = index + 1;
+                name = rows.get(used);
+            }
             Matcher ordered = QTY_ROW.matcher(name);
             List<String> above = ordered.find() ? nameAbove(rows, index) : List.of();
             if (!above.isEmpty()) {
@@ -456,13 +495,18 @@ public final class Bill {
         for (long part : new long[] {byGift.stream().mapToLong(Long::longValue).sum(), byGift.isEmpty() ? 0 : byGift.get(0)})
             if (gift == 0 && part > 0 && part < total && others.contains(total - part)) gift = part;
         if (gift > 0) tender = cash ? "cash" : "card";
-        String all = String.join("\n", rows), shop = (String) Screenshot.details(all).get("shop");
+        String all = String.join("\n", rows), shop = ShopName.of(rows);
         // Argos's app never names itself on an order, but only it has both a Trolley and a Wishlist along the bottom.
         if (shop.isEmpty() && all.matches("(?is).*\\btrolley\\b.*") && all.matches("(?is).*\\bwishlist\\b.*")) shop = "Argos";
         return Store.map("shop", shop, "date", BillDate.find(rows, LocalDate.now()), "total", total, "tender", tender, "gift", gift,
                 "items", items.stream().limit(100)
                         .map(i -> Store.map("name", i.name(), "quantity", i.quantity(), "pence", i.pence(),
                                 "saved", i.saved())).toList());
+    }
+
+    /** Whether a row may be a product's name. */
+    private static boolean named(String row) {
+        return row.chars().filter(Character::isLetter).count() >= 3 && !NOT_AN_ITEM.matcher(row).find();
     }
 
     /** The product's name on an order page: up to three rows above its "Qty" row, past any product code. */

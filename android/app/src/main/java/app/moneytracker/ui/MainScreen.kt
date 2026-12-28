@@ -117,12 +117,14 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         if (repo == null || uris.isEmpty()) { afterRead(); return null }
         return scope.launch {
             busy = true
+            val held = mutableListOf<String>()
             bills = withContext(Dispatchers.IO) {
                 try { uris.flatMapIndexed { n, uri ->
                     try {
                         val drafts = if (isPdf(uri)) readPdfBill(uri, n, passwords[uri]) else listOf(billReader.read(uri))
                         drafts.map { draft ->
                         val r = repo.saveBill(draft)
+                        if (r.waiting.isNotEmpty()) held += r.waiting
                         val title = listOf(draft.shop.ifBlank { "Bill ${n + 1}" }, draft.date, if (draft.total > 0) app.moneytracker.core.Money.format(draft.total) else "")
                             .filter { it.isNotBlank() }.joinToString(" · ")
                         BillOutcome(title, r.status, r.note)
@@ -134,6 +136,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             }
             session.reload()
             busy = false
+            // One to check is opened, so what could not be read can be filled in at once.
+            held.singleOrNull()?.let { id -> checking = session.pendingBills.firstOrNull { it.id == id } }
             val saved = bills.count { it.status == "saved" }
             val waiting = bills.count { it.status == "review" }
             val said = listOfNotNull(saved.takeIf { it > 0 }?.let { if (it == 1) "1 bill saved" else "$it bills saved" }, waiting.takeIf { it > 0 }?.let { "$it to check" })
@@ -610,6 +614,11 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                     .onSuccess { session.reload(); open = null; toast(it) }
                     .onFailure { toast(it.message ?: "Could not save.") }
             },
+            onShop = { shop ->
+                runCatching { session.repo!!.setShop(e.id, shop) }
+                    .onSuccess { session.reload(); open = null; toast(it) }
+                    .onFailure { toast(it.message ?: "Could not save.") }
+            },
             onPaidByGift = { gift ->
                 runCatching { if (gift) session.repo!!.paidByGiftCard(e.id) else session.repo!!.notByGiftCard(e.id, cash = false) }
                     .onSuccess { session.reload(); open = null; toast(if (gift) "Counted as paid by gift card." else "Waits for your bank statement again.") }
@@ -635,10 +644,17 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     }
 
     checking?.let { bill ->
-        val candidates = remember(bill.id) { session.repo?.candidatesFor(bill.draft.date, bill.draft.due).orEmpty() }
-        BillSheet(bill, candidates, onDismiss = { checking = null },
-            onSave = { payment, items ->
-                session.repo?.attachBill(bill.id, payment, items); session.reload(); checking = null; toast("Bill saved to that payment.")
+        BillSheet(bill, { date, due -> session.repo?.candidatesFor(date, due).orEmpty() }, onDismiss = { checking = null },
+            onAdd = { checked ->
+                runCatching { session.repo!!.addChecked(bill.id, checked) }
+                    .onSuccess { r ->
+                        session.reload()
+                        checking = session.pendingBills.firstOrNull { it.id == r.waiting }
+                        toast(r.note)
+                    }.onFailure { toast(it.message ?: "Could not save.") }
+            },
+            onSave = { payment, checked ->
+                session.repo?.attachBill(bill.id, payment, checked.items, checked); session.reload(); checking = null; toast("Bill saved to that payment.")
             },
             onDelete = { session.repo?.dropBill(bill.id); session.reload(); checking = null; toast("Bill deleted.") })
     }

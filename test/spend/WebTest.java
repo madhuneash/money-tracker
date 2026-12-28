@@ -113,6 +113,21 @@ public class WebTest {
         page.eval("$('month').value = '2025-11'; $('month').onchange()");
         page.waitFor("$('transactions').innerText.includes('Gadgetshop') && $('transactions').innerText.includes('2025-11-20')");
 
+        // ---- a bill whose shop was not read is filled in and added; its shop can be corrected later
+        page.eval("document.querySelector('.tab[data-tab=\"groceries\"]').click(); $('receiptText').value = 'Customer copy\\nTea 3.00\\nTOTAL 3.00\\n19/11/2025'; $('readText').click()");
+        page.waitFor("$('billResult').innerText.includes('Add to payments')");
+        String add = "[...$('billResult').querySelectorAll('button')].find(b => b.textContent === 'Add to payments').click()";
+        page.eval(add);
+        page.waitFor("$('billResult').innerText.includes('Type the shop name first.')");
+        page.eval("$('billResult').querySelector('input[type=text]').value = 'Corner Shop'; " + add);
+        page.waitFor("$('billResult').innerText.includes('Added to your payments')");
+        page.eval("document.querySelector('.tab[data-tab=\"transactions\"]').click()");
+        page.waitFor("$('transactions').innerText.includes('Corner Shop')");
+        String corner = "[...$('transactions').rows].find(r => r.innerText.includes('Corner Shop'))";
+        page.eval("[..." + corner + ".querySelectorAll('button')].find(b => b.textContent === 'Change shop').click(); " + corner + ".querySelector('input[type=text]').value = 'Tea House'");
+        page.eval("[..." + corner + ".querySelectorAll('button')].find(b => b.textContent === 'Save shop').click()");
+        page.waitFor("$('transactions').innerText.includes('Tea House') && !$('transactions').innerText.includes('Corner Shop')");
+
         // ---- old gift cards marked as used up, and put back
         store.add("Monzo", Csv.parse("02/10/2025,VOUCHERSTORE,-80.00\n03/12/2025,VOUCHERSTORE,-80.00\n", false));
         long spent = store.linesForPhone().size();

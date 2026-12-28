@@ -335,12 +335,27 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                onSaveItems: (List<app.moneytracker.core.BillItem>) -> Unit = {},
                parents: Map<String, String> = emptyMap(), onNewCategory: (String, String?) -> String? = { n, _ -> n },
                onGift: (Boolean) -> Unit = {}, giftValue: Long? = null, onGiftValue: (Long) -> Unit = {},
-               onDate: (LocalDate) -> Unit = {}, onPaidByGift: (Boolean) -> Unit = {},
+               onDate: (LocalDate) -> Unit = {}, onShop: (String) -> Unit = {}, onPaidByGift: (Boolean) -> Unit = {},
                trips: List<app.moneytracker.core.TripView> = emptyList(), onTrip: (String, String) -> Unit = { _, _ -> },
                refundOptions: () -> List<Entry> = { emptyList() }, onRefund: (String, String?) -> Unit = { _, _ -> }) {
     val waiting = entry.account == app.moneytracker.data.Repository.AWAITING
     var dating by remember { mutableStateOf(false) }
     if (dating) DateDialog(entry.ordered.firstOrNull()?.takeIf { !entry.ownDate } ?: entry.date, onDismiss = { dating = false }) { dating = false; onDate(it) }
+    var naming by remember { mutableStateOf(false) }
+    if (naming) {
+        var shop by remember { mutableStateOf(entry.description) }
+        FormSheet(onDismissRequest = { naming = false }, title = { Text("Change shop") },
+            text = {
+                Column {
+                    InputField(shop, { shop = it.take(60) }, label = { Text("Shop name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words))
+                    if (waiting) Text("The bank's payment is matched by this name when its statement is imported.", color = Palette.Muted,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = { PopButton(onClick = { naming = false; onShop(shop) }, enabled = shop.isNotBlank() && shop.trim() != entry.description) { ButtonText("Save shop", "Save") } },
+            dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } })
+    }
     var similar by remember { mutableStateOf(true) }
     var note by remember { mutableStateOf(entry.note) }
     TypingSheet(onDismiss = { if (note != entry.note) onNote(note); onDismiss() }) {
@@ -366,8 +381,10 @@ fun EntrySheet(entry: Entry, categories: List<String>, onDismiss: () -> Unit,
                     when { waiting -> "awaiting its statement"; entry.account == app.moneytracker.core.GiftCards.ACCOUNT -> "by another gift card"; else -> "by ${entry.account}" },
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
-            if (entry.ownDate || items.isNotEmpty())
-                TextLink(if (entry.ownDate) "Change date" else "Change order date", { dating = true }, Modifier.padding(top = 4.dp), icon = Icons.Rounded.CalendarMonth)
+            if (entry.ownDate || items.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.padding(top = 4.dp)) {
+                if (entry.ownDate) TextLink("Change shop", { naming = true }, icon = Icons.Rounded.Edit)
+                TextLink(if (entry.ownDate) "Change date" else "Change order date", { dating = true }, icon = Icons.Rounded.CalendarMonth)
+            }
             // What the bill calls a card may be a gift card, such as a one4all Visa.
             val byGift = entry.account == app.moneytracker.core.GiftCards.ACCOUNT
             if (entry.pence < 0 && (waiting || byGift || entry.account == "Cash" && items.isNotEmpty()))

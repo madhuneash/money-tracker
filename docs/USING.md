@@ -214,6 +214,9 @@ can show any product month by month.
    - **Paid by gift card:** taken from that shop's card if you have recorded one with enough left.
      Otherwise it is added to your payments as a **"Gift card"** payment, counted at its full value, and
      waits under **Gift cards** for you to choose its card ([below](#5-gift-cards)).
+   - **The shop could not be read, or is wrong:** type the missing name, date or total beside the bill and press **Add to
+     payments**. For a bill already added, **Change shop** under the payment in **Transactions** corrects the name, until your
+     bank's payment is matched. The phone and the laptop tell each other at the next sync.
    - **Wrong date, or paid by another gift card:** under the payment in **Transactions**, **Change date** corrects it (or the
      order date, once your bank's payment is matched), and **Paid by gift card** says that what the bill calls a card
      was a gift card. It asks first, and **Not paid by gift card** on the same payment puts it back.

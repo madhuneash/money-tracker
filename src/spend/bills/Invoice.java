@@ -685,10 +685,13 @@ public final class Invoice {
 
     private static String shop(List<Row> rows, Set<Integer> inTable) {
         for (Row row : rows) if (AMAZON_ORDER.matcher(row.text()).find()) return "Amazon";
-        StringBuilder outside = new StringBuilder();
+        List<String> outside = new ArrayList<>();
         // "Boots, size 9" inside the table is not the shop.
-        for (int i = 0; i < rows.size(); i++) if (!inTable.contains(i)) outside.append(rows.get(i).text()).append('\n');
-        String known = (String) Screenshot.details(outside.toString()).get("shop");
+        for (int i = 0; i < rows.size(); i++) if (!inTable.contains(i)) outside.add(rows.get(i).text());
+        String thanked = ShopName.thanked(outside);
+        if (!thanked.isEmpty()) return thanked;
+        outside = ShopName.own(outside);
+        String known = ShopName.known(String.join("\n", outside));
         if (!known.isEmpty()) return known;
         Set<String> sellers = new java.util.LinkedHashSet<>();
         for (Row row : rows) {
@@ -700,8 +703,8 @@ public final class Invoice {
         if (sellers.isEmpty()) for (Row row : rows)
             for (List<Word> cell : cells(row))
                 if (COMPANY.matcher(text(cell)).matches() && !text(cell).matches("(?i).*\\b(bill(ed)?|ship|deliver(ed)?) to\\b.*")) return company(text(cell));
-        String site = AnyStatement.site(outside.toString());
-        return site.isEmpty() ? "" : Character.toUpperCase(site.charAt(0)) + site.substring(1);
+        String site = ShopName.titled(AnyStatement.site(String.join("\n", outside))), heading = ShopName.heading(outside);
+        return heading.isEmpty() || ShopName.letter(outside) ? site : heading;
     }
 
     private static String company(String name) {

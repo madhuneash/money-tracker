@@ -125,6 +125,8 @@ public final class Store {
                 + "bills INTEGER NOT NULL, part TEXT NOT NULL, changed TEXT NOT NULL)");
         // Dates you corrected, and when, so the newer of the phone's and this laptop's wins.
         db.run("CREATE TABLE IF NOT EXISTS payment_dates (transaction_id TEXT PRIMARY KEY, date TEXT NOT NULL, changed TEXT NOT NULL)");
+        // Shops you corrected, kept in step with the phone in the same way.
+        db.run("CREATE TABLE IF NOT EXISTS payment_shops (transaction_id TEXT PRIMARY KEY, shop TEXT NOT NULL, changed TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS done_once (name TEXT PRIMARY KEY)");
         Purchases.createTables(db);
         Extras.createTables(db);
@@ -1500,6 +1502,85 @@ public final class Store {
             db.run("DELETE FROM gift_uses WHERE transaction_id = ?", id);
     }
 
+    /**
+     * Corrects the shop of a payment that came from a bill, or was typed in, with its gift card part. The bank's own
+     * payment keeps the bank's words. It may be the name the bank's payment was waiting for, so that is tried again.
+     */
+    public synchronized String setShop(String paymentId, String shop) throws IOException {
+        String name = shopName(shop);
+        return change(() -> {
+            var p = db.rows(VIEW + "WHERE s.id = ?", paymentId).stream().findFirst().map(Store::view)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown payment."));
+            if (!(Boolean) p.get("dated")) throw new IllegalArgumentException("This name is from your bank's statement.");
+            var part = giftParts().get(paymentId);
+            for (String id : part == null ? List.of(paymentId) : List.of(paymentId, (String) part.get("id"))) {
+                db.run("INSERT OR REPLACE INTO payment_shops (transaction_id, shop, changed) VALUES (?, ?, ?)", id, name, now());
+                moveShop(id, name);
+            }
+            refresh();
+            return "Shop changed to " + name + ".";
+        });
+    }
+
+    /** A shop's name as it is kept: tidy, without long numbers, and with a letter in it. */
+    private static String shopName(String shop) {
+        String name = mask(shop.replaceAll("[\\p{Cntrl}\\s]+", " ").strip());
+        if (name.length() > 60 || name.chars().filter(Character::isLetterOrDigit).count() < 2)
+            throw new IllegalArgumentException("Type the shop's name, up to 60 characters.");
+        return name;
+    }
+
+    /** What was bought there moves to the shop with it. */
+    private void moveShop(String id, String shop) {
+        if (db.run("UPDATE transactions SET description = ?, merchant_id = ? WHERE id = ? AND description <> ?", shop, merchant(shop), id, shop) == 0) return;
+        long merchant = merchant(shop);
+        db.run("UPDATE receipts SET merchant_id = ? WHERE transaction_id = ?", merchant, id);
+        for (var i : db.rows("SELECT i.id, p.key, p.name FROM receipt_items i JOIN receipts r ON r.id = i.receipt_id JOIN products p ON p.id = i.product_id "
+                + "WHERE r.transaction_id = ?", id)) {
+            db.run("INSERT OR IGNORE INTO products (merchant_id, key, name) VALUES (?, ?, ?)", merchant, i.get("key"), i.get("name"));
+            db.run("UPDATE receipt_items SET product_id = (SELECT id FROM products WHERE merchant_id = ? AND key = ?) WHERE id = ?", merchant, i.get("key"), i.get("id"));
+        }
+    }
+
+    public synchronized List<Map<String, Object>> shopsForPhone() {
+        return db.rows("SELECT transaction_id, shop, changed FROM payment_shops");
+    }
+
+    /** Takes the phone's corrected shops; the newer change to each payment wins. */
+    public synchronized void mergeShops(List<?> list) throws IOException {
+        if (list.size() > 20_000) throw new IllegalArgumentException("Too much to sync at once.");
+        change(() -> {
+            for (Object o : list)
+                if (o instanceof Map<?, ?> m && m.get("transaction_id") instanceof String id && SYNC_ID.matcher(id).matches()
+                        && m.get("shop") instanceof String shop && !shop.isBlank() && shop.length() <= 60
+                        && m.get("changed") instanceof String changed && changed.matches("20\\d\\d-[0-9T:.Z-]{6,30}"))
+                    db.run("INSERT INTO payment_shops (transaction_id, shop, changed) VALUES (?, ?, ?) ON CONFLICT (transaction_id) DO UPDATE SET "
+                            + "shop = excluded.shop, changed = excluded.changed WHERE excluded.changed > payment_shops.changed", id, mask(shop), changed);
+            applyShops();
+            return null;
+        });
+    }
+
+    private void applyShops() {
+        for (var s : db.rows("SELECT c.transaction_id AS id, c.shop FROM payment_shops c JOIN transactions t ON t.id = c.transaction_id WHERE t.description <> c.shop"))
+            moveShop((String) s.get("id"), (String) s.get("shop"));
+    }
+
+    /**
+     * A bill you checked, with the shop, date, total or items you corrected: matched to its payment, or added as one.
+     * It takes the place of the waiting bill [id], if there is one.
+     */
+    public synchronized Map<String, Object> addChecked(String id, Map<String, Object> bill) throws IOException {
+        bill.put("shop", shopName((String) bill.get("shop")));
+        LocalDate day = LocalDate.parse((String) bill.get("date"));
+        if (day.isAfter(LocalDate.now().plusDays(1)) || day.getYear() < 2015) throw new IllegalArgumentException("Choose a date up to today.");
+        long total = (Long) bill.get("total");
+        if (total <= 0 || total > 100_000_000) throw new IllegalArgumentException("Enter the total that was paid.");
+        Map<String, Object> result = saveBill(bill);
+        if (!id.isEmpty() && !id.equals(result.get("id"))) dropBill(id);
+        return result;
+    }
+
     public synchronized List<Map<String, Object>> datesForPhone() {
         return db.rows("SELECT transaction_id, date, changed FROM payment_dates");
     }
@@ -1683,8 +1764,9 @@ public final class Store {
         if (total <= 0 || total > 100_000_000) throw new IllegalArgumentException("The bill's total could not be read.");
         return change(() -> {
             String id = hash("bill-payment|" + shop + "|" + date + "|" + total + "|" + lines.size());
-            // Read again after its date was corrected to this one: it is the same bill.
-            if (db.value("SELECT s.id FROM payment_dates d JOIN spend_lines s ON s.id = d.transaction_id WHERE s.date = ? AND s.description = ? "
+            // Read again after its date or shop was corrected to this one: it is the same bill.
+            if (db.value("SELECT s.id FROM (SELECT transaction_id FROM payment_dates UNION SELECT transaction_id FROM payment_shops) d "
+                    + "JOIN spend_lines s ON s.id = d.transaction_id WHERE s.date = ? AND s.description = ? "
                     + "AND COALESCE((SELECT SUM(value) FROM gift_uses u WHERE u.transaction_id = s.id), -s.pence) = ?", date, mask(shop), total) instanceof String here) return here;
             long importId = newImport("bill", null, "bill");
             finishImport(importId, insert(id, date, -total, mask(shop), account(account),
@@ -1816,6 +1898,7 @@ public final class Store {
         for (String side : List.of("refund_id", "payment_id"))
             db.run("UPDATE OR IGNORE refund_choices SET " + side + " = ? WHERE " + side + " = ?", real, id);
         db.run("DELETE FROM payment_dates WHERE transaction_id = ?", id);
+        db.run("DELETE FROM payment_shops WHERE transaction_id = ?", id);
         db.run("DELETE FROM bill_orders WHERE transaction_id = ?", id);
         db.run("DELETE FROM receipts WHERE transaction_id = ?", id);
         db.run("DELETE FROM transactions WHERE id = ?", id);
@@ -2471,6 +2554,7 @@ public final class Store {
                 }
             }
             applyDates();
+            applyShops();
             finishImport(typedImport, typed);
             finishImport(statementImport, counts[0] - typed);
             for (var e : rules.entrySet())

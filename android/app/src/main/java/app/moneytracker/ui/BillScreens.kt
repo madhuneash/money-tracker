@@ -16,12 +16,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
 import app.moneytracker.core.Money
 import app.moneytracker.data.Repository
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** What happened to each photo read: saved to a payment, already there, or waiting for you. */
 data class BillOutcome(val title: String, val status: String, val note: String)
@@ -63,43 +68,73 @@ fun PendingBills(pending: List<Repository.Pending>, onOpen: (Repository.Pending)
     }
 }
 
-/** Check a waiting bill: correct the items, pick its payment, or delete it. */
+/**
+ * Check a waiting bill: its shop, date, total and items. Then add it as a payment of its own, or put it on one the
+ * bank already has. [candidates]: the payments near a date and amount.
+ */
 @Composable
-fun BillSheet(bill: Repository.Pending, candidates: List<Repository.Candidate>, onDismiss: () -> Unit,
-              onSave: (String, List<BillItem>) -> Unit, onDelete: () -> Unit) {
+fun BillSheet(bill: Repository.Pending, candidates: (String, Long) -> List<Repository.Candidate>, onDismiss: () -> Unit,
+              onAdd: (BillDraft) -> Unit, onSave: (String, BillDraft) -> Unit, onDelete: () -> Unit) {
+    var shop by remember { mutableStateOf(bill.draft.shop) }
+    var date by remember { mutableStateOf(bill.draft.date) }
+    var paid by remember { mutableStateOf(if (bill.draft.total > 0) Money.plain(bill.draft.total) else "") }
+    var dating by remember { mutableStateOf(false) }
+    val total = runCatching { Money.pence(paid.ifBlank { "0" }) }.getOrDefault(0L)
+    // The gift card part only stands with the total it was read with.
+    val gift = if (total == bill.draft.total) bill.draft.gift else 0L
+    if (dating) DateDialog(runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now()), onDismiss = { dating = false }) { dating = false; date = it.toString() }
+    val near = remember(date, total) { candidates(date, total - gift) }
     val items = remember { mutableStateListOf(*bill.draft.items.toTypedArray()) }
-    var chosen by remember { mutableStateOf(candidates.firstOrNull { -it.pence == bill.draft.due }?.id) }
+    var chosen by remember(near, total) { mutableStateOf(near.firstOrNull { total > 0 && -it.pence == total - gift }?.id) }
     val sum = items.sumOf { it.pence }
     TypingSheet(onDismiss = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
-            Text("${bill.draft.shop.ifBlank { "Bill" }} · ${bill.draft.date.ifBlank { "no date read" }}", style = MaterialTheme.typography.titleMedium)
+            Text("Check this bill", style = MaterialTheme.typography.titleMedium)
             Text(bill.note, color = Palette.Amber, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+            InputField(shop, { shop = it.take(60) }, label = { Text("Shop name") }, singleLine = true, isError = shop.isBlank(),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words))
+            InputField(paid, { s -> paid = Money.typed(paid, s, 8) }, label = { Text("Total paid") }, singleLine = true, isError = total <= 0,
+                prefix = { Text(Money.symbol) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            TextLink(runCatching { "Bought on " + LocalDate.parse(date).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)) }.getOrDefault("Choose the date"),
+                { dating = true }, Modifier.padding(top = 4.dp), icon = Icons.Rounded.CalendarMonth)
             Spacer(Modifier.height(12.dp))
             Text("Items (check each line)", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             items.forEachIndexed { i, item -> ItemEditor(item, onChange = { items[i] = it }, onRemove = { items.removeAt(i) }) }
             TextLink("Add a line", onClick = { items.add(BillItem("", 1, 0)) }, icon = Icons.Rounded.Add)
-            Text("Items add up to ${Money.format(sum)}" + if (bill.draft.total > 0) " · total read ${Money.format(bill.draft.total)}" else "",
-                color = if (sum == bill.draft.total) Palette.Green else Palette.Amber, style = MaterialTheme.typography.bodySmall)
-            if (bill.draft.gift > 0) Text("${Money.format(bill.draft.gift)} by gift card, ${Money.format(bill.draft.due)} by ${if (bill.draft.tender == "cash") "cash" else "bank card"}. " +
-                "Choose the ${Money.format(bill.draft.due)} payment; the gift card part is added for you.",
+            Text("Items add up to ${Money.format(sum)}" + if (total > 0) " · total ${Money.format(total)}" else "",
+                color = if (sum == total) Palette.Green else Palette.Amber, style = MaterialTheme.typography.bodySmall)
+            if (gift > 0) Text("${Money.format(gift)} by gift card, ${Money.format(total - gift)} by ${if (bill.draft.tender == "cash") "cash" else "bank card"}. " +
+                "Choose the ${Money.format(total - gift)} payment if it is listed; the gift card part is added for you.",
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(14.dp))
             Text("Which payment was it?", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-            if (candidates.isEmpty()) Text("No payments near that date yet. Import the statement, then come back.",
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
-            for (c in candidates) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { chosen = c.id }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { chosen = null }
+                .background(if (chosen == null) Palette.CardHigh else Palette.Surface).padding(end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(chosen == null, { chosen = null })
+                Column(Modifier.weight(1f)) {
+                    Text("Not here yet: add it as a new payment", style = MaterialTheme.typography.bodySmall)
+                    Text(if (bill.draft.tender == "cash") "Paid in cash" else "Matched to the bank's payment when its statement is imported", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            for (c in near) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { chosen = c.id }
                 .background(if (chosen == c.id) Palette.CardHigh else Palette.Surface).padding(start = 0.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(chosen == c.id, { chosen = c.id })
                 Column(Modifier.weight(1f)) {
                     Text(c.description, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     Text("${c.date} · ${c.account}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 }
-                Text(Money.format(c.pence), color = if (-c.pence == bill.draft.due) Palette.Green else Palette.Text,
+                Text(Money.format(c.pence), color = if (-c.pence == total - gift) Palette.Green else Palette.Text,
                     style = MaterialTheme.typography.bodySmall)
             }
+            val missing = listOfNotNull("the shop name".takeIf { shop.isBlank() }, "the date".takeIf { date.isBlank() }, "the total".takeIf { total <= 0 })
+            if (chosen == null && missing.isNotEmpty()) Text("To add it, fill in " + missing.joinToString(" and ") + ".", color = Palette.Amber,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
             EdgeRow(Modifier.padding(top = 14.dp)) {
-                PopButton(onClick = { chosen?.let { onSave(it, items.filter { i -> i.name.isNotBlank() }) } },
-                    enabled = chosen != null && items.any { it.name.isNotBlank() }) { ButtonText("Save to this payment", "Save to payment") }
+                val checked = bill.draft.copy(shop = shop.trim(), date = date, total = total, gift = gift, items = items.filter { it.name.isNotBlank() })
+                val to = chosen
+                if (to == null) PopButton(onClick = { onAdd(checked) }, enabled = missing.isEmpty()) { ButtonText("Add to payments", "Add") }
+                else PopButton(onClick = { onSave(to, checked) }, enabled = checked.items.isNotEmpty()) { ButtonText("Save to this payment", "Save to payment") }
                 TextButton(onClick = onDelete) { Text("Delete bill", color = Palette.Red) }
             }
         }
@@ -114,20 +149,29 @@ private fun ItemEditor(item: BillItem, onChange: (BillItem) -> Unit, onRemove: (
     fun worth(s: String) = runCatching { Money.pence(s.ifBlank { "0" }) }.getOrNull()
     var price by remember { mutableStateOf(written(item.pence)) }
     if (worth(price) != item.pence) price = written(item.pence)
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val name: @Composable (Modifier) -> Unit = { m ->
         InputField(item.name, { onChange(item.copy(name = it.take(60))) }, singleLine = true, placeholder = { Text("Item") },
-            modifier = Modifier.weight(1f), textStyle = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.width(6.dp))
+            modifier = m, textStyle = MaterialTheme.typography.bodySmall)
+    }
+    val rest: @Composable RowScope.() -> Unit = {
         InputField(item.quantity.toString(), { s -> s.filter(Char::isDigit).take(3).toIntOrNull()?.let { onChange(item.copy(quantity = it.coerceAtLeast(1))) } },
-            singleLine = true, clearable = false, modifier = Modifier.width(56.dp), textStyle = MaterialTheme.typography.bodySmall,
+            singleLine = true, clearable = false, modifier = Modifier.width((40 + 16 * scale).dp), textStyle = MaterialTheme.typography.bodySmall,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         Spacer(Modifier.width(6.dp))
         InputField(price, { s ->
             price = Money.typed(price, s, 8)
             worth(price)?.let { onChange(item.copy(pence = it)) }
-        }, singleLine = true, clearable = false, prefix = { Text(app.moneytracker.core.Money.symbol) }, modifier = Modifier.width(96.dp), textStyle = MaterialTheme.typography.bodySmall,
+        }, singleLine = true, clearable = false, prefix = { Text(app.moneytracker.core.Money.symbol) }, modifier = Modifier.width((36 + 60 * scale).dp), textStyle = MaterialTheme.typography.bodySmall,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove line", tint = Palette.Muted) }
+    }
+    // Beside the count and price only where the name still has room to be read; otherwise on a line of its own.
+    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / scale >= 420)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) { name(Modifier.weight(1f)); Spacer(Modifier.width(6.dp)); rest() }
+    else Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+        name(Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) { rest() }
     }
 }
 
