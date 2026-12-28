@@ -167,6 +167,7 @@ class DocsPicturesTest {
             compose.onNodeWithContentDescription("Calendar").performClick() // Add is hidden while it is open
             compose.waitForIdle()
             compose.onNodeWithContentDescription("Add a payment").performClick()
+            see("Take bill photo"); shot("phone-add-choice", having = "Take bill photo"); tap("Type it in")
             see("Amount debited")
             for (k in listOf("1", "2", ".", "5", "0")) compose.onAllNodesWithText(k).onLast().performClick()
             shot("phone-add")

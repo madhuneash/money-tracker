@@ -85,6 +85,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     DisposableEffect(Unit) { onDispose { Notices.clear() } }
     var queue by remember { mutableStateOf<List<Staged>>(emptyList()) }
     var adding by remember { mutableStateOf(false) }
+    var choosingAdd by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Entry?>(null) }
     var busy by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Importer.Result>>(emptyList()) }
@@ -117,6 +118,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         if (repo == null || uris.isEmpty()) { afterRead(); return null }
         return scope.launch {
             busy = true
+            toast(if (uris.size == 1) "Reading the bill…" else "Reading ${uris.size} bills…")
             val held = mutableListOf<String>()
             bills = withContext(Dispatchers.IO) {
                 try { uris.flatMapIndexed { n, uri ->
@@ -141,32 +143,35 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             val saved = bills.count { it.status == "saved" }
             val waiting = bills.count { it.status == "review" }
             val said = listOfNotNull(saved.takeIf { it > 0 }?.let { if (it == 1) "1 bill saved" else "$it bills saved" }, waiting.takeIf { it > 0 }?.let { "$it to check" })
-                .joinToString(", ").ifEmpty { "No bills saved." }
+                .joinToString(", ").ifEmpty { ("No bills saved. " + (bills.singleOrNull()?.note ?: "")).trim() }
             toast(said)
             Notices.post(Icons.Rounded.ReceiptLong, if (pdf) "Bill PDFs read" else "Bill photos read", said)
         }
     }
     val pickBills = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { readBills(it) }
+    fun choosePhotos() {
+        session.holdLock()
+        pickBills.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     val pickBillPdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { readBills(it.take(20), pdf = true) }
 
     // The camera app writes one photo into the private cache; it is read, then overwritten and deleted.
-    var shot by remember { mutableStateOf<Pair<java.io.File, Uri>?>(null) }
     val takeBill = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val (file, uri) = shot ?: return@rememberLauncherForActivityResult
-        shot = null
+        val (file, uri) = session.shot ?: return@rememberLauncherForActivityResult
+        session.shot = null
         if (taken && file.length() > 0) readBills(listOf(uri)) { app.moneytracker.data.Capture.wipe(file) }
         else app.moneytracker.data.Capture.wipe(file)
     }
     fun openCamera() {
         val photo = app.moneytracker.data.Capture.newPhoto(context)
-        shot = photo
+        session.shot = photo
         session.holdLock()
         try {
             takeBill.launch(photo.second)
         } catch (e: android.content.ActivityNotFoundException) {
             app.moneytracker.data.Capture.wipe(photo.first)
-            shot = null
+            session.shot = null
             toast("No camera app was found. Take a photo with your camera, then use Bill photos.")
         }
     }
@@ -307,7 +312,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     LaunchedEffect(session.shared) {
         val sent = session.shared ?: return@LaunchedEffect
         snapshotFlow { busy || sorting }.first { !it }
-        settingsOpen = false; adding = false; open = null; go(Tab.ACCOUNTS)
+        settingsOpen = false; adding = false; choosingAdd = false; open = null; go(Tab.ACCOUNTS)
         val bills = mutableListOf<app.moneytracker.data.Shared.File>()
         val statements = mutableListOf<app.moneytracker.data.Shared.File>()
         val unsure = mutableListOf<app.moneytracker.data.Shared.File>()
@@ -443,7 +448,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         floatingActionButton = {
             AnimatedVisibility((tab == Tab.HOME || tab == Tab.STATS) && !Ui.selecting && !Ui.hideAdd && !Ui.readingDown,
                 enter = scaleIn(spring(Spring.DampingRatioMediumBouncy)) + fadeIn(), exit = scaleOut() + fadeOut()) {
-                PopButton(onClick = { haptic(HapticFeedbackType.ContextClick); adding = true }, shape = MaterialTheme.shapes.large) {
+                PopButton(onClick = { haptic(HapticFeedbackType.ContextClick); choosingAdd = true }, shape = MaterialTheme.shapes.large) {
                     Icon(Icons.Rounded.Add, "Add a payment")
                     AnimatedVisibility(!short && !cramped && bar.state.collapsedFraction < 0.5f) { Row { Spacer(Modifier.width(8.dp)); Text("ADD", letterSpacing = 1.5.sp) } }
                 }
@@ -461,7 +466,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             CompositionLocalProvider(LocalPageActive provides (page == pager.currentPage)) {
                 when (Tab.entries[page]) {
                     Tab.HOME -> TransactionsScreen(session.shown, accounts = session.entries, onOpen = { open = it }, onImport = { go(Tab.ACCOUNTS) }, itemized = session.itemized,
-                        openings = session.openings, onDelete = { askDelete = it }, onShare = sharePayments, onAdd = { adding = true },
+                        openings = session.openings, onDelete = { askDelete = it }, onShare = sharePayments, onAdd = { choosingAdd = true },
                         onDuplicate = { askCopy = it }, onCategory = { swapping = it }, onRefresh = refresh, savingsStart = session.savingsStart)
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
@@ -481,7 +486,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         onPickCsv = { a -> csvAccount = a; session.holdLock(); pickCsv.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel")) },
                         bills = bills, pending = session.pendingBills,
                         onTakeBill = { openCamera() },
-                        onPickBills = { session.holdLock(); pickBills.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onPickBills = { choosePhotos() },
                         onPickBillPdfs = { session.holdLock(); pickBillPdfs.launch(arrayOf("application/pdf")) },
                         onOpen = { open = it }, onOpenBill = { checking = it }, queue = queue, openings = session.openings, layouts = session.layouts,
                         onForgetLayout = { l -> session.repo?.forgetLayout(l.key); session.reload(); toast("Forgotten. The next one will ask again.") },
@@ -658,6 +663,9 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             },
             onDelete = { session.repo?.dropBill(bill.id); session.reload(); checking = null; toast("Bill deleted.") })
     }
+
+    if (choosingAdd) AddSheet(busy, { choosingAdd = false }, onTake = { choosingAdd = false; openCamera() },
+        onPick = { choosingAdd = false; choosePhotos() }, onType = { choosingAdd = false; adding = true })
 
     AnimatedVisibility(adding, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         BackHandler { adding = false }

@@ -123,8 +123,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   Any bank's PDF works: the first from a new bank is shown to you to be named, and after that it is known
   ([how it is checked](USING.md#statement-pdfs-any-bank)). **Undo** beside the result takes out what the file added,
   until the next sync with your laptop. **Forget** under *Kinds of statement learned* makes it ask again.
-- **Cash payments:** press **+**, type the amount on the keypad and choose a category.
-- **Bills:** Accounts → **Take photo** opens your camera app, or **Bill photos** picks up to 10 photos you
+- **Adding a transaction:** press **+** on Home or Stats, then **Take bill photo**, **Choose bill photos** or **Type it in**.
+- **Cash payments:** **+**, then **Type it in**: type the amount on the keypad and choose a category.
+- **Bills:** **+** → **Take bill photo**, or Accounts → **Take photo**, opens your camera app, or **Bill photos** picks up to 10 photos you
   already have. They are read on the phone with ML Kit (no internet) and never kept. Matching works as
   on the laptop: a bill with no bank payment yet is added as **"Awaiting statement"** and matched when
   the statement arrives. A bill paid by gift card is added straight away as a **"Gift card"** payment at its

@@ -83,6 +83,45 @@ class ShareOnDeviceTest {
         assertNull("nor is coming back to it from recent apps", Shared.from(context, again))
     }
 
+    /** The + button's camera: a stand-in for the camera app hands back a photo of an invented bill, while the phone is turned. */
+    @Test fun billPhotoFromTheAddButton() {
+        tools.runOnMainSync { app.session.open(app.session.vault.create("246824".toCharArray())) }
+        val asked = java.util.concurrent.atomic.AtomicReference<Uri>()
+        val camera = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action != android.provider.MediaStore.ACTION_IMAGE_CAPTURE) return null
+                @Suppress("DEPRECATION") val to = intent.getParcelableExtra<Uri>(android.provider.MediaStore.EXTRA_OUTPUT)!!
+                val photo = android.graphics.Bitmap.createBitmap(1000, 1200, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(photo).apply { drawColor(android.graphics.Color.WHITE) }
+                val ink = android.graphics.Paint().apply { textSize = 52f; isAntiAlias = true }
+                listOf("Lamp & Candle Co" to "", "Tel 0345 0000 000" to "", "14/11/2026" to "", "Tea Light" to "£4.50", "TOTAL" to "£4.50", "VISA" to "£4.50")
+                    .forEachIndexed { i, (left, right) -> canvas.drawText(left, 80f, 140f + i * 110, ink); canvas.drawText(right, 740f, 140f + i * 110, ink) }
+                context.contentResolver.openOutputStream(to)!!.use { photo.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it) }
+                asked.set(to)
+                return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, null)
+            }
+        }
+        tools.addMonitor(camera)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("Add a payment").performClick()
+                see("Take bill photo"); tap("Take bill photo")
+                compose.waitUntil(10_000) { asked.get() != null }
+                compose.waitUntil(30_000) { app.session.entries.isNotEmpty() || app.session.pendingBills.isNotEmpty() }
+                assertEquals("lamp & candle co -450", app.session.entries.single().let { "${it.description.lowercase()} ${it.pence}" })
+                see("1 bill saved")
+                assertEquals("the photo is not kept", 0, File(context.cacheDir, "capture").listFiles().orEmpty().size)
+                // The screen is made afresh while the camera is open: its photo is still known.
+                val waiting = File(context.cacheDir, "x") to Uri.EMPTY
+                scenario.onActivity { app.session.shot = waiting }
+                scenario.recreate()
+                assertEquals(waiting, app.session.shot)
+                app.session.shot = null
+            }
+        } finally { tools.removeMonitor(camera) }
+    }
+
     @Test fun toldApartAndRead() {
         tools.runOnMainSync { app.session.open(app.session.vault.create("246824".toCharArray())); app.session.lock() }
         val bill = pdf("invoice-example.pdf", """

@@ -6,7 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -14,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +91,36 @@ fun NoticeSheet(onDismiss: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** What the + button offers: a photo of the bill, photos taken earlier, or typing the payment in. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSheet(reading: Boolean, onDismiss: () -> Unit, onTake: () -> Unit, onPick: () -> Unit, onType: () -> Unit) {
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Palette.Deep,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Palette.Muted) }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Add a transaction", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 4.dp))
+            AddChoice(Icons.Rounded.PhotoCamera, "Take bill photo", "Bill photo", if (reading) "Reading a bill" else "Reads the shop, total and items", if (reading) "Reading" else "Reads it for you", !reading, onTake)
+            AddChoice(Icons.Rounded.PhotoLibrary, "Choose bill photos", "Saved photos", if (reading) "Reading a bill" else "Up to 10 from your phone", if (reading) "Reading" else "Up to 10", !reading, onPick)
+            AddChoice(Icons.Rounded.Edit, "Type it in", "Type it in", "For cash, or with no bill", "Cash, no bill", true, onType)
+        }
+    }
+}
+
+@Composable
+private fun AddChoice(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, shortTitle: String, detail: String, shortDetail: String, enabled: Boolean, onClick: () -> Unit) {
+    val haptic = rememberHaptic()
+    Row(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).card()
+        .clickable(enabled, role = androidx.compose.ui.semantics.Role.Button) { haptic(HapticFeedbackType.ContextClick); onClick() }
+        .padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(icon, Palette.Platinum)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            FitText(title, shortTitle, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+            FitText(detail, shortDetail, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
         }
     }
 }

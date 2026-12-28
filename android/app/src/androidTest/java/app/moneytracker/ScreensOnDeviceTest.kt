@@ -101,6 +101,8 @@ class ScreensOnDeviceTest {
         val trip = session.repo!!.saveTrip(Trip("", "Madeup trip", today.minusDays(1), today.plusDays(1)))
         main.runOnMainSync { session.reload() }
         compose.onNodeWithContentDescription("Add a payment").performClick()
+        see("Take bill photo"); see("Choose bill photos")
+        see("Type it in"); tap("Type it in")
         see("Amount debited")
         for (k in listOf("1", "2", ".", "5", "0")) compose.onAllNodesWithText(k).onLast().performClick()
         tap("Save")
@@ -186,6 +188,7 @@ class ScreensOnDeviceTest {
 
         // ---- a category with two payments opens on the chart to list them
         compose.onNodeWithContentDescription("Add a payment").performClick()
+        see("Type it in"); tap("Type it in")
         see("Amount debited")
         compose.onAllNodesWithText("3").onLast().performClick()
         tap("Save")
@@ -236,6 +239,7 @@ class ScreensOnDeviceTest {
         // ---- a new subcategory of Bills, made while adding a payment
         compose.onNodeWithContentDescription("Transactions").performClick()
         compose.onNodeWithContentDescription("Add a payment").performClick()
+        see("Type it in"); tap("Type it in")
         see("Amount debited")
         compose.onAllNodesWithText("4").onLast().performClick()
         compose.onNodeWithTag("new category").performScrollTo().performTextInput("Gym membership")

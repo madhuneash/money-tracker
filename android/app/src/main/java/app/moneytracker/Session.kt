@@ -76,6 +76,9 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
     /** While the camera or a file picker is open, the app may stay unlocked a little longer. */
     private var holdUntil = 0L
 
+    /** The photo the camera app is taking; kept here because turning the phone meanwhile makes the screen afresh. */
+    var shot: Pair<java.io.File, android.net.Uri>? = null
+
     /** Called before handing over to the camera or a picker: up to 5 minutes away without locking. */
     fun holdLock() {
         holdUntil = SystemClock.elapsedRealtime() + HOLD_MS
