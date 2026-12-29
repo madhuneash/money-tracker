@@ -29,7 +29,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
         private const val SAVINGS_START = "savings.start" // savings from before the first statement: "pence changed"; optional
         // Raise it with every new table or column: without that, only new installs get them.
-        private const val VERSION = 13 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
+        private const val VERSION = 14 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -141,6 +141,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             db.execSQL("CREATE TABLE IF NOT EXISTS foreign_amounts (transaction_id TEXT PRIMARY KEY, currency TEXT NOT NULL, amount INTEGER NOT NULL)")
             // 13: shops you corrected, as for dates.
             db.execSQL("CREATE TABLE IF NOT EXISTS payment_shops (transaction_id TEXT PRIMARY KEY, shop TEXT NOT NULL, changed TEXT NOT NULL)")
+            // 14: which model read a waiting bill, and why that is not proved, so trying it again never adds it without you.
+            for (column in listOf("read_by", "unsure"))
+                if (column !in billColumns) db.execSQL("ALTER TABLE bills ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -498,6 +501,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             // Read again, a bill whose two parts were not joined before is joined now.
             result.payment.isNotEmpty() -> result.copy(note = result.note + giftPart(draft, result.payment))
             result.status != "review" -> result
+            // Not proved: it waits for you, with the reason, however complete it looks.
+            draft.unsure.isNotEmpty() -> ("Read by ${draft.readBy}, but ${draft.unsure}. Please check it.").let { result.copy(note = it, waiting = keepBill(draft, it)) }
             awaitable(draft, result.note) -> {
                 val id = addAwaiting(draft)
                 // With other waiting bills it may add up to a payment the bank already has.
@@ -729,19 +734,19 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         val id = sha("bill|${b.shop}|${b.date}|${b.total}|" + b.items.joinToString("|") { "${it.name}:${it.pence}" })
         val items = org.json.JSONArray(b.items.map { org.json.JSONObject().put("name", it.name).put("quantity", it.quantity)
             .put("pence", it.pence).put("saved", it.saved) })
-        db.execSQL("INSERT OR REPLACE INTO bills (id, shop, date, total, tender, items, note, gift) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            arrayOf<Any>(id, b.shop, b.date, b.total, b.tender, items.toString(), note, b.gift))
+        db.execSQL("INSERT OR REPLACE INTO bills (id, shop, date, total, tender, items, note, gift, read_by, unsure) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any>(id, b.shop, b.date, b.total, b.tender, items.toString(), note, b.gift, b.readBy, b.unsure))
         return id
     }
 
-    fun pendingBills(): List<Pending> = db.rawQuery("SELECT id, shop, date, total, tender, items, note, gift FROM bills ORDER BY date DESC",
+    fun pendingBills(): List<Pending> = db.rawQuery("SELECT id, shop, date, total, tender, items, note, gift, read_by, unsure FROM bills ORDER BY date DESC",
         emptyArray<String>()).use { c ->
         buildList {
             while (c.moveToNext()) {
                 val a = org.json.JSONArray(c.getString(5))
                 val items = (0 until a.length()).map { a.getJSONObject(it).let { o ->
                     BillItem(o.getString("name"), o.getInt("quantity"), o.getLong("pence"), o.optLong("saved")) } }
-                add(Pending(c.getString(0), BillDraft(c.getString(1), c.getString(2), c.getLong(3), c.getString(4), items, c.getLong(7)), c.getString(6)))
+                add(Pending(c.getString(0), BillDraft(c.getString(1), c.getString(2), c.getLong(3), c.getString(4), items, c.getLong(7), c.getString(8), c.getString(9)), c.getString(6)))
             }
         }
     }
@@ -753,6 +758,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             val r = match(p.draft)
             if (r.payment.isNotEmpty()) giftPart(p.draft, r.payment)
             if (r.status != "review") { db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(p.id)); matched++ }
+            else if (p.draft.unsure.isNotEmpty()) continue // waits for you, with its reason
             // Bills left waiting by earlier versions become payments now, so their spending shows.
             else if (awaitable(p.draft, r.note)) { giftPart(p.draft, addAwaiting(p.draft)); db.execSQL("DELETE FROM bills WHERE id = ?", arrayOf<Any>(p.id)) }
             else db.execSQL("UPDATE bills SET note = ? WHERE id = ?", arrayOf<Any>(r.note, p.id))
@@ -791,7 +797,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         val day = runCatching { LocalDate.parse(bill.date) }.getOrNull() ?: throw IllegalArgumentException("Choose the date on the bill.")
         checkDay(day)
         require(bill.total in 1..100_000_000L) { "Enter the total that was paid." }
-        val result = saveBill(bill.copy(shop = name))
+        val result = saveBill(bill.copy(shop = name, unsure = "")) // checked by you
         if (result.waiting != billId) dropBill(billId)
         result
     }

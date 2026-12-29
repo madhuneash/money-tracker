@@ -50,6 +50,20 @@ class DataOnDeviceTest {
         12/11/2026,MYSTERY PAYEE,-7.00
     """.trimIndent()
 
+    /** Read by the laptop's model but not proved: only you can add it, however often it is tried again. */
+    @Test fun anUnprovedReadingWaits() {
+        val r = open()
+        val bill = BillDraft("Hill Shop", "2026-11-05", 3050, "card", listOf(BillItem("Copper kettle", 1, 3050)), readBy = "the laptop's model", unsure = "the payments do not add up to the total")
+        assertEquals("review", r.saveBill(bill).status)
+        repeat(2) { r.retryBills() }
+        val waiting = r.pendingBills().single()
+        assertEquals("the payments do not add up to the total", waiting.draft.unsure)
+        assertTrue(waiting.note, waiting.note.endsWith("Please check it."))
+        assertEquals(0, r.entries().size)
+        assertEquals("saved", r.addChecked(waiting.id, waiting.draft).status)
+        assertEquals("1 0", "${r.entries().size} ${r.pendingBills().size}")
+    }
+
     /** A bank the app has no reader for, as a real PDF: asked about once, then known; undone; forgotten; shared with the laptop. */
     @Test fun anyBanksStatement() {
         val page = """
@@ -141,9 +155,13 @@ class DataOnDeviceTest {
 
     @Test fun anOlderDatabaseIsBroughtUpToDate() {
         open().add("Monzo", Csv.parse(statement), "statement")
-        raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts", "payment_shops")) db.execSQL("DROP TABLE $t"); db.version = 10 }
+        raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts", "payment_shops")) db.execSQL("DROP TABLE $t")
+            for (c in listOf("read_by", "unsure")) db.execSQL("ALTER TABLE bills DROP COLUMN $c")
+            db.execSQL("INSERT INTO bills (id, shop, date, total, tender, items, note) VALUES ('old', 'Tea Room', '', 450, 'card', '[]', 'No date')")
+            db.version = 10 }
         val r = open()
         assertEquals("nothing lost", 6, r.entries().size)
+        assertEquals("a bill already waiting still waits", "Tea Room 450 ", r.pendingBills().single().draft.let { "${it.shop} ${it.total} ${it.unsure}" })
         assertEquals("changes since the last sync can be read", 0, r.syncPayload().getJSONArray("ruleChanges").length())
         val e = r.entries().first { it.description == "TESCO STORES 1234" }
         r.setCategory(e.id, "Shopping", similar = true)
@@ -200,7 +218,7 @@ class DataOnDeviceTest {
             column("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'android_metadata' ORDER BY name", 0)
                 .joinToString(" ") { it + ":" + column("PRAGMA table_info($it)", 1).size }
         }
-        assertEquals("13 bill_orders:5 bills:8 budgets:6 categories:2 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 payment_shops:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
+        assertEquals("14 bill_orders:5 bills:10 budgets:6 categories:2 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 payment_shops:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
             "${Repository.version} $tables")
     }
 

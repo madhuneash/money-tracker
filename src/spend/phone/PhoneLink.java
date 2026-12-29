@@ -46,6 +46,8 @@ public final class PhoneLink {
     private static final long CODE_LIFETIME_MS = 10 * 60_000;
     private static final int MAX_BODY = 16 * 1024;
     private static final int MAX_SYNC = 8 * 1024 * 1024;
+    /** Up to three pages of a bill, as pictures. */
+    private static final int MAX_PICTURES = 3;
 
     private final Path dir;
     private final Path tokens;
@@ -58,7 +60,7 @@ public final class PhoneLink {
     private final Map<String, Deque<Long>> recent = new ConcurrentHashMap<>();
 
     /** Replaced by tests so they never call the real model. */
-    public static volatile App.Asker model = Assistant::run;
+    public static volatile App.Asker model = prompt -> App.models.ask(prompt);
 
     public PhoneLink(Path dir) {
         this(dir, Map.of());
@@ -131,7 +133,7 @@ public final class PhoneLink {
             send(x, 405, Map.of("error", "Not allowed."));
             return;
         }
-        int max = x.getRequestURI().getPath().equals("/sync") ? MAX_SYNC : MAX_BODY;
+        int max = x.getRequestURI().getPath().matches("/sync|/bill") ? MAX_SYNC : MAX_BODY;
         byte[] bytes = x.getRequestBody().readNBytes(max + 1);
         if (bytes.length > max) throw new IllegalArgumentException("Too large.");
         if (!(Json.parse(new String(bytes, StandardCharsets.UTF_8)) instanceof Map<?, ?> body))
@@ -159,6 +161,7 @@ public final class PhoneLink {
         switch (path) {
             case "/hello" -> send(x, 200, Map.of("ok", true));
             case "/ask" -> send(x, 200, Map.of("query", ask(body)));
+            case "/bill" -> send(x, 200, Map.of("bill", bill(body)));
             case "/sync" -> {
                 // Each country syncs with its own database. A phone older than 1.7 sends no country: the UK.
                 Store store = stores.get(Country.of(body.get("country") instanceof String c ? c : null));
@@ -208,6 +211,18 @@ public final class PhoneLink {
             }
             default -> send(x, 404, Map.of("error", "Not found."));
         }
+    }
+
+    /** A bill the phone could not read, read here by the model and handed back. Nothing of it is kept on the laptop. */
+    private static Map<String, Object> bill(Map<?, ?> body) throws IOException {
+        if (!(body.get("pictures") instanceof List<?> list) || list.isEmpty() || list.size() > MAX_PICTURES
+                || !list.stream().allMatch(String.class::isInstance)) throw new IllegalArgumentException("Send one to three pictures.");
+        List<byte[]> pictures = list.stream().map(p -> Base64.getDecoder().decode((String) p)).toList();
+        // What the phone made out, checked for a statement too.
+        List<String> seen = body.get("seen") instanceof List<?> rows ? rows.stream().limit(400).filter(String.class::isInstance).map(String.class::cast).toList() : List.of();
+        Map<String, Object> bill = spend.bills.BillHelp.pictures(App.models, pictures, seen, LocalDate.now());
+        if (bill == null) throw new IllegalArgumentException("The laptop's model could not read it either.");
+        return bill;
     }
 
     /** The model turns the question into a filter, checked against the phone's own category names. */

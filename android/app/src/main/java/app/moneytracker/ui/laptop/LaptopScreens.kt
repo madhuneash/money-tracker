@@ -39,6 +39,17 @@ private fun Session.link(): LaptopLink? {
 }
 
 /**
+ * A second reading of a bill, by the laptop's model, when this phone's own reading leaves something out or does not
+ * add up. Null when no laptop is paired or in reach, or it could not read it either: this phone's reading then stands.
+ */
+fun Session.secondReading(own: app.moneytracker.core.BillDraft?, pictures: () -> List<ByteArray>, seen: List<String>): app.moneytracker.core.BillDraft? {
+    if (own != null && app.moneytracker.core.FileKind.proved(own) && own.shop.isNotBlank()) return null
+    if (seen.isEmpty()) return null
+    val laptop = link() ?: return null
+    return runCatching { pictures().takeIf { it.isNotEmpty() }?.let { laptop.readBill(it, seen) } }.getOrNull()
+}
+
+/**
  * Two-way sync with the laptop. Returns a line to show, or null when the laptop is simply not
  * reachable (away from home), which is not worth mentioning after an automatic try.
  */

@@ -11,8 +11,12 @@ data class TextLine(val y: Int, val x: Int, val text: String)
 /** [pence] is what was paid; [saved] is the money off, so the full price is the two together. */
 data class BillItem(val name: String, val quantity: Int, val pence: Long, val saved: Long = 0)
 
-/** [gift]: what a gift card paid of the total, when the rest was paid by bank card or cash ([tender]); otherwise 0. */
-data class BillDraft(val shop: String, val date: String, val total: Long, val tender: String, val items: List<BillItem>, val gift: Long = 0) {
+/**
+ * [gift]: what a gift card paid of the total, when the rest was paid by bank card or cash ([tender]); otherwise 0.
+ * [readBy]: the model that read it, when the app's own reader could not. [unsure]: why its answer is not proved, so it waits for you.
+ */
+data class BillDraft(val shop: String, val date: String, val total: Long, val tender: String, val items: List<BillItem>, val gift: Long = 0,
+                     val readBy: String = "", val unsure: String = "") {
     val sum: Long get() = items.sumOf { it.pence }
 
     /** What the bank shows (or was paid in cash): the total less any part paid by gift card. */

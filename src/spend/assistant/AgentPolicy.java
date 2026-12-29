@@ -11,6 +11,8 @@ import java.util.*;
  *
  * <ul>
  * <li>ADMIN (the owner's token): every tool, including the budget changes.</li>
+ * <li>CLOUD (a cloud model you turned on with your own key): reads payments, and may add or change a budget. It cannot
+ *     remove one, change anything else, or see a statement: no tool gives those out.</li>
  * <li>GUEST (anyone else): no tools at all. The owner keeps their money to themselves, so there is no guest token;
  *     the role exists so that any caller that is not the owner is refused by rule, not by accident.</li>
  * </ul>
@@ -22,7 +24,7 @@ import java.util.*;
  */
 public final class AgentPolicy {
     public enum Role {
-        ADMIN, GUEST;
+        ADMIN, CLOUD, GUEST;
 
         public String label() {
             return name().toLowerCase(Locale.ROOT);
@@ -65,7 +67,8 @@ public final class AgentPolicy {
     /** Dates further back or ahead than this are mistakes, not questions. */
     static final LocalDate EARLIEST = LocalDate.of(2000, 1, 1);
 
-    private static final Set<Role> OWNER = EnumSet.of(Role.ADMIN);
+    private static final Set<Role> OWNER = EnumSet.of(Role.ADMIN), READER = EnumSet.of(Role.ADMIN, Role.CLOUD);
+    private static final Set<String> CHANGES = Set.of("add_budget", "update_budget", "extend_budget", "remove_budget");
 
     static final Map<String, Tool> TOOLS;
 
@@ -81,27 +84,27 @@ public final class AgentPolicy {
         filters.put("direction", Arg.oneOf("spent", "received"));
 
         Map<String, Tool> t = new LinkedHashMap<>();
-        t.put("list_categories", new Tool(OWNER, args(), Set.of()));
-        t.put("spending_total", new Tool(OWNER, args(filters, "group_by",
+        t.put("list_categories", new Tool(READER, args(), Set.of()));
+        t.put("spending_total", new Tool(READER, args(filters, "group_by",
                 Arg.oneOf("none", "category", "merchant", "month", "account")), Set.of()));
-        t.put("list_payments", new Tool(OWNER, args(filters, "limit", Arg.range(1, 50), "sort", Arg.oneOf("largest", "newest")),
+        t.put("list_payments", new Tool(READER, args(filters, "limit", Arg.range(1, 50), "sort", Arg.oneOf("largest", "newest")),
                 Set.of()));
-        t.put("list_bill_items", new Tool(OWNER, args(Map.of(), "from", Arg.of(Kind.DATE), "to", Arg.of(Kind.DATE),
+        t.put("list_bill_items", new Tool(READER, args(Map.of(), "from", Arg.of(Kind.DATE), "to", Arg.of(Kind.DATE),
                 "shops", Arg.of(Kind.WORDS), "items", Arg.of(Kind.WORDS), "types", Arg.of(Kind.WORDS), "limit", Arg.range(1, 100)),
                 Set.of()));
-        t.put("month_summary", new Tool(OWNER, args(Map.of(), "month", Arg.of(Kind.MONTH)), Set.of("month")));
-        t.put("savings", new Tool(OWNER, args(), Set.of()));
-        t.put("regular_payments", new Tool(OWNER, args(), Set.of()));
-        t.put("unusual_payments", new Tool(OWNER, args(), Set.of()));
-        t.put("tax_year_summary", new Tool(OWNER, args(), Set.of()));
-        t.put("trips", new Tool(OWNER, args(Map.of(), "trip", Arg.of(Kind.TEXT), "kind",
+        t.put("month_summary", new Tool(READER, args(Map.of(), "month", Arg.of(Kind.MONTH)), Set.of("month")));
+        t.put("savings", new Tool(READER, args(), Set.of()));
+        t.put("regular_payments", new Tool(READER, args(), Set.of()));
+        t.put("unusual_payments", new Tool(READER, args(), Set.of()));
+        t.put("tax_year_summary", new Tool(READER, args(), Set.of()));
+        t.put("trips", new Tool(READER, args(Map.of(), "trip", Arg.of(Kind.TEXT), "kind",
                 Arg.oneOf(spend.money.Trips.KINDS.keySet().toArray(String[]::new))), Set.of()));
-        t.put("list_budgets", new Tool(OWNER, args(), Set.of()));
-        t.put("add_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
+        t.put("list_budgets", new Tool(READER, args(), Set.of()));
+        t.put("add_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
                 "recurring", Arg.of(Kind.BOOL), "start_month", Arg.of(Kind.MONTH)), Set.of("category", "amount", "recurring")));
-        t.put("update_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT)),
+        t.put("update_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT)),
                 Set.of("category", "amount")));
-        t.put("extend_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "months", Arg.range(1, 24)),
+        t.put("extend_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "months", Arg.range(1, 24)),
                 Set.of("category")));
         t.put("remove_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT)), Set.of("category")));
         TOOLS = Collections.unmodifiableMap(t);
@@ -119,6 +122,11 @@ public final class AgentPolicy {
     }
 
     private AgentPolicy() {
+    }
+
+    /** Whether a tool changes anything; every other one only reads. */
+    public static boolean changes(String tool) {
+        return CHANGES.contains(tool);
     }
 
     /** The tools a role may see in tools/list. */

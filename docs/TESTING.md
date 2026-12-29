@@ -20,6 +20,7 @@ on-device part, for the quickest full check.
 | **SpendTest** | `test/spend/SpendTest.java` | Reading statements and CSVs, categories, transfers, bills and bill matching (including "Awaiting statement"), gift cards, budgets, savings, sync, assistant tools, phone link |
 | **ApiTest** | `test/spend/ApiTest.java` | Every action the dashboard can send, including bad requests |
 | **SecurityTest** | `test/spend/SecurityTest.java` | The personal agent's tool server: owner-only access from the token (anyone else refused), refused tools and arguments, prompt-injection strings, strict argument checks (dates, limits, types, unknown fields), rate limits, and an audit log that is complete, hash-chained and free of tokens, amounts and words |
+| **ModelTest** | `test/spend/ModelTest.java` | Models, against a pretend service that keeps all it is sent: statements never arrive, the key goes only in its header, payments can't be changed, and a bill that isn't proved waits for you |
 | **WebTest** | `test/spend/WebTest.java` | The dashboard clicked through in Microsoft Edge without a window: every page, month arrows, theme, search, categories, budgets, CSV import, questions, phone-size layout, screen-reader labels, and no errors in the console |
 | **LayoutTest** + phone **InvoiceTest** | `test/spend`, `android/app/src/test` | Statements from made-up banks the app has no reader for, altered ones and other documents being refused, and PDF bills (`test/fixtures/pdf-bills.txt`) read the same on both |
 | **ContractTest** + phone **SharedFixtureTest** | `test/spend`, `android/app/src/test` | Both apps read `test/fixtures/shared.csv` to the same ids, amounts, masking and categories, so syncing never counts a payment twice |
@@ -70,6 +71,10 @@ java -Dport=8421 -Ddata=build/demo/spend.db -Dlookup=off -jar spend.jar
 
 This opens an empty database in `build\demo` on http://localhost:8421. Import the made-up
 `test/fixtures/shared.csv` to see it working.
+
+## Scores, not just passes
+
+How *often* bills are read right and questions answered right is measured separately: see [EVALS.md](EVALS.md).
 
 ## Adding a test
 

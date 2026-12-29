@@ -650,12 +650,12 @@
             <button type="button">Amazon this year</button>
             <button type="button">Money in last month</button>
           </div>
-          <p class="hint" style="margin-top:10px">Answered with the model on this laptop. Nothing is sent over the internet.</p>
+          <p class="hint" id="askedOf" style="margin-top:10px">Answered with the model on this laptop. Nothing is sent over the internet.</p>
           <div id="answer" role="status"></div>
         </section>
         <section>
           <div class="card-head"><h2>Savings review</h2><button id="review" class="primary">Review this month</button></div>
-          <p class="hint">Figures are worked out by the app. Suggestions come from the model on this laptop; they are not financial advice.</p>
+          <p class="hint">Figures are worked out by the app. Suggestions come from the model chosen in Settings; they are not financial advice.</p>
           <div id="advice" role="status"></div>
         </section>
       </div>
@@ -733,11 +733,26 @@
     <button data-look="">Laptop</button><button data-look="light">Light</button><button data-look="dark">Dark</button></div></div>
   <h3>Privacy</h3>
   <label class="setting">Hide amounts <input type="checkbox" id="hideAmounts"></label>
+  <h3>Reading and answers</h3>
+  <p class="hint">The app reads your bills itself. When a bill is unclear, a model can read it again, and its answer is checked against the bill's own sums. Statements are only ever read by the app: they are never given to a model.</p>
+  <div class="stack" id="modelBox">
+    <label class="setting"><span>Model</span><select id="modelProvider"></select></label>
+    <div id="cloudBox" class="stack" hidden>
+      <p class="hint"><b>This sends data to the internet.</b> With your key, the parts you turn on below go to the company you choose, under its terms, and it may charge you. It can look at payments and add or change a budget; it cannot remove or change anything else.</p>
+      <div class="row"><input id="modelKey" type="password" autocomplete="off" spellcheck="false" maxlength="300" aria-label="Your key" placeholder="Paste your key" style="flex:1 1 180px"><button id="modelKeySave" type="button">Save key</button><button id="modelKeyForget" type="button" hidden>Forget key</button></div>
+      <label class="setting"><span>Which one</span><select id="modelName"></select></label>
+      <label class="setting">Read bills the app finds unclear <input type="checkbox" id="modelBills"></label>
+      <label class="setting">Answer questions from my payments <input type="checkbox" id="modelQuestions"></label>
+    </div>
+    <div class="row"><button id="modelSave" type="button" class="primary">Save</button></div>
+    <p id="modelResult" class="hint" role="status"></p>
+    <details id="modelUse" hidden><summary>Use this month</summary><div class="scroll"><table id="modelUseTable"></table></div></details>
+  </div>
   <h3>Keys</h3>
   <div class="setting"><span>Go anywhere</span><kbd>Ctrl K</kbd></div>
   <div class="setting"><span>Pick a run of payments</span><kbd>Shift + click</kbd></div>
   <div class="setting"><span>Close or clear</span><kbd>Esc</kbd></div>
-  <p class="hint" style="margin-top:12px">These choices are kept in this browser. Your payments stay on this laptop.</p>
+  <p class="hint" style="margin-top:12px">Look and privacy choices are kept in this browser. Your payments stay on this laptop unless you turn on a cloud model above.</p>
 </dialog>
 <dialog id="passwordDialog" aria-labelledby="passwordTitle">
   <form method="dialog" class="stack">
@@ -1986,7 +2001,7 @@ $('readBill').onclick = async () => {
         box.append(el('summary', 'Check: ' + title + ' — ' + bill.note), editor);
         check.append(box);
         showBill(bill, editor);
-      } else done.append(el('li', title + ' — ' + bill.note, bill.status === 'saved' ? 'good' : 'muted'));
+      } else done.append(el('li', title + ' — ' + bill.note + (bill.readBy ? ' Read by ' + bill.readBy + '.' : ''), bill.status === 'saved' ? 'good' : 'muted'));
       }
     } catch (e) { done.append(el('li', file.name + ': ' + (e.message || 'could not be opened'), 'over')); }
   }
@@ -2847,6 +2862,12 @@ $('ask').onsubmit = async event => {
   button.disabled = true;
   try {
     const a = await post('/api/ask', { question: $('question').value });
+    if (a.text) { // a cloud model's answer, in words
+      answer.replaceChildren(el('p', a.text), el('p', 'By ' + a.by + (a.changed.length ? '. A budget was changed.' : '. Nothing was changed.'), 'muted'));
+      if (a.changed.length) await load();
+      button.disabled = false;
+      return;
+    }
     const q = a.query;
     // Show how the question was read, so a wrong reading is easy to spot.
     const read = [
@@ -3138,7 +3159,7 @@ function commands(typed) {
     { text: amountsHidden ? 'Show amounts' : 'Hide amounts', hint: 'Privacy', run: () => setHidden(!amountsHidden) },
     { text: 'Switch light or dark', hint: 'Look', run: () => $('theme').click() },
     { text: 'Notifications', hint: 'Bell', run: () => drawer(true) },
-    { text: 'Settings', hint: 'Gear', run: () => $('settings').showModal() },
+    { text: 'Settings', hint: 'Gear', run: () => $('gear').click() },
     { text: 'Choose statements to import', hint: 'Import', run: () => { showTab('import'); $('statements').focus(); } },
     { text: country === 'uk' ? 'Switch to India' : 'Switch to UK', hint: 'Country',
       run: () => { $('country').value = country === 'uk' ? 'in' : 'uk'; $('country').onchange(); } },
@@ -3199,7 +3220,76 @@ document.querySelectorAll('#look button').forEach(b => b.onclick = () => {
   remember('theme', b.dataset.look);
   showLook();
 });
-$('gear').onclick = () => { showLook(); $('settings').showModal(); };
+$('gear').onclick = () => { showLook(); showModels().catch(fail); $('settings').showModal(); };
+
+// ---- which model reads unclear bills and answers questions
+let modelView;
+async function showModels() {
+  modelView = await call('/api/models');
+  $('modelProvider').replaceChildren(...modelView.providers.map(p => new Option(p.label, p.code)));
+  $('modelProvider').value = modelView.provider;
+  $('modelBills').checked = modelView.bills;
+  $('modelQuestions').checked = modelView.questions;
+  $('modelResult').textContent = '';
+  const cloud = modelView.provider !== 'local';
+  $('askedOf').textContent = cloud && modelView.questions
+    ? 'Answered by ' + modelView.providers.find(p => p.code === modelView.provider).label + '. Your question and the payments it looks up are sent over the internet.'
+    : cloud ? 'Questions are turned off for the cloud model. Turn them on in Settings.'
+    : 'Answered with the model on this laptop. Nothing is sent over the internet.';
+  $('modelUse').hidden = !modelView.use.length;
+  $('modelUseTable').replaceChildren();
+  row($('modelUseTable'), ['Model', 'For', 'Times', 'Failed', 'Seconds', 'Tokens']);
+  for (const u of modelView.use)
+    row($('modelUseTable'), [u.model, u.kind === 'bill' ? 'Bills' : 'Questions', num(String(u.requests)), num(String(u.failed)), num((u.ms / 1000).toFixed(1)), num((u.in + u.out).toLocaleString())]);
+  await showProvider();
+}
+async function showProvider() {
+  const p = modelView.providers.find(x => x.code === $('modelProvider').value), cloud = p.code !== 'local';
+  $('cloudBox').hidden = !cloud;
+  $('modelKey').value = '';
+  $('modelKey').placeholder = p.hasKey ? 'A key is saved' : 'Paste your key';
+  $('modelKeyForget').hidden = !p.hasKey;
+  const chosen = p.code === modelView.provider;
+  // A cloud model starts with nothing allowed: you tick what it may do.
+  $('modelBills').checked = chosen && modelView.bills;
+  $('modelQuestions').checked = chosen && modelView.questions;
+  $('modelName').replaceChildren(modelView.model && chosen ? new Option(modelView.model) : new Option(p.hasKey ? 'Loading…' : 'Save a key first', ''));
+  if (!cloud || !p.hasKey) return;
+  try { fillModels((await post('/api/models/list', { provider: p.code })).models); }
+  catch (e) { $('modelResult').textContent = e.message; }
+}
+function fillModels(names) {
+  const kept = $('modelName').value;
+  $('modelName').replaceChildren(new Option('Choose a model', ''), ...names.map(n => new Option(n)));
+  $('modelName').value = names.includes(kept) ? kept : '';
+}
+$('modelProvider').onchange = () => { $('modelResult').textContent = ''; showProvider(); };
+$('modelKeySave').onclick = async () => {
+  if (!$('modelKey').value.trim()) return void ($('modelResult').textContent = 'Paste your key first.');
+  $('modelResult').textContent = 'Checking the key…';
+  try {
+    const names = (await post('/api/models/key', { provider: $('modelProvider').value, key: $('modelKey').value })).models;
+    modelView.providers.find(p => p.code === $('modelProvider').value).hasKey = true;
+    $('modelKey').value = '';
+    $('modelKey').placeholder = 'A key is saved';
+    $('modelKeyForget').hidden = false;
+    fillModels(names);
+    $('modelResult').textContent = 'Key saved on this laptop. Choose a model and what it may do, then Save.';
+  } catch (e) { $('modelResult').textContent = e.message; }
+};
+$('modelKeyForget').onclick = async () => {
+  try { await post('/api/models/forget', { provider: $('modelProvider').value }); await showModels(); $('modelResult').textContent = 'Key deleted from this laptop.'; }
+  catch (e) { $('modelResult').textContent = e.message; }
+};
+$('modelSave').onclick = async () => {
+  const local = $('modelProvider').value === 'local';
+  try {
+    await post('/api/models', { provider: $('modelProvider').value, model: $('modelName').value, bills: local || $('modelBills').checked, questions: local || $('modelQuestions').checked });
+    await showModels();
+    $('modelResult').textContent = 'Saved.';
+  } catch (e) { $('modelResult').textContent = e.message; }
+};
+showModels().catch(() => {});
 $('settingsClose').onclick = () => $('settings').close();
 for (const id of ['settings', 'finder']) $(id).onclick = e => { if (e.target === $(id)) $(id).close(); };
 

@@ -23,6 +23,9 @@ public final class BillMatch {
     /** Matches the bill; whatever happens, its content is stored. */
     public Map<String, Object> save(Map<String, Object> bill, Purchases purchases) throws IOException {
         Map<String, Object> result = match(bill);
+        // Not proved: it waits for you, with the reason, however complete it looks.
+        if (bill.get("unsure") instanceof String why && "review".equals(result.get("status")))
+            result.put("note", "Read by " + bill.get("readBy") + ", but " + why + ". Please check it.");
         long sum = ((List<?>) bill.get("items")).stream()
                 .mapToLong(i -> (Long) ((Map<?, ?>) i).get("pence")).sum();
         // A complete bill replaces earlier poor readings of it that are still waiting.
@@ -38,7 +41,7 @@ public final class BillMatch {
         // No bank payment for it yet: it becomes a payment of its own so the spending is counted now,
         // and is swapped for the bank's payment when the statement is imported.
         // Paid by gift card with no card recorded for it: it is a payment straight away, linked to its card later.
-        if ("review".equals(result.get("status")) && awaitable(bill, (String) result.get("note"))) {
+        if ("review".equals(result.get("status")) && !bill.containsKey("unsure") && awaitable(bill, (String) result.get("note"))) {
             String tender = (String) bill.getOrDefault("tender", "");
             String date = (String) bill.get("date"), shop = (String) bill.get("shop");
             long total = (Long) bill.get("total"), gift = gift(bill);

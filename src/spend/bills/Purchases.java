@@ -25,6 +25,10 @@ public final class Purchases {
         // What a gift card paid, when the rest was paid another way; databases from before this gain it here.
         if (db.number("SELECT COUNT(*) FROM pragma_table_info('bills') WHERE name = 'gift'") == 0)
             db.run("ALTER TABLE bills ADD COLUMN gift INTEGER NOT NULL DEFAULT 0");
+        // Which model read it and why that is not proved, so trying it again never adds it without you.
+        for (String column : List.of("read_by", "unsure"))
+            if (db.number("SELECT COUNT(*) FROM pragma_table_info('bills') WHERE name = '" + column + "'") == 0)
+                db.run("ALTER TABLE bills ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''");
         db.run("CREATE TABLE IF NOT EXISTS product_names (key TEXT PRIMARY KEY, name TEXT NOT NULL)");
         // Food types the owner set for a product (by its shown name), instead of those its words suggest
         db.run("CREATE TABLE IF NOT EXISTS product_types (key TEXT PRIMARY KEY, types TEXT NOT NULL)");
@@ -52,8 +56,9 @@ public final class Purchases {
         String id = idOf(bill);
         drop(id);
         if (!store(id, bill)) return;
-        db.run("INSERT INTO bills (receipt_id, shop, date, total, tender, note, gift) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                id, bill.get("shop"), bill.get("date"), bill.get("total"), bill.getOrDefault("tender", ""), note, BillMatch.gift(bill));
+        db.run("INSERT INTO bills (receipt_id, shop, date, total, tender, note, gift, read_by, unsure) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                id, bill.get("shop"), bill.get("date"), bill.get("total"), bill.getOrDefault("tender", ""), note, BillMatch.gift(bill),
+                Objects.requireNonNullElse(bill.get("readBy"), ""), Objects.requireNonNullElse(bill.get("unsure"), ""));
     }
 
     /** A bill with nothing to pay: its items count, and it never waits for a payment. */
@@ -93,8 +98,11 @@ public final class Purchases {
     /** Waiting bills, in the same shape as a freshly read one. */
     public List<Map<String, Object>> unmatched() {
         List<Map<String, Object>> out = db.rows(
-                "SELECT receipt_id AS id, shop, date, total, tender, note, gift FROM bills ORDER BY date DESC, receipt_id");
+                "SELECT receipt_id AS id, shop, date, total, tender, note, gift, read_by, unsure FROM bills ORDER BY date DESC, receipt_id");
         for (var bill : out) {
+            Object by = bill.remove("read_by");
+            if (!"".equals(by)) bill.put("readBy", by);
+            if ("".equals(bill.get("unsure"))) bill.remove("unsure");
             List<Object> items = new ArrayList<>();
             for (var r : db.rows("SELECT p.name, i.quantity, i.pence, i.saved FROM receipt_items i "
                     + "JOIN products p ON p.id = i.product_id WHERE i.receipt_id = ? ORDER BY i.rowid", bill.get("id")))

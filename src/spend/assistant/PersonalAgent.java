@@ -392,9 +392,10 @@ public final class PersonalAgent {
         return answer(name, a, Role.ADMIN);
     }
 
-    /** A tool's answer, for the owner only: refused for any other role even if {@link AgentPolicy#check} was skipped. */
+    /** A tool's answer, for the owner or, within its own list, the cloud model they chose: refused for any other role even if {@link AgentPolicy#check} was skipped. */
     public Map<String, Object> answer(String name, Map<?, ?> a, Role role) throws IOException {
-        if (role != Role.ADMIN) throw new AgentPolicy.Denied("permission_denied", "Permission denied: the tools are for the owner only.");
+        if (role != Role.ADMIN && !(role == Role.CLOUD && AgentPolicy.visible(name, role)))
+            throw new AgentPolicy.Denied("permission_denied", "Permission denied: the tools are for the owner only.");
         return ownerAnswer(name, a);
     }
 

@@ -1,0 +1,18 @@
+{
+ "bills.clean.date": 100.0,
+ "bills.clean.items": 100.0,
+ "bills.clean.quietly_wrong": 0.0,
+ "bills.clean.shop": 100.0,
+ "bills.clean.total": 100.0,
+ "bills.photos.date": 78.9,
+ "bills.photos.quietly_wrong": 7.9,
+ "bills.photos.shop": 28.9,
+ "bills.photos.total": 55.3,
+ "bills.smudged.date": 80.4,
+ "bills.smudged.items": 67.2,
+ "bills.smudged.quietly_wrong": 10.9,
+ "bills.smudged.shop": 85.3,
+ "bills.smudged.total": 81.5,
+ "tools.faults": 0,
+ "tools.right": 100.0
+}

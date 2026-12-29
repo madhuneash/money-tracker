@@ -62,7 +62,7 @@ Balances and savings goals you type in yourself, with how much a month a goal ne
 
 ### Insights
 Ask in plain English. A model on your own computer turns the question into a filter, and the app does
-the maths.
+the maths. If you turn on a cloud model, it answers in words, using the app's own totals.
 
 ![Insights page answering a question](images/laptop-insights.png)
 

@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.moneytracker.Session
+import app.moneytracker.ui.laptop.secondReading
 import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
 import app.moneytracker.data.Importer
@@ -123,13 +124,18 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             bills = withContext(Dispatchers.IO) {
                 try { uris.flatMapIndexed { n, uri ->
                     try {
-                        val drafts = if (isPdf(uri)) readPdfBill(uri, n, passwords[uri]) else listOf(billReader.read(uri))
+                        var failed: IllegalArgumentException? = null
+                        val own = try { if (isPdf(uri)) readPdfBill(uri, n, passwords[uri]) else listOf(billReader.read(uri)) }
+                            catch (e: IllegalArgumentException) { failed = e; emptyList() }
+                        // Unclear, and not several bills in one file: the paired laptop's model tries too.
+                        val second = if (own.size > 1) null else session.secondReading(own.firstOrNull(), { billReader.pictures(uri, isPdf(uri), passwords[uri]) }, billReader.seen)
+                        val drafts = second?.let { listOf(it) } ?: own.ifEmpty { throw failed ?: IllegalArgumentException("This bill could not be read.") }
                         drafts.map { draft ->
                         val r = repo.saveBill(draft)
                         if (r.waiting.isNotEmpty()) held += r.waiting
                         val title = listOf(draft.shop.ifBlank { "Bill ${n + 1}" }, draft.date, if (draft.total > 0) app.moneytracker.core.Money.format(draft.total) else "")
                             .filter { it.isNotBlank() }.joinToString(" · ")
-                        BillOutcome(title, r.status, r.note)
+                        BillOutcome(title, r.status, if (draft.readBy.isNotEmpty() && r.status == "saved") r.note + " Read by ${draft.readBy}." else r.note)
                         }
                     } catch (e: Exception) {
                         listOf(BillOutcome((if (isPdf(uri)) "PDF " else "Photo ") + (n + 1), "error", if (e is java.io.IOException || e is SecurityException) "This file could not be read." else e.message ?: "This bill could not be read."))

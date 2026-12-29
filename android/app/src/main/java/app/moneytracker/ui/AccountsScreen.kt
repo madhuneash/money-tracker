@@ -123,7 +123,7 @@ fun AccountsScreen(
     val importCard: @Composable () -> Unit = {
         SectionCard {
             Text("Import", style = MaterialTheme.typography.titleMedium)
-            Text("Read on this phone and then forgotten. Nothing is uploaded.",
+            Text("Read on this phone and then forgotten. Statements never leave it.",
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PopButton(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
@@ -151,6 +151,7 @@ fun AccountsScreen(
                     "number printed on it are never saved. Nothing is uploaded.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                 Text("Bills: read on this phone and not kept (a camera photo is deleted as soon as it is read). " +
+                    "If one is unclear and your laptop is paired, a picture of it goes to the laptop for its model to read: the one on the laptop, or a cloud model if you turned that on there. " +
                     "A bill is saved to its payment when the shop, total and date fit.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
                 Text("Statement PDFs from any bank. The first one from a new bank is shown to you before it is imported. A statement is imported only if its payments agree with its balances.",

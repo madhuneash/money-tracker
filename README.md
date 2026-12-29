@@ -5,7 +5,7 @@
 A private, **read-only** spend tracker for UK bank accounts that runs on your own computer, with an
 optional Android app. You import your bank statements and bill photos; it categorises every payment,
 tracks budgets, gift cards and grocery items, and answers questions with a language model running on
-your own machine. Nothing goes to the cloud. It cannot pay, move or change money anywhere.
+your own machine. Nothing goes to the cloud unless you turn on a cloud model with your own key ([what that sends](docs/DATA-HANDLING.md#if-you-turn-on-a-cloud-model)); statements never do. It cannot pay, move or change money anywhere.
 
 | | |
 |---|---|
@@ -26,7 +26,7 @@ All pictures use invented data. More in the **[tour in pictures](docs/SCREENSHOT
 </tr>
 <tr>
 <td><img src="docs/images/laptop-transactions.png" alt="Transactions list"><br><b>Transactions</b>: search, categories and rules</td>
-<td><img src="docs/images/laptop-insights.png" alt="A question answered"><br><b>Insights</b>: questions answered on your own computer</td>
+<td><img src="docs/images/laptop-insights.png" alt="A question answered"><br><b>Insights</b>: questions answered on your own computer, or by a cloud model if you choose one</td>
 </tr>
 </table>
 
@@ -82,7 +82,7 @@ file holds each feature** on the laptop and the phone.
 ### 4. [Security](docs/SECURITY.md)
 Read-only by design. The dashboard only answers this computer. The phone link uses TLS with a pinned
 certificate and a one-time pairing code. The phone database is encrypted, with its key protected by
-your PIN and the phone's secure hardware. Questions go only to a model on your own computer. Also
+your PIN and the phone's secure hardware. Questions go to a model on your own computer, unless you choose a cloud one. Also
 lists what is **not** protected, such as the laptop database not being encrypted.
 
 ### 5. [How your documents and data are handled](docs/DATA-HANDLING.md)

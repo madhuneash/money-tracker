@@ -391,7 +391,22 @@ the laptop's data, so sync the phone first.
 
 Type a question on **Insights**, such as "groceries by month this year" or "how much at Tesco since
 June". A model on your own computer turns the question into a filter, and the app does the adding up,
-so figures come from your data and not from the model. This needs a [local model](ASSISTANT.md).
+so figures come from your data and not from the model. This needs a [local model](ASSISTANT.md),
+or a cloud model.
+
+### Choosing a model
+
+Open the gear, then **Reading and answers**. **On this computer** is the default and sends nothing out. For a cloud
+model, choose the company, paste your own key, choose a model, and turn on what it may do: read unclear bills,
+answer questions, or both. It can look at payments and add or change a budget, nothing more. Read
+[what is sent](DATA-HANDLING.md#if-you-turn-on-a-cloud-model) first. The key is kept on this laptop; **Forget key** deletes it.
+
+### Bills the app can't read
+
+When a bill's shop, date or sums don't work out, the model reads the picture again. The app checks its answer: the
+items must make the total, the payments must too, and the amounts must be ones the app's own reader also saw. If so, it is
+saved and says who read it. If not, it waits under **Check** with the reason. A phone sends an unclear bill to its paired
+laptop for this; without a laptop in reach, the bill waits for you as before.
 
 ## 9. Your database
 

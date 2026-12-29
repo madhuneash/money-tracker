@@ -148,7 +148,9 @@ public final class App {
         public String ask(String prompt) throws IOException;
     }
 
-    public static volatile Asker model = Assistant::run;
+    /** Your choice of model, kept beside the data. */
+    public static volatile Models models = new Models(Settings.dataFile().toAbsolutePath().getParent());
+    public static volatile Asker model = prompt -> models.ask(prompt);
 
     /** Every country's database: the UK one at the data file, the others beside it. */
     public static Map<Country, Store> openAll(Path ukFile) throws IOException {
@@ -164,7 +166,7 @@ public final class App {
     public static HttpServer start(Map<Country, Store> stores, int port) throws IOException {
         // Drop clients that stall, so they cannot tie up the workers. Read once, before the first server.
         System.setProperty("sun.net.httpserver.maxReqTime", "30");
-        System.setProperty("sun.net.httpserver.maxRspTime", "90"); // a question waits up to 60s for the model
+        System.setProperty("sun.net.httpserver.maxRspTime", "600"); // a bill of several pages waits for the model
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
         // Handle requests in parallel. The Store methods are synchronized.
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -275,6 +277,8 @@ public final class App {
                 send(x, 200, "application/json", Json.write(Store.map("options", store.refundOptions(Objects.requireNonNullElse(query.get("id"), "")))));
             } else if (path.equals("/api/payments")) {
                 send(x, 200, "application/json", Json.write(store.payments()));
+            } else if (path.equals("/api/models")) {
+                send(x, 200, "application/json", Json.write(models.view()));
             } else if (path.equals("/api/summary")) {
                 send(x, 200, "application/json", Json.write(store.summary(query.get("month"))));
             } else send(x, 404, "text/plain", "Not found");
@@ -341,7 +345,7 @@ public final class App {
             return;
         }
         if (path.equals("/api/bill/photo")) {
-            Map<String, Object> bill = readable(Bill.read(bytes));
+            Map<String, Object> bill = readable(BillHelp.photo(models, bytes, java.time.LocalDate.now()));
             bill.putAll(store.saveBill(bill));
             bill.put("payments", store.paymentsFor((String) bill.get("date"), (Long) bill.get("total") - BillMatch.gift(bill)));
             send(x, 200, "application/json", Json.write(bill));
@@ -353,7 +357,7 @@ public final class App {
             String password = x.getRequestHeaders().getFirst("X-Pdf-Password");
             // A PDF may hold several bills: the first, with the others under "more".
             List<Map<String, Object>> bills = new ArrayList<>();
-            for (var read : pdf ? Invoice.readAll(bytes, password == null ? "" : URLDecoder.decode(password, StandardCharsets.UTF_8)) : List.of(Bill.fromText(body)))
+            for (var read : pdf ? BillHelp.pdf(models, bytes, password == null ? "" : URLDecoder.decode(password, StandardCharsets.UTF_8), java.time.LocalDate.now()) : List.of(Bill.fromText(body)))
                 bills.add(readable(new LinkedHashMap<>(read)));
             for (var bill : bills) {
                 bill.putAll(store.saveBill(bill));
@@ -382,6 +386,11 @@ public final class App {
                 if (!(object(body).get("question") instanceof String question) || question.isBlank()
                         || question.length() > 300)
                     throw new IllegalArgumentException("Ask a question of up to 300 characters.");
+                Models.Choice choice = models.choice();
+                if (choice.cloud() && choice.questions()) {
+                    result = CloudAnswer.ask(models, new PersonalAgent(stores, "", models.audit()), question, store.country.code, java.time.LocalDate.now());
+                    break;
+                }
                 List<String> names = store.categories().stream().filter(c -> !c.equals(Store.GIFT_CARDS)).toList();
                 Query q = Query.fromReply(
                         model.ask(Assistant.prompt(question, java.time.LocalDate.now(), names)), names);
@@ -389,6 +398,19 @@ public final class App {
                 answer.put("query", q.view());
                 result = answer;
             }
+            case "/api/models" -> {
+                models.choose(object(body));
+                result = models.view();
+            }
+            case "/api/models/key" -> {
+                Map<?, ?> m = object(body);
+                result = Map.of("models", models.saveKey(text(m, "provider"), text(m, "key")));
+            }
+            case "/api/models/forget" -> {
+                models.forgetKey(text(object(body), "provider"));
+                result = models.view();
+            }
+            case "/api/models/list" -> result = Map.of("models", models.models(text(object(body), "provider")));
             case "/api/advice" -> {
                 if (!(object(body).get("month") instanceof String month))
                     throw new IllegalArgumentException("Choose a month.");

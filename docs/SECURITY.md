@@ -10,8 +10,9 @@ protects, how, and what it does **not** protect, so you can decide whether it is
 1. **Read-only.** There is no code that can log in to a bank, pay, transfer or move money. Data comes
    in only through files you choose (statements, bills, screenshots). The optional assistant can change
    budgets but nothing else.
-2. **Local only.** No account, no cloud and no server of ours. The dashboard answers only your own
-   computer. Questions go only to a model on your own computer.
+2. **Local first.** No account and no server of ours. The dashboard answers only your own computer.
+   Questions and unclear bills go to a model on your own computer. A cloud model is off until you add your
+   own key and turn each use on ([Cloud model](#cloud-model-optional)). Statements never go to any model.
 3. **Keep as little as possible.** Statements, photos and screenshots are read and thrown away. Only
    the payments and items taken from them are kept ([DATA-HANDLING.md](DATA-HANDLING.md)).
 4. **Few dependencies.** The laptop app uses two libraries (Apache PDFBox and sqlite-jdbc), downloaded
@@ -75,6 +76,22 @@ use the network, allow **private networks only**.
 See [ASSISTANT.md](ASSISTANT.md#security). In short: off unless you create a token file. They listen
 only on the private network between Windows and WSL, need that token, offer no tools at all if the
 assistant is set up with a cloud model, and can change budgets but not bank data.
+
+## Cloud model (optional)
+
+Off by default. In **Settings, Reading and answers** you can use Anthropic, OpenAI or Google with your own key.
+
+| Protection | How |
+|---|---|
+| Statements stay with the app's own readers | The statement import has no way to a model. A bill's words are checked first (`StatementGuard`): sort codes, opening or closing balances, several account words, or rows of dated amounts keep it back, and so does a page with no readable words. A PDF that a statement reader recognises is kept back whatever it says. This is strict: an invoice laid out like a statement is kept back too, and you fill it in yourself |
+| Payments are read-only | It has the tools of the `CLOUD` role in `AgentPolicy`: it can look things up, and add, change or extend a budget. It cannot remove a budget, change a payment, or see a file. The app decides this, not the model |
+| Hidden words can't change a budget | The budget tools are offered only when your own question is about a budget or limit |
+| Only three addresses | They are fixed in the code, and redirects are not followed |
+| Your key | Checked with the service, then kept in the git-ignored `data` folder as a plain file only your Windows account should read. The page never shows it again, and it goes only in the request's header. **Forget key** deletes it here; also delete it at the service |
+| Audited | Each tool call is in the same log as the personal agent's, as role `cloud`. `data\model-use.jsonl` counts requests, time and tokens, never words or amounts |
+
+No rule can be perfect at telling a photo of a statement from a bill. If that matters to you, leave bills on
+the local model.
 
 ## Your responsibilities
 

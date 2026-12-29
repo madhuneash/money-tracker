@@ -47,10 +47,21 @@ Everything in this table is ignored by git.
 | What | To where | When | How to stop it |
 |---|---|---|---|
 | An unfamiliar **grocery product name** (for example "BRKFST PUDS 4PK"), alone, one at a time | Open Food Facts (`world.openfoodfacts.org`) | When a grocery bill has a name the app can't recognise | Set `lookup=off` in `money-tracker.properties` |
+| Unclear **bills**, and **questions** with the payments they look up | Anthropic, OpenAI or Google, whichever you choose | Only if you add your own key and turn that use on ([below](#if-you-turn-on-a-cloud-model)) | Settings, Reading and answers: choose **On this computer** |
 | Nothing else | — | — | — |
 
-Questions go to the model server on **your own computer**. The app refuses any other address. Only the
-question and your category names are sent, never payments.
+Otherwise questions go to the model server on **your own computer**. Only the question and your category names
+are sent to it, never payments. A bill the app can't read by itself is shown to the same model.
+
+### If you turn on a cloud model
+
+- **Bills:** a picture of a bill the app could not finish, drawn again so that hidden details such as where the
+  photo was taken are left out. What is printed on the bill, such as your name or address, can be seen in it.
+- **Questions:** your question, then whatever the model looks up to answer it: dates, payees, amounts, accounts,
+  bill items, budgets and trips. **Review this month** sends that month's totals.
+- **Never:** statements, passwords, or your data as a whole.
+
+The service's own terms decide how long it keeps what it is sent, and it may charge you.
 
 Between your phone and laptop, data travels only over your home network or Tailscale, encrypted with
 TLS ([SECURITY.md](SECURITY.md#phone-link-laptop--phone)).

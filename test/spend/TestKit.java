@@ -14,6 +14,19 @@ import java.util.Objects;
 
 /** Small helpers shared by the test suites. Only made-up data is ever used. */
 final class TestKit {
+    static {
+        // No test may reach a real model, or this computer's own settings and keys: only ones it starts itself.
+        try {
+            spend.assistant.Models.sendTo(Map.of(spend.assistant.Models.Provider.LOCAL, java.net.URI.create("http://127.0.0.1:9/v1/"),
+                    spend.assistant.Models.Provider.ANTHROPIC, java.net.URI.create("http://127.0.0.1:9/v1/"),
+                    spend.assistant.Models.Provider.OPENAI, java.net.URI.create("http://127.0.0.1:9/v1/"),
+                    spend.assistant.Models.Provider.GEMINI, java.net.URI.create("http://127.0.0.1:9/v1/")));
+            App.models = new spend.assistant.Models(tempDir("models"));
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
     private int passed;
     private final List<String> failures = new ArrayList<>();
     private final String suite;
