@@ -374,8 +374,10 @@ public final class PersonalAgent {
                                     + "is not an exact name, confirm the category with them first."),
                             "amount", prop("number", "Per month, in the country's currency (pounds or rupees), e.g. 300."),
                             "recurring", prop("boolean", "true if the owner said it repeats every month (12 months), false for one month."),
+                            "repeat_words", prop("string", "The owner's own words, copied from their message (in English), that say whether it repeats, e.g. \"every month\", "
+                                    + "\"just this month\", or their yes or no when you asked. If they have not said, do not call this: ask them. Never write words they did not use."),
                             "start_month", prop("string", "YYYY-MM. Omit for this month.")),
-                    List.of("category", "amount", "recurring")),
+                    List.of("category", "amount", "recurring", "repeat_words")),
             change("update_budget", "Changes the monthly amount of a category's existing budget, keeping the months it covers.",
                     Store.map("category", prop("string", "The budget's category."), "amount", prop("number", "New amount per month, in the country's currency.")),
                     List.of("category", "amount")),

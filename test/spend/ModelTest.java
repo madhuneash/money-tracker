@@ -226,11 +226,17 @@ public class ModelTest {
         t.yes(SENT.get(2).body().contains("not available"), p + ": the change was refused");
         t.yes(SENT.stream().noneMatch(r -> r.body().contains("remove_budget")), p + ": removing is never offered");
 
+        // It says the owner said so, but the question doesn't.
+        REPLIES.add(calls(p, "add_budget", Map.of("category", "Groceries", "amount", 300L, "recurring", true, "repeat_words", "yes, every month")));
+        REPLIES.add(says(p, "Should it repeat every month?"));
+        a = CloudAnswer.ask(m, tools, "Add a budget of 300 a month for groceries", "uk", today);
+        t.eq("[]|[]", a.get("changed") + "|" + store.budgetList(java.time.YearMonth.now()), p + ": whether it repeats is never assumed");
+
         SENT.clear();
-        REPLIES.add(calls(p, "add_budget", Map.of("category", "Groceries", "amount", 300L, "recurring", true)));
+        REPLIES.add(calls(p, "add_budget", Map.of("category", "Groceries", "amount", 300L, "recurring", true, "repeat_words", "repeating every month")));
         REPLIES.add(calls(p, "remove_budget", Map.of("category", "Groceries")));
         REPLIES.add(says(p, "Added."));
-        a = CloudAnswer.ask(m, tools, "Add a monthly budget of 300 for groceries", "uk", today);
+        a = CloudAnswer.ask(m, tools, "Add a budget of 300 for groceries, repeating every month", "uk", today);
         t.eq(List.of("add_budget"), a.get("changed"), p + ": a budget you asked for is added");
         t.eq(1, store.budgetList(java.time.YearMonth.now()).size(), p + ": and cannot be removed");
         t.yes(SENT.getFirst().body().contains("update_budget") && !SENT.getFirst().body().contains("\"remove_budget\""), p + ": which budget tools are offered");

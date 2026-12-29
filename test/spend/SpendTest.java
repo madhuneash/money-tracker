@@ -1773,14 +1773,20 @@ public final class SpendTest {
         eq(true, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("No budgets are set"), "no budgets at first");
         eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":300}}")
                 .contains("ask the owner whether the budget repeats"), "repeating or not must be asked");
-        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"grocery\",\"amount\":300,\"recurring\":true}}")
+        for (String words : List.of("Set a groceries budget of 300", "300 a month", "please"))
+            eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":300,\"recurring\":true,\"repeat_words\":\"" + words + "\"}}")
+                    .contains("ask the owner whether the budget repeats"), "assumed, not said: " + words);
+        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":300,\"recurring\":true,\"repeat_words\":\"no, only October\"}}")
+                .contains("don't match recurring"), "the opposite of what was said");
+        eq(true, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("No budgets are set"), "and nothing was added");
+        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"grocery\",\"amount\":300,\"recurring\":true,\"repeat_words\":\"every month\"}}")
                 .contains("Did the owner mean Groceries?"), "a near name is checked, not guessed");
-        String added = tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"groceries\",\"amount\":300,\"recurring\":true}}");
+        String added = tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"groceries\",\"amount\":300,\"recurring\":true,\"repeat_words\":\"every month\"}}");
         eq(true, added.contains("\"from\":\"" + now + "\"") && added.contains("\"to\":\"" + now.plusMonths(11) + "\""),
                 "repeating budget covers 12 months " + added);
         eq(true, added.contains("\"left_this_month\":\"£20.00\""), "this month's use");
         eq(true, added.contains("has used 93% of its £300.00 budget"), "close to the limit is mentioned");
-        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":200,\"recurring\":false}}")
+        eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":200,\"recurring\":false,\"repeat_words\":\"just this month\"}}")
                 .contains("already has a budget"), "no second budget for a category");
         String updated = tool.apply("{\"name\":\"update_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":\"£250\"}}");
         eq(true, updated.contains("\"over_by\":\"£30.00\"") && updated.contains("\"to\":\"" + now.plusMonths(11) + "\""),
@@ -1794,7 +1800,7 @@ public final class SpendTest {
         eq(null, ((Map<?, ?>) ((List<Object>) (List<?>) agentStore.summary(now.plusMonths(12).toString()).get("categories")).stream()
                 .filter(c -> "Groceries".equals(((Map<?, ?>) c).get("name"))).findFirst().orElse((Object) Map.of())).get("budget"),
                 "nothing after the 12 months");
-        String once = tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Shopping\",\"amount\":50,\"recurring\":false}}");
+        String once = tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Shopping\",\"amount\":50,\"recurring\":false,\"repeat_words\":\"just this month\"}}");
         eq(true, once.contains("\"to\":\"" + now + "\"") && once.contains("\"repeats_monthly\":false"), "one month only");
         eq(false, once.contains("Shopping's"), "a one-month budget is not offered an extension");
         eq(true, tool.apply("{\"name\":\"extend_budget\",\"arguments\":{\"category\":\"Groceries\"}}")

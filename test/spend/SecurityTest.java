@@ -131,7 +131,7 @@ public class SecurityTest {
                 ? n.intValue() : null, "a request that is not an object is invalid");
 
         // ---- the audit log: every call recorded, chained, and free of secrets, amounts and words
-        call(agent, Role.ADMIN, "add_budget", "{\"category\":\"Bills\",\"amount\":321.45,\"recurring\":true}");
+        call(agent, Role.ADMIN, "add_budget", "{\"category\":\"Bills\",\"amount\":321.45,\"recurring\":true,\"repeat_words\":\"yes, every month\"}");
         String log = Files.readString(auditFile, StandardCharsets.UTF_8);
         List<Map<?, ?>> rows = AuditLog.read(auditFile);
         t.yes(rows.size() > 40, "every call is recorded (" + rows.size() + ")");

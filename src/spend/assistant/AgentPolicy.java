@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * Who may call which personal agent tool, with which arguments, decided by the tool server itself. The role comes from
@@ -101,7 +102,8 @@ public final class AgentPolicy {
                 Arg.oneOf(spend.money.Trips.KINDS.keySet().toArray(String[]::new))), Set.of()));
         t.put("list_budgets", new Tool(READER, args(), Set.of()));
         t.put("add_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
-                "recurring", Arg.of(Kind.BOOL), "start_month", Arg.of(Kind.MONTH)), Set.of("category", "amount", "recurring")));
+                "recurring", Arg.of(Kind.BOOL), "repeat_words", Arg.of(Kind.TEXT), "start_month", Arg.of(Kind.MONTH)),
+                Set.of("category", "amount", "recurring", "repeat_words")));
         t.put("update_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT)),
                 Set.of("category", "amount")));
         t.put("extend_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "months", Arg.range(1, 24)),
@@ -149,15 +151,34 @@ public final class AgentPolicy {
             if (spec == null) throw new Denied("invalid_arguments", "Unexpected argument \"" + safe(k) + "\" for " + name + ".");
         }
         for (String k : tool.required())
-            if (args.get(k) == null) throw new Denied("invalid_arguments", k.equals("recurring")
-                    ? "recurring is needed: ask the owner whether the budget repeats every month."
+            if (args.get(k) == null) throw new Denied("invalid_arguments", k.equals("recurring") || k.equals("repeat_words")
+                    ? k + " is needed: " + ASK_REPEAT
                     : k.equals("amount") ? "amount is needed, as a number, e.g. 300." : k + " is needed.");
         for (var e : tool.args().entrySet()) {
             Object v = args.get(e.getKey());
             if (v != null) value(e.getKey(), e.getValue(), v);
         }
+        if (args.get("repeat_words") instanceof String words) {
+            Boolean said = repeats(words);
+            if (said == null || said != Set.of("true", "yes", "y").contains(String.valueOf(args.get("recurring")).strip().toLowerCase(Locale.ROOT)))
+                throw bad((said == null ? "Those words don't say whether it repeats: " : "Those words don't match recurring: ") + ASK_REPEAT);
+        }
         LocalDate from = date(args.get("from")), to = date(args.get("to"));
         if (from != null && to != null && from.isAfter(to)) throw new Denied("invalid_arguments", "from must not be after to.");
+    }
+
+    static final String ASK_REPEAT = "ask the owner whether the budget repeats every month. Nothing was added.";
+    private static final Pattern ONCE = Pattern.compile("\\b(once|one[- ]off|single month|one month|(this|next) month|not|no|nope)\\b|n['\u2019]t\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REPEATS = Pattern.compile("\\b(repeat\\w*|recurring|ongoing|(every|each) (single )?month|all year|(12|twelve) months|every year|month after month)\\b"
+            + "|^\\W*(yes|yeah|yep|yup|ok|okay|sure)\\b", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Whether the owner's words say a budget repeats: true, false for one month, or null when they don't say. "£80 a
+     * month" doesn't say, as every budget is an amount a month. A model told to ask still sometimes assumes, so the app
+     * insists on the words.
+     */
+    static Boolean repeats(String words) {
+        return ONCE.matcher(words).find() ? Boolean.FALSE : REPEATS.matcher(words).find() ? Boolean.TRUE : null;
     }
 
     private static void value(String key, Arg spec, Object v) {

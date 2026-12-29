@@ -55,6 +55,12 @@ public final class CloudAnswer {
                     failed.add(true);
                     continue;
                 }
+                // One question, no conversation: whether a budget repeats has to be in the question itself.
+                if (call.name().equals("add_budget") && AgentPolicy.repeats(question) == null) {
+                    results.add("Error: the question does not say whether it repeats. Add nothing; ask them to say it again with \"every month\" or \"just this month\".");
+                    failed.add(true);
+                    continue;
+                }
                 Map<?, ?> reply = (Map<?, ?>) tools.rpc(Map.of("id", 1L, "method", "tools/call",
                         "params", Map.of("name", call.name(), "arguments", call.arguments())), AgentPolicy.Role.CLOUD, session);
                 boolean bad = !(reply.get("result") instanceof Map<?, ?> r) || Boolean.TRUE.equals(r.get("isError"));

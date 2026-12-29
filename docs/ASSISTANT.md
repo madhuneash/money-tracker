@@ -63,7 +63,7 @@ can offer it tools to answer questions about your money and to manage budgets. T
 | `tax_year_summary` | Income, spending, money into savings and money sent to India for each tax year (UK 6 April, India 1 April). Not tax advice |
 | `regular_payments` | Regular payments and subscriptions with their monthly and yearly cost, price rises, ones that seem stopped, and the bills still to come this month with the money left over after them |
 | `list_budgets` | Budgets and their months |
-| `add_budget`, `update_budget`, `extend_budget`, `remove_budget` | Change budgets, and only budgets. Adding one asks whether it repeats (12 months) |
+| `add_budget`, `update_budget`, `extend_budget`, `remove_budget` | Change budgets, and only budgets. Adding one needs your own words on whether it repeats (12 months); without them the app refuses, so the assistant has to ask |
 
 Every tool takes a `country`: `uk` (the default, in pounds) or `in` (India, in rupees). Each country's
 money is separate, and every answer says which country and currency it is in, so the assistant never
