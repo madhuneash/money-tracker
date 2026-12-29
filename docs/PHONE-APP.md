@@ -199,6 +199,7 @@ The **Ask** tab (the Android robot) answers questions such as "How much did I sp
 own key for Claude, OpenAI or Gemini, works without a laptop, and is off until you set it up:
 
 1. Settings, then **Reading and answers**, then **Add an API key**. Choose the company, paste the key and press **Check key**.
+   The light beside the model is red until a key is added, then green.
 2. Choose a model. Reading bills needs one that can see pictures.
 3. Turn on what it may do. Both start off:
    - **Read unclear bills:** a bill the phone can't finish goes to that model instead of the paired laptop. Its answer is

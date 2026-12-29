@@ -269,7 +269,7 @@ class FitsEveryScreenTest {
             compose.onNodeWithText("Check key").performSemanticsAction(SemanticsActions.OnClick); see("Choose a model"); Thread.sleep(500); at("cloud models")
             compose.onAllNodesWithText("Cancel").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Choose a model") }
             link("Forget key"); see("Forget this key?"); Thread.sleep(400); at("cloud forget")
-            compose.onAllNodesWithText("Yes, forget it").onLast().performSemanticsAction(SemanticsActions.OnClick); see("Off. With your own key"); at("cloud off")
+            compose.onAllNodesWithText("Yes, forget it").onLast().performSemanticsAction(SemanticsActions.OnClick); see("No key yet"); at("cloud off")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(0)
             repeat(3) { compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() }; compose.waitForIdle(); at("settings ${it + 2}") }
             compose.onNodeWithText("Back up everything").performScrollTo().performClick(); see("Backup password"); Thread.sleep(500); at("backup")

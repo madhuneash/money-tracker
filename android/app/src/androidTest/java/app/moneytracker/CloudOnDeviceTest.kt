@@ -104,12 +104,13 @@ class CloudOnDeviceTest {
             compose.onNodeWithContentDescription("Ask").performClick(); see("Ask about your money")
             compose.onNodeWithText("Set it up").performClick(); see("Change PIN")
             compose.onAllNodes(hasScrollToIndexAction()).onLast().performScrollToNode(hasText("Statements are never sent", substring = true))
-            compose.onAllNodes(hasText("Add an API key") or hasText("Add a key")).onFirst().performScrollTo().performClick(); see("Your API key")
+            compose.onNodeWithContentDescription("No key added. Add one").performScrollTo().performClick(); see("Your API key") // the red light
             compose.onNodeWithTag("cloud key").performTextInput(key)
             compose.onNodeWithText("Check key").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("claude-second")
             assertNull("not kept until a model is chosen", session.cloud.choice)
             compose.onNodeWithContentDescription("claude-second").performScrollTo().performClick()
             compose.onNodeWithText("Save").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("Read unclear bills")
+            compose.onNodeWithContentDescription("Key added. Change it").assertExists() // now green
             session.cloud.choice!!.let { assertTrue("both start off", it.model == "claude-second" && !it.bills && !it.questions) }
             compose.onNodeWithContentDescription("Answer questions").performScrollTo().performClick()
             compose.waitUntil(5_000) { session.cloud.choice!!.questions }

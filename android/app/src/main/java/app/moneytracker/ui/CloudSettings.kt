@@ -31,14 +31,13 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
     fun save(n: CloudChoice?) = runCatching { cloud.save(n) }.onFailure { toast("This phone could not keep that. Try again.") }.isSuccess
     SectionCard {
         if (c == null) {
-            Text("Cloud model", fontWeight = FontWeight.SemiBold)
-            Text("Off. With your own key, Claude, OpenAI or Gemini can read bills this phone can't, and answer questions on the Ask tab.",
+            NameAndLight("Cloud model", "No key yet", false) { adding = true }
+            Text("With your own key, Claude, OpenAI or Gemini can read bills this phone can't, and answer questions on the Ask tab.",
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(10.dp))
             GhostButton({ adding = true }, Modifier.fillMaxWidth()) { ButtonText("Add an API key", "Add a key") }
         } else {
-            Text(c.provider.label, fontWeight = FontWeight.SemiBold)
-            Text(c.model, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            NameAndLight(c.provider.label, c.model, true) { adding = true }
             Choice(Icons.Rounded.ReceiptLong, "Read unclear bills", "Sends a picture of a bill this phone could not finish", c.bills) { save(c.copy(bills = it)) }
             Choice(Icons.Rounded.Android, "Answer questions", "Sends your question and the payments it looks up. It can change budgets when you ask, never payments", c.questions) {
                 if (save(c.copy(questions = it)) && !it) cloud.clear()
@@ -64,6 +63,21 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
         dismissButton = { TextButton({ forgetting = false }) { Text("Cancel") } })
 }
 
+/** The model's name, and a light: green with a tick once a key is added, red with a cross until then. Tap it to add or change the key. */
+@Composable
+private fun NameAndLight(name: String, detail: String, added: Boolean, onTap: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        IconButton(onTap) {
+            Icon(if (added) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel, if (added) "Key added. Change it" else "No key added. Add one",
+                Modifier.size(28.dp), tint = if (added) Palette.Green else Palette.Red)
+        }
+    }
+}
+
 @Composable
 private fun Choice(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, says: String, on: Boolean, onChange: (Boolean) -> Unit) {
     HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 10.dp))
@@ -74,6 +88,7 @@ private fun Choice(icon: androidx.compose.ui.graphics.vector.ImageVector, title:
             Text(title)
             Text(says, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
+        Spacer(Modifier.width(12.dp))
         Switch(on, onChange, Modifier.semantics { contentDescription = title })
     }
 }
