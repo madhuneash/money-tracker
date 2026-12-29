@@ -293,6 +293,12 @@ public class ModelTest {
         REPLIES.add(says("openai", BILL.replace("\"discount\":null", "\"discount\":\"0.50\"").replace("30.50", "30.00")));
         var bill = BillHelp.photo(m, unfinished(), today);
         t.eq(null, bill.get("unsure"), "money off counted");
+        REPLIES.add(says("openai", BILL.replace("Hill Shop", "Citrona")));
+        t.yes(String.valueOf(BillHelp.photo(m, unfinished(), today).get("unsure")).contains("did not see the shop's name"), "a name from a misread logo is checked");
+        for (String c : List.of("Hill Shop|H1LL SHOP", "Copperwell Tools|COPPERWEL T00LS", "M & S|M&S", "Hillshop|HILL SHOP LTD", "Tesco|a smudged logo", "Joe's Cafe|JOE CAFE"))
+            t.yes(BillHelp.named(c.split("\\|")[0], List.of("Till 4", c.split("\\|")[1])), "a name both saw: " + c);
+        for (String c : List.of("Citrona|AMBER HOUSE LTD", "The Store|AMBER ROOM STORES", "Next Door|TEXT DOOM"))
+            t.yes(!BillHelp.named(c.split("\\|")[0], List.of("Till 4", c.split("\\|")[1])), "a name only the model saw: " + c);
         t.eq(3000L, ((List<?>) bill.get("items")).stream().mapToLong(i -> (Long) map(i).get("pence")).sum(), "and shared over the items");
         REPLIES.add(says("openai", BILL.replace("{\"method\":\"card\",\"amount\":\"30.50\"}", "{\"method\":\"gift card\",\"amount\":\"20.00\"},{\"method\":\"card\",\"amount\":\"10.50\"}")));
         bill = BillHelp.photo(m, unfinished(), today);

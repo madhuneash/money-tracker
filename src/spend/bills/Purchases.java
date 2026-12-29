@@ -168,7 +168,7 @@ public final class Purchases {
     }
 
     /** How many single-letter changes turn one text into the other. */
-    private static int distance(String a, String b) {
+    static int distance(String a, String b) {
         if (Math.abs(a.length() - b.length()) > 2) return 3;
         int[] row = new int[b.length() + 1];
         for (int j = 0; j <= b.length(); j++) row[j] = j;

@@ -19,24 +19,27 @@ public final class EvalServer {
     private static final YearMonth M1 = YearMonth.now().minusMonths(1), M2 = M1.minusMonths(1), M3 = M1.minusMonths(2);
 
     public static void main(String[] args) throws Exception {
-        Path dir = TestKit.tempDir("eval");
-        Store uk = new Store(dir.resolve("uk.db")), india = new Store(dir.resolve("in.db"), Country.INDIA);
-        fill(uk);
-        StringBuilder rupees = new StringBuilder("Date,Description,Amount\n");
-        Screenshots.line(rupees, M1.atDay(6), "BIGBASKET ORDER", -150000);
-        Screenshots.line(rupees, M1.atDay(9), "SWIGGY", -45000);
-        india.add("Made-up Bank", Csv.parse(rupees.toString(), false), "csv", "eval-in.csv");
-
         byte[] random = new byte[24];
         new java.security.SecureRandom().nextBytes(random);
         String token = HexFormat.of().formatHex(random);
-        var server = new PersonalAgent(Map.of(Country.UK, uk, Country.INDIA, india), token)
+        var server = new PersonalAgent(household(TestKit.tempDir("eval")), token)
                 .start(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
         System.out.println(Json.write(Store.map("url", "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp", "token", token)));
         System.out.flush();
         while (System.in.read() >= 0) { } // until the eval ends
         server.stop(0);
         System.exit(0);
+    }
+
+    /** The whole invented household: its UK accounts, and one in India. */
+    static Map<Country, Store> household(Path dir) throws Exception {
+        Store uk = new Store(dir.resolve("uk.db")), india = new Store(dir.resolve("in.db"), Country.INDIA);
+        fill(uk);
+        StringBuilder rupees = new StringBuilder("Date,Description,Amount\n");
+        Screenshots.line(rupees, M1.atDay(6), "BIGBASKET ORDER", -150000);
+        Screenshots.line(rupees, M1.atDay(9), "SWIGGY", -45000);
+        india.add("Made-up Bank", Csv.parse(rupees.toString(), false), "csv", "eval-in.csv");
+        return Map.of(Country.UK, uk, Country.INDIA, india);
     }
 
     static void fill(Store store) throws Exception {

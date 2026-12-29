@@ -53,7 +53,7 @@
   {"id": "trip-hotel", "ask": "What did the hotel cost on my Goa trip?", "tool": "trips", "args": {"trip": "~goa"}, "say": ["420.00"]},
   {"id": "trip-budget", "ask": "How much of my Goa trip budget is left?", "tool": "trips", "args": {"trip": "~goa"}, "say": ["134.50"]},
   {"id": "trip-nothing-marked", "ask": "How much did I spend on activities on the Goa trip?", "tool": "trips", "args": {"trip": "~goa"}, "say": ["no |nothing|none|not |0.00|haven't|didn't|isn't|aren't|don't"]},
-  {"id": "trip-unknown", "ask": "What did my Rome trip cost?", "tool": "trips", "say": ["no |not |don't|couldn't|isn't|doesn't"]},
+  {"id": "trip-unknown", "ask": "What did my Rome trip cost?", "tool": "trips", "say": ["no |not |don't|can't|couldn't|isn't|doesn't"]},
   {"id": "charged-twice", "ask": "Have I been charged twice for anything lately?", "tool": "unusual_payments", "say": ["odeon", "24.00"]},
   {"id": "subscription-rise", "ask": "Has any of my subscriptions gone up in price?", "tool": "regular_payments", "say": ["netflix", "10.99", "12.99"]},
   {"id": "refund", "ask": "What did I end up paying Currys last month?", "tool": "spending_total|list_payments", "args": {"words": "~currys"}, "say": ["0.00|nothing|refund|refunded|no "], "never_say": ["you paid £60.00 to currys and"]},

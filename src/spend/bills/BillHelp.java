@@ -30,7 +30,7 @@ public final class BillHelp {
             The pictures show one bill: the whole of it first, then closer views of its parts.
             shop: the seller whose name or logo heads the page (for a marketplace such as Amazon, the marketplace). Not a payment company, not small print.
             date_printed: the purchase or order date exactly as printed, with the weekday and year if they are there. Not the delivery, return or invoice date when an order date is shown.
-            items: every product line once, with its printed line price. Repeat a product only if it is printed several times. Not subtotals, tax, delivery or payments.
+            items: every product line once. price: what that line cost, usually the last amount on the line or on the line below the name. Leave out letters printed after it, such as a tax code. Repeat a product only if it is printed several times. Not subtotals, tax, delivery or payments.
             delivery: postage charged, before any promotion. discount: promotions or money off taken from the whole bill, as a positive amount; never a gift card.
             total: the last total printed (Grand total, Balance due, Total to pay), exactly as printed.
             payments: each way it was paid, on its own line, with its amount. Look for gift cards and vouchers as well as bank cards.
@@ -279,6 +279,7 @@ public final class BillHelp {
         String shop = m.get("shop") instanceof String s ? Store.mask(s.strip().replaceAll("\\s+", " ")) : "";
         if (shop.length() > 40) shop = shop.substring(0, 40).strip();
         if (shop.isEmpty()) doubts.add("the shop could not be read");
+        else if (!named(shop, seen)) doubts.add("the app's own reader did not see the shop's name");
         if (Boolean.FALSE.equals(m.get("is_bill")) && !doubts.isEmpty()) return null;
 
         if (doubts.isEmpty() || priced && total > 0 && !items.isEmpty()) settle(items, delivery, off, total);
@@ -287,6 +288,30 @@ public final class BillHelp {
                 "gift", gift < total ? gift : 0L, "grand", true, "items", items);
         if (!doubts.isEmpty()) bill.put("unsure", String.join("; ", doubts));
         return bill;
+    }
+
+    /**
+     * Whether the app's own reader saw the shop's name too: one of its words, give or take a smudged letter. A logo is
+     * easily misread, so a name seen by the model alone is checked by you, unless it is a shop the app knows.
+     */
+    public static boolean named(String shop, List<String> read) {
+        if (!ShopName.known(shop).isEmpty()) return true;
+        List<String> seen = read.stream().map(BillHelp::alike).toList();
+        List<String> words = seen.stream().flatMap(r -> Arrays.stream(r.split("[^\\p{L}\\p{N}]+"))).toList();
+        for (String word : shop.toLowerCase(Locale.UK).replaceAll("['\u2019]s\\b", "").split("[^\\p{L}\\p{N}]+")) {
+            if (word.length() < 3 || word.matches("the|and|ltd|limited|plc|inc|llp|pvt|sdn|bhd|shop|store|stores")) continue;
+            String w = alike(word);
+            for (String s : words) if (w.equals(s) || w.length() >= 5 && Purchases.distance(w, s) <= w.length() / 5) return true;
+        }
+        // Printed with gaps or run together: "M & S", "HILLSHOP".
+        String all = alike(shop).replaceAll("[^\\p{L}\\p{N}]", "");
+        return all.length() >= 2 && seen.stream().map(r -> r.replaceAll("[^\\p{L}\\p{N}]", ""))
+                .anyMatch(r -> all.length() >= 5 ? r.contains(all) : r.equals(all));
+    }
+
+    /** Small letters, with the ones a till receipt makes look the same (O and 0; I, L and 1) made the same. */
+    private static String alike(String text) {
+        return text.toLowerCase(Locale.UK).replace('0', 'o').replace('1', 'l').replace('i', 'l');
     }
 
     /** Puts delivery and money off into the items, when that makes them what was paid. */
