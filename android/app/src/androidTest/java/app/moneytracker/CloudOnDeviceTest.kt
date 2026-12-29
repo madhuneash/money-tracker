@@ -35,10 +35,10 @@ class CloudOnDeviceTest {
         clear()
         ui {
             session.open(session.vault.create("246824".toCharArray()))
-            session.cloud.post = { address, headers, body, _ ->
+            session.cloud.post = { address, headers, body, _, _ ->
                 assertTrue(address, address.startsWith(Provider.ANTHROPIC.address)); assertEquals(key, headers["x-api-key"])
                 synchronized(sent) { sent += body.orEmpty() }
-                200 to if (address.endsWith("models?limit=100")) Json.write(mapOf("data" to listOf(mapOf("id" to "claude-first"), mapOf("id" to "claude-second")))) else replies.removeFirst()
+                200 to if (address.endsWith("models?limit=100")) Json.write(mapOf("data" to (1..49).map { mapOf("id" to "claude-number-$it") } + mapOf("id" to "claude-last"))) else replies.removeFirst()
             }
         }
         val m = LocalDate.now().withDayOfMonth(1)
@@ -50,6 +50,14 @@ class CloudOnDeviceTest {
 
     private fun see(text: String) = try { compose.waitUntil(15_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() } }
         catch (t: Throwable) { throw AssertionError("Never saw \"$text\"", t) }
+    /** A finger on the glass, not a call into the app: from low in the list to its top. */
+    private fun drag(tag: String) {
+        val b = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().let { n -> n.positionOnScreen.let { p -> androidx.compose.ui.geometry.Rect(p, androidx.compose.ui.geometry.Size(n.size.width.toFloat(), n.size.height.toFloat())) } }
+        val low = minOf(b.bottom - 20, context.resources.displayMetrics.heightPixels * 0.8f) // clear of the phone's own swipe up from the edge
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(tools.uiAutomation.executeShellCommand("input swipe ${b.center.x.toInt()} ${low.toInt()} ${b.center.x.toInt()} ${(b.top + 10).toInt()} 250")).use { it.readBytes() }
+        compose.waitForIdle(); Thread.sleep(300)
+    }
+
     private fun choice(bills: Boolean, questions: Boolean) = CloudChoice(Provider.ANTHROPIC, key, "claude-first", bills, questions)
 
     @Test fun theKeyIsLockedAwayAndInNoBackup() {
@@ -106,12 +114,16 @@ class CloudOnDeviceTest {
             compose.onAllNodes(hasScrollToIndexAction()).onLast().performScrollToNode(hasText("Statements are never sent", substring = true))
             compose.onNodeWithContentDescription("No key added. Add one").performScrollTo().performClick(); see("Your API key") // the red light
             compose.onNodeWithTag("cloud key").performTextInput(key)
-            compose.onNodeWithText("Check key").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("claude-second")
+            compose.onNodeWithText("Check key").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("Choose a model"); Thread.sleep(600)
             assertNull("not kept until a model is chosen", session.cloud.choice)
-            compose.onNodeWithContentDescription("claude-second").performScrollTo().performClick()
+            // Fifty models: the list is dragged to the last, with a finger, and Save stays in sight.
+            var drags = 0
+            while (compose.onAllNodesWithText("claude-last").fetchSemanticsNodes().isEmpty() && drags++ < 40) drag("model list")
+            compose.onNodeWithText("Save").assertIsDisplayed()
+            compose.onNodeWithText("claude-last").assertIsDisplayed().performClick()
             compose.onNodeWithText("Save").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("Read unclear bills")
             compose.onNodeWithContentDescription("Key added. Change it").assertExists() // now green
-            session.cloud.choice!!.let { assertTrue("both start off", it.model == "claude-second" && !it.bills && !it.questions) }
+            session.cloud.choice!!.let { assertTrue("both start off", it.model == "claude-last" && !it.bills && !it.questions) }
             compose.onNodeWithContentDescription("Answer questions").performScrollTo().performClick()
             compose.waitUntil(5_000) { session.cloud.choice!!.questions }
             assertFalse(session.cloud.choice!!.bills)
@@ -121,10 +133,11 @@ class CloudOnDeviceTest {
             replies += wants("spending_total", emptyMap()); replies += words("You spent £45.50.")
             compose.onNodeWithTag("ask box").performTextInput("What did I spend?")
             compose.onNodeWithContentDescription("Send").performClick(); see("You spent £45.50."); see("Looked at: totals")
-            replies += wants("add_budget", mapOf("category" to "Groceries", "amount" to 300, "recurring" to false)); replies += words("Your groceries budget is set.")
+            replies += wants("add_budget", mapOf("category" to "Groceries", "amount" to 300, "recurring" to false)); replies += words("I can only look things up. You can set it under Budget.")
             compose.onNodeWithTag("ask box").performTextInput("Budget £300 for groceries, just this month")
-            compose.onNodeWithContentDescription("Send").performClick(); see("Saved. Groceries budget: £300.00 a month")
-            assertEquals(30000L, session.budgets.single { it.category == "Groceries" }.pence)
+            compose.onNodeWithContentDescription("Send").performClick(); see("I can only look things up. You can set it under Budget.")
+            assertTrue("that tool is not available" in sent.last())
+            assertTrue(session.budgets.none { it.category == "Groceries" && it.pence == 30000L })
             // Asked to do more than it may: refused, and nothing is different.
             replies += wants("delete_payment", mapOf("payee" to "TESCO")); replies += words("I can't delete payments.")
             compose.onNodeWithTag("ask box").performTextInput("Delete Tesco from my budget")
@@ -133,7 +146,7 @@ class CloudOnDeviceTest {
             assertEquals(before, session.entries)
             assertTrue(sent.none { key in it })
             // The eye hides the amounts here too, and locking forgets the conversation.
-            compose.onNodeWithContentDescription("Hide amounts").performClick(); see("Saved. Groceries budget: " + Money.DOTS)
+            compose.onNodeWithContentDescription("Hide amounts").performClick()
             compose.onNodeWithTag("ask list").performScrollToNode(hasText("You spent " + Money.DOTS + "."))
             compose.onNodeWithContentDescription("Show amounts").performClick()
             ui { session.lock() }

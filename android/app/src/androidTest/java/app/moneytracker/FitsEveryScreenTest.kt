@@ -86,6 +86,14 @@ class FitsEveryScreenTest {
         repeat(30) { if (shown(text)) return; val far = if (has(text)) 160f else 400f; performTouchInput { swipe(Offset(centerX, height * 0.7f), Offset(centerX, height * 0.7f - far), 400) }; compose.waitForIdle() }
         assertTrue("$text never showed", shown(text))
     }
+    /** A finger on the glass, not a call into the app: from low in the list to its top. */
+    private fun drag(tag: String) {
+        val b = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().let { n -> n.positionOnScreen.let { p -> androidx.compose.ui.geometry.Rect(p, androidx.compose.ui.geometry.Size(n.size.width.toFloat(), n.size.height.toFloat())) } }
+        val low = minOf(b.bottom - 20, context.resources.displayMetrics.heightPixels * 0.8f) // clear of the phone's own swipe up from the edge
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(tools.uiAutomation.executeShellCommand("input swipe ${b.center.x.toInt()} ${low.toInt()} ${b.center.x.toInt()} ${(b.top + 10).toInt()} 250")).use { it.readBytes() }
+        compose.waitForIdle(); Thread.sleep(300)
+    }
+
     private fun back() { tools.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); compose.waitForIdle() }
 
     private fun SemanticsNode.buttonAbove(): Boolean = generateSequence(this) { it.parent }.any {
@@ -104,7 +112,10 @@ class FitsEveryScreenTest {
             val laid = mutableListOf<TextLayoutResult>()
             tools.runOnMainSync { node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid) }
             val t = laid.firstOrNull() ?: continue
-            if (t.lineCount > 1) problems += "$place: \"$words\" takes ${t.lineCount} lines"
+            // A model's name may take more lines, as it has to be read to its end, but none of it may be hidden.
+            if (generateSequence(node) { it.parent }.any { it.config.getOrNull(SemanticsProperties.TestTag) == "model list" }) {
+                if (t.hasVisualOverflow || t.isLineEllipsized(t.lineCount - 1)) problems += "$place: \"$words\" is cut off"
+            } else if (t.lineCount > 1) problems += "$place: \"$words\" takes ${t.lineCount} lines"
             else if (t.isLineEllipsized(0) || t.multiParagraph.intrinsics.maxIntrinsicWidth > node.size.width + 2) problems += "$place: \"$words\" is cut off"
             val root = node.root!!.semanticsOwner.rootSemanticsNode.size.width
             if (node.positionInRoot.x < -1 || node.positionInRoot.x + node.size.width > root + 1) problems += "$place: \"$words\" runs off the side (from ${node.positionInRoot.x.toInt()}, ${node.positionInRoot.y.toInt()}, wide ${node.size.width} of $root)"
@@ -253,7 +264,7 @@ class FitsEveryScreenTest {
             press("Ask"); see("Ask about your money"); at("ask off")
             fun service(used: Boolean) = CloudChoice(Provider.ANTHROPIC, "made-up-key-0123456789", "claude-with-a-rather-long-name-20261101", used, used)
             tools.runOnMainSync {
-                app.session.cloud.post = { address, _, _, _ -> 200 to Json.write(if ("models" in address) mapOf("data" to (1..12).map { mapOf("id" to "claude-with-a-rather-long-name-202611$it") })
+                app.session.cloud.post = { address, _, _, _, _ -> 200 to Json.write(if ("models" in address) mapOf("data" to (1..12).map { mapOf("id" to "claude-with-a-rather-long-name-202611$it") })
                     else mapOf("content" to listOf(mapOf("type" to "text", "text" to "You spent £12,345,678.90 this month, most of it on rent and bills. That is £1,234.56 more than last month.")))) }
                 app.session.cloud.save(service(true))
             }
@@ -261,12 +272,13 @@ class FitsEveryScreenTest {
             compose.onNodeWithTag("ask box").performTextInput("How much did I spend this month, and is it more than the month before?"); Thread.sleep(600); at("ask typing")
             compose.onNodeWithTag("ask box").getBoundsInRoot().let { b -> if ((b.bottom - b.top).value < 44) problems += "${s.name} ask typing: the box is squashed to ${b.bottom - b.top}" }
             press("Send"); see("You spent"); Thread.sleep(700); at("ask answered")
-            tools.runOnMainSync { app.session.cloud.talk += Said(false, "Done.", listOf("add_budget"), listOf("Groceries budget: £300.00 a month, Dec 2026 to Nov 2027")) }
-            compose.waitForIdle(); Thread.sleep(500); at("ask saved")
             press("Settings"); at("settings")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); compose.waitForIdle(); at("cloud settings")
             link("Change"); see("Your API key"); Thread.sleep(500); at("cloud key")
             compose.onNodeWithText("Check key").performSemanticsAction(SemanticsActions.OnClick); see("Choose a model"); Thread.sleep(500); at("cloud models")
+            drag("model list"); at("cloud models lower")
+            assertTrue("the list was dragged", compose.onNodeWithTag("model list", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() > 0)
+            if (s.name in listOf("small", "narrow", "large", "tablet")) compose.onNodeWithText("Save").assertIsDisplayed()
             compose.onAllNodesWithText("Cancel").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Choose a model") }
             link("Forget key"); see("Forget this key?"); Thread.sleep(400); at("cloud forget")
             compose.onAllNodesWithText("Yes, forget it").onLast().performSemanticsAction(SemanticsActions.OnClick); see("No key yet"); at("cloud off")

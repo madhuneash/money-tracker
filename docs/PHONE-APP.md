@@ -200,16 +200,17 @@ own key for Claude, OpenAI or Gemini, works without a laptop, and is off until y
 
 1. Settings, then **Reading and answers**, then **Add an API key**. Choose the company, paste the key and press **Check key**.
    The light beside the model is red until a key is added, then green.
-2. Choose a model. Reading bills needs one that can see pictures.
+2. Drag the list to choose a model, or type part of its name. Reading bills needs one that can see pictures.
 3. Turn on what it may do. Both start off:
    - **Read unclear bills:** a bill the phone can't finish goes to that model instead of the paired laptop. Its answer is
      checked in the same way, and waits for you when the sums don't work out.
    - **Answer questions:** it looks up what it needs and answers on **Ask**.
 
-It can add, change or extend a budget when you ask, and asks first whether a new one repeats. It cannot change or delete
-payments, or remove a budget. **Saved** under an answer is the app's own word that a budget changed. Statements are never
-sent. The conversation is forgotten when the app locks. **Forget key** turns it all off.
+The model never touches the app's data itself. It asks the app's own MCP server, which runs inside the app, offers only
+tools that read, and refuses anything else. It cannot change payments, budgets or anything else. Statements are never sent.
+The answer appears as it is written, with what is being looked up. The conversation is forgotten when the app locks. **Forget key** turns it all off.
 
+If the service is overloaded, the app tries twice more, then says so: wait a few minutes, or choose another model.
 The service may charge you; Settings shows this month's questions, bills and tokens. Read
 [what is sent](DATA-HANDLING.md#if-you-turn-on-a-cloud-model) first. The key is not in backups, so add it again on a new phone.
 

@@ -8,7 +8,7 @@ import javax.net.ssl.HttpsURLConnection
  * in Provider; the service must prove who it is with a certificate Android trusts, and a redirect is not followed.
  */
 object Https {
-    fun post(address: String, headers: Map<String, String>, body: String?, seconds: Int): Pair<Int, String> {
+    fun post(address: String, headers: Map<String, String>, body: String?, seconds: Int, line: ((String) -> Unit)? = null): Pair<Int, String> {
         val conn = URL(address).openConnection() as HttpsURLConnection // never plain http
         try {
             conn.instanceFollowRedirects = false
@@ -23,6 +23,10 @@ object Https {
                 conn.outputStream.use { it.write(body.toByteArray()) }
             }
             val status = conn.responseCode
+            if (line != null && status == 200 && conn.contentType.orEmpty().startsWith("text/event-stream")) {
+                conn.inputStream.bufferedReader().forEachLine(line)
+                return status to ""
+            }
             return status to ((if (status in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes().decodeToString() } ?: "")
         } finally {
             conn.disconnect()

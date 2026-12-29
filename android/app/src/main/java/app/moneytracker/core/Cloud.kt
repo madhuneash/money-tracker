@@ -1,7 +1,10 @@
 package app.moneytracker.core
 
-/** What was sent and what came back: the HTTP status and the reply's words. Throws IOException when there is no answer. */
-typealias Post = (address: String, headers: Map<String, String>, body: String?, seconds: Int) -> Pair<Int, String>
+/**
+ * What was sent and what came back: the HTTP status and the reply's words. Throws IOException when there is no answer.
+ * [line] is told each line of a reply that comes in pieces, which is then left out of the words. [seconds] is the longest silence.
+ */
+typealias Post = (address: String, headers: Map<String, String>, body: String?, seconds: Int, line: ((String) -> Unit)?) -> Pair<Int, String>
 
 /** The cloud services, off until you add your own key. Their addresses are fixed here, so no setting can send anything elsewhere. */
 enum class Provider(val label: String, val short: String, val address: String) {
@@ -23,7 +26,7 @@ data class CloudChoice(val provider: Provider, val key: String, val model: Strin
 }
 
 /** The three services' ways of asking, as on the laptop (Models.java). Statements never come here: see [StatementGuard]. */
-class CloudModel(private val choice: CloudChoice, private val post: Post) {
+class CloudModel(private val choice: CloudChoice, private val post: Post, private val waits: List<Long> = listOf(1500, 4000)) {
     class Call(val id: String, val name: String, val arguments: Map<*, *>)
 
     /** One reply: words, the tools it wants, and the message to send back unchanged on the next turn. */
@@ -52,13 +55,20 @@ class CloudModel(private val choice: CloudChoice, private val post: Post) {
             catch (e: IllegalArgumentException) { throw IllegalArgumentException("The model's answer could not be read.") }
     }
 
-    /** One turn of a conversation. [tools]: name, description and inputSchema. */
-    fun turn(system: String, messages: List<Any?>, tools: List<Tool>): Turn {
+    /** Whether to ask for less thinking first: looking up a figure needs little. Dropped if the model has no such setting. */
+    private var quick = true
+
+    /** One turn of a conversation, told to [onText] as it comes. [tools]: name, description and inputSchema. */
+    fun turn(system: String, messages: List<Any?>, tools: List<Tool>, onText: (String) -> Unit = {}): Turn {
         val offered = tools.map {
             if (anthropic) mapOf("name" to it.name, "description" to it.description, "input_schema" to it.schema)
             else mapOf("type" to "function", "function" to mapOf("name" to it.name, "description" to it.description, "parameters" to it.schema))
         }
-        return read(send(path, body(system, messages, 4000) + if (offered.isEmpty()) emptyMap() else mapOf("tools" to offered), 120))
+        val asked = body(system, messages, 4000) + (if (offered.isEmpty()) emptyMap() else mapOf("tools" to offered)) + ("stream" to true) +
+            (if (anthropic) emptyMap() else mapOf("stream_options" to mapOf("include_usage" to true)))
+        val less = if (anthropic) "output_config" to mapOf("effort" to "low") else "reasoning_effort" to "low"
+        if (quick) try { return read(send(path, asked + less, 120, onText)) } catch (e: NotUnderstood) { quick = false }
+        return read(send(path, asked, 120, onText))
     }
 
     /** The answers to a turn's calls, as the messages to add: one for each, or one holding them all. */
@@ -103,22 +113,48 @@ class CloudModel(private val choice: CloudChoice, private val post: Post) {
 
     private fun unexpected() = IllegalArgumentException("${choice.provider.label} gave an unexpected reply.")
 
-    private fun send(path: String, body: Map<String, Any?>?, seconds: Int): Any? {
+    /** The service refused how it was asked (400), rather than who asked. */
+    private class NotUnderstood(says: String) : IllegalArgumentException(says)
+
+    private fun send(path: String, body: Map<String, Any?>?, seconds: Int, onText: ((String) -> Unit)? = null): Any? {
         val who = choice.provider.label
         val headers = if (anthropic) mapOf("x-api-key" to choice.key, "anthropic-version" to "2026-10-21") else mapOf("Authorization" to "Bearer ${choice.key}")
-        val (status, text) = try { post(choice.provider.address + path, headers, body?.let(Json::write), seconds) }
-            catch (e: java.io.IOException) { throw IllegalArgumentException("$who did not answer. Check your internet connection.") }
+        var pieces: Streamed? = null
+        fun once(): Pair<Int, String> {
+            val s = onText?.let { Streamed(anthropic, it) }
+            pieces = s
+            return try {
+                val r = post(choice.provider.address + path, headers, body?.let(Json::write), seconds, s?.let { it::line })
+                if (s != null && s.failed != 0) s.failed to "" else r
+            } catch (e: java.net.SocketTimeoutException) {
+                throw IllegalArgumentException("$who took too long: nothing came for $seconds seconds. Try again, or choose a faster model in Settings, such as one with ${if (anthropic) "Haiku" else if (choice.provider == Provider.GEMINI) "Flash" else "mini"} in its name.")
+            } catch (e: java.io.IOException) {
+                throw IllegalArgumentException(if (s?.started == true) "The connection to $who was lost partway through the answer. Try again." else "$who could not be reached. Check your internet connection.")
+            }
+        }
+        var reply = once()
+        // Often over in seconds, so it is worth asking again. A refused key or a used-up credit is not.
+        for (wait in waits) if (reply.first in AGAIN) { Thread.sleep(wait); reply = once() }
+        val (status, text) = reply
         // The reply's own words are left out: they can repeat what was sent.
         when (status) {
-            200 -> return try { Json.parse(text) } catch (e: IllegalArgumentException) { throw unexpected() }
+            200 -> {
+                val s = pieces
+                if (s == null || !s.started) return try { Json.parse(text) } catch (e: IllegalArgumentException) { throw unexpected() }
+                if (!s.finished) throw IllegalArgumentException("$who stopped partway through the answer. Try again.")
+                return s.whole()
+            }
+            400 -> throw NotUnderstood("$who replied with error 400. Another model may work: choose one in Settings.")
             401, 403 -> throw IllegalArgumentException("$who refused the key.")
             404 -> throw IllegalArgumentException("$who does not know that model. Choose another in Settings.")
             429 -> throw IllegalArgumentException("$who is busy, or your credit there has run out. Try again later.")
+            503, 529 -> throw IllegalArgumentException("$who is overloaded right now. This is at their end, not your key or this app. Try again in a few minutes, or choose another model in Settings.")
             else -> throw IllegalArgumentException("$who replied with error $status.")
         }
     }
 
     companion object {
+        private val AGAIN = setOf(500, 502, 503, 504, 529)
         private val NOT_FOR_THIS = Regex("embed|tts|whisper|dall-e|image|audio|realtime|moderation|transcribe|sora|veo|imagen|aqa|babbage|davinci|instruct|lyria", RegexOption.IGNORE_CASE)
 
         fun looksLikeKey(key: String) = Regex("[\\x21-\\x7e]{16,300}").matches(key)

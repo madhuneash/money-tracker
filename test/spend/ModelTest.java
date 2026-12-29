@@ -24,7 +24,7 @@ import static spend.TestKit.map;
 
 /**
  * What a model may see and do, proved against a pretend service that keeps everything sent to it: the key goes only in
- * its header, statements never arrive, payments can only be read, and only budgets can change. Everything is invented.
+ * its header, statements never arrive, and nothing can be changed. Everything is invented.
  */
 public class ModelTest {
     record Request(String path, String key, String version, String body) {}
@@ -187,7 +187,7 @@ public class ModelTest {
         }
         t.eq(0, SENT.size(), p + ": nor a photo of a page torn from one");
 
-        REPLIES.add(500);
+        REPLIES.addAll(List.of(500, 500, 500)); // it is asked three times in all
         t.yes(!BillHelp.photo(m, unfinished(), today).containsKey("readBy"), p + ": a failure leaves the app's own reading");
         t.eq(true, ((List<?>) m.used(java.time.YearMonth.now())).stream().allMatch(u -> Long.valueOf(2).equals(((Map<?, ?>) u).get("requests")) && Long.valueOf(1).equals(((Map<?, ?>) u).get("failed"))),
                 p + ": use is counted, failures too");
@@ -195,10 +195,12 @@ public class ModelTest {
         Models off = with(p, false, true);
         BillHelp.photo(off, unfinished(), today);
         t.eq(0, SENT.size(), p + ": bills turned off means none are sent");
-        for (int status : new int[]{302, 429, 404, 500}) {
-            REPLIES.add(status);
+        for (int status : new int[]{302, 429, 404, 500, 503}) {
+            for (int n = 0; n < (status >= 500 ? 3 : 1); n++) REPLIES.add(status);
             String why = refused(() -> off.ask("private question"));
             t.yes(why.length() > 10 && !why.contains("private question"), p + ": error " + status + " in plain words, repeating nothing");
+            if (status == 503) t.yes(why.contains("overloaded"), p + ": and that it is the service, not the key");
+            t.eq(0, REPLIES.size(), p + ": error " + status + (status >= 500 ? " is tried twice more" : " is not tried again"));
         }
     }
 
@@ -226,31 +228,27 @@ public class ModelTest {
         t.yes(SENT.get(2).body().contains("not available"), p + ": the change was refused");
         t.yes(SENT.stream().noneMatch(r -> r.body().contains("remove_budget")), p + ": removing is never offered");
 
-        // It says the owner said so, but the question doesn't.
-        REPLIES.add(calls(p, "add_budget", Map.of("category", "Groceries", "amount", 300L, "recurring", true, "repeat_words", "yes, every month")));
-        REPLIES.add(says(p, "Should it repeat every month?"));
-        a = CloudAnswer.ask(m, tools, "Add a budget of 300 a month for groceries", "uk", today);
-        t.eq("[]|[]", a.get("changed") + "|" + store.budgetList(java.time.YearMonth.now()), p + ": whether it repeats is never assumed");
-
+        // Asked for outright, it still can't: a cloud model only reads.
         SENT.clear();
-        REPLIES.add(calls(p, "add_budget", Map.of("category", "Groceries", "amount", 300L, "recurring", true, "repeat_words", "repeating every month")));
-        REPLIES.add(calls(p, "remove_budget", Map.of("category", "Groceries")));
-        REPLIES.add(says(p, "Added."));
-        a = CloudAnswer.ask(m, tools, "Add a budget of 300 for groceries, repeating every month", "uk", today);
-        t.eq(List.of("add_budget"), a.get("changed"), p + ": a budget you asked for is added");
-        t.eq(1, store.budgetList(java.time.YearMonth.now()).size(), p + ": and cannot be removed");
-        t.yes(SENT.getFirst().body().contains("update_budget") && !SENT.getFirst().body().contains("\"remove_budget\""), p + ": which budget tools are offered");
+        for (String tool : List.of("add_budget", "update_budget", "extend_budget", "remove_budget")) {
+            REPLIES.add(calls(p, tool, Map.of("category", "Groceries", "amount", 300L, "recurring", true, "repeat_words", "repeating every month")));
+            REPLIES.add(says(p, "I can only look things up."));
+            a = CloudAnswer.ask(m, tools, "Add a budget of 300 for groceries, repeating every month", "uk", today);
+            t.eq(List.of(), a.get("tools"), p + ": " + tool + " did not run");
+        }
+        t.eq(List.of(), store.budgetList(java.time.YearMonth.now()), p + ": no budget was added");
+        t.yes(!SENT.getFirst().body().contains("add_budget"), p + ": no budget change is offered");
 
         for (int i = 0; i < 20; i++) REPLIES.add(calls(p, "list_categories", Map.of()));
         t.yes(refused(() -> CloudAnswer.ask(m, tools, "Go round in circles", "uk", today)).startsWith("The model needed too many steps"), p + ": it cannot go on for ever");
 
         // The list itself: every tool, tried directly as a cloud model.
         Set<String> may = Set.of("list_categories", "spending_total", "list_payments", "list_bill_items", "month_summary", "savings", "regular_payments",
-                "unusual_payments", "tax_year_summary", "trips", "list_budgets", "add_budget", "update_budget", "extend_budget");
+                "unusual_payments", "tax_year_summary", "trips", "list_budgets");
         Set<String> listed = new TreeSet<>();
         for (Object o : (List<?>) map(map(tools.rpc(Map.of("id", 1L, "method", "tools/list"), AgentPolicy.Role.CLOUD, "s")).get("result")).get("tools")) listed.add((String) map(o).get("name"));
         t.eq(new TreeSet<>(may), listed, p + ": exactly these tools");
-        for (String tool : List.of("remove_budget", "import_statement", "read_file"))
+        for (String tool : List.of("add_budget", "update_budget", "extend_budget", "remove_budget", "import_statement", "read_file"))
             t.eq(true, map(map(tools.rpc(Map.of("id", 1L, "method", "tools/call", "params", Map.of("name", tool, "arguments", Map.of())), AgentPolicy.Role.CLOUD, "s")).get("result")).get("isError"), p + ": " + tool + " refused");
         String log = String.join("\n", Files.walk(m.audit() == null ? Path.of(".") : dirOf(m)).filter(f -> f.toString().endsWith(AuditLog.FILE)).map(f -> {
             try {

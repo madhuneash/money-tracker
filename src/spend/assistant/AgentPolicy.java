@@ -12,8 +12,8 @@ import java.util.regex.Pattern;
  *
  * <ul>
  * <li>ADMIN (the owner's token): every tool, including the budget changes.</li>
- * <li>CLOUD (a cloud model you turned on with your own key): reads payments, and may add or change a budget. It cannot
- *     remove one, change anything else, or see a statement: no tool gives those out.</li>
+ * <li>CLOUD (a cloud model you turned on with your own key): only reads. It cannot change a payment, a budget or
+ *     anything else, or see a statement: no tool gives those out.</li>
  * <li>GUEST (anyone else): no tools at all. The owner keeps their money to themselves, so there is no guest token;
  *     the role exists so that any caller that is not the owner is refused by rule, not by accident.</li>
  * </ul>
@@ -101,12 +101,12 @@ public final class AgentPolicy {
         t.put("trips", new Tool(READER, args(Map.of(), "trip", Arg.of(Kind.TEXT), "kind",
                 Arg.oneOf(spend.money.Trips.KINDS.keySet().toArray(String[]::new))), Set.of()));
         t.put("list_budgets", new Tool(READER, args(), Set.of()));
-        t.put("add_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
+        t.put("add_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
                 "recurring", Arg.of(Kind.BOOL), "repeat_words", Arg.of(Kind.TEXT), "start_month", Arg.of(Kind.MONTH)),
                 Set.of("category", "amount", "recurring", "repeat_words")));
-        t.put("update_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT)),
+        t.put("update_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT)),
                 Set.of("category", "amount")));
-        t.put("extend_budget", new Tool(READER, args(Map.of(), "category", Arg.of(Kind.TEXT), "months", Arg.range(1, 24)),
+        t.put("extend_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "months", Arg.range(1, 24)),
                 Set.of("category")));
         t.put("remove_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT)), Set.of("category")));
         TOOLS = Collections.unmodifiableMap(t);

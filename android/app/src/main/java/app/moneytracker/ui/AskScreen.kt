@@ -53,9 +53,9 @@ fun AskScreen(cloud: Cloud, bottom: Dp, onSetUp: () -> Unit) {
     // The keyboard goes away, so the answer has the screen.
     fun send() { val q = typed; if (q.isNotBlank() && !cloud.asking) { typed = ""; focus.clearFocus(true); cloud.ask(q) } }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    LaunchedEffect(cloud.talk.size, cloud.asking, typing) {
+    LaunchedEffect(cloud.talk.size, cloud.asking, typing, cloud.words.length / 80) {
         val last = cloud.talk.size - 1 + if (cloud.asking) 1 else 0
-        if (last > 0) list.animateScrollToItem(last)
+        if (last > 0) list.animateScrollToItem(last, if (cloud.words.isEmpty()) 0 else 100_000) // the end of what has come so far
     }
     // The bar under the page is already clear of the keyboard's space, so only the rest is added.
     Column(Modifier.fillMaxSize().consumeWindowInsets(PaddingValues(bottom = bottom)).imePadding()) {
@@ -69,12 +69,16 @@ fun AskScreen(cloud: Cloud, bottom: Dp, onSetUp: () -> Unit) {
                 }
             }
             itemsIndexed(cloud.talk) { _, s -> Bubble(s) }
+            // The answer's words as they come; its own figures' check mark follows once it is whole.
             if (cloud.asking) item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (cloud.words.isNotEmpty()) Bubble(Said(false, cloud.words))
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = Palette.Platinum, strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("Looking it up…", Modifier.weight(1f), color = Palette.Muted)
+                    Text(if (cloud.words.isNotEmpty()) "Answering…" else cloud.doing.ifEmpty { "Thinking…" }, Modifier.weight(1f), color = Palette.Muted)
                     TextLink("Stop", { cloud.stop() })
+                }
                 }
             }
         }
@@ -102,12 +106,6 @@ private fun Bubble(s: Said) {
             color = if (s.mine) Palette.CardHigh else Palette.Surface, contentColor = Palette.Text) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(shown(s.text), color = if (s.trouble) Palette.Red else Palette.Text)
-                // Said by the app from what was saved, whatever the model says.
-                for (c in s.changed) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(16.dp), tint = Palette.Green)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Saved. " + shown(c), style = MaterialTheme.typography.bodySmall)
-                }
                 if (s.looked.isNotEmpty()) Text("Looked at: " + Ask.looked(s.looked), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }

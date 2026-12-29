@@ -358,6 +358,8 @@ public final class Models {
 
     // ------------------------------------------------------------------ the connection
 
+    private static final Set<Integer> AGAIN = Set.of(500, 502, 503, 504, 529);
+
     private Object send(Provider p, String key, String path, Map<String, Object> body, int seconds) throws IOException {
         URI base = elsewhere.getOrDefault(p, URI.create(p == Provider.LOCAL
                 ? Settings.get("llm.url", "http://127.0.0.1:8000").replaceAll("/+$", "") + "/v1/" : p.address));
@@ -371,11 +373,18 @@ public final class Models {
         try (HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(Duration.ofSeconds(5)).build()) {
             HttpResponse<String> response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            // Often over in seconds, so it is worth asking again. A refused key or a used-up credit is not.
+            for (int n = 0; n < 2 && p != Provider.LOCAL && AGAIN.contains(response.statusCode()); n++) {
+                if (!elsewhere.containsKey(p)) Thread.sleep(n == 0 ? 1500 : 4000); // a test does not wait
+                response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            }
             int status = response.statusCode();
             // The reply's own words are left out: they can repeat what was sent.
             if (status == 401 || status == 403) throw new IllegalArgumentException(name(p) + " refused the key.");
             if (status == 429) throw new IllegalArgumentException(name(p) + " is busy, or your credit there has run out. Try again later.");
             if (status == 404) throw new IllegalArgumentException(name(p) + " does not know that model. Choose another in Settings.");
+            if (status == 503 || status == 529) throw new IllegalArgumentException(name(p) + " is overloaded right now. "
+                    + (p == Provider.LOCAL ? "Try again in a few minutes." : "This is at their end, not your key or this app. Try again in a few minutes, or choose another model in Settings."));
             if (status != 200) throw new IllegalArgumentException(name(p) + " replied with error " + status + ".");
             return Json.parse(response.body());
         } catch (IOException e) {

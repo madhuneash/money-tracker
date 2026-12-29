@@ -1553,37 +1553,6 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         }
     }
 
-    /** Budgets changed by asking (Ask.kt), with the laptop's rules (Budgets.java): they run for one month or twelve. */
-    val budgetChanges = object : app.moneytracker.core.BudgetChanges {
-        private fun of(category: String) = budgetList().firstOrNull { it.category == category }
-        private fun running(b: Budget?, now: YearMonth) = b != null && (b.last == null || b.last >= now)
-
-        override fun add(category: String, pence: Long, recurring: Boolean, start: YearMonth): Budget {
-            require(start >= YearMonth.now()) { "A budget cannot start in a month that has passed." }
-            require(!running(of(category), YearMonth.now())) { "$category already has a budget. Use update_budget to change it." }
-            val last = if (recurring) start.plusMonths(11) else start
-            db.execSQL("INSERT OR REPLACE INTO budgets (category, pence, first_month, last_month, recurring, changed) VALUES (?, ?, ?, ?, ?, ?)",
-                arrayOf<Any>(category, pence, start.toString(), last.toString(), if (recurring) 1 else 0, java.time.Instant.now().toString()))
-            return of(category)!!
-        }
-
-        override fun update(category: String, pence: Long): Budget {
-            require(running(of(category), YearMonth.now())) { "$category has no budget to update. Use add_budget." }
-            db.execSQL("UPDATE budgets SET pence = ?, changed = ? WHERE category = ?", arrayOf<Any>(pence, java.time.Instant.now().toString(), category))
-            return of(category)!!
-        }
-
-        override fun extend(category: String, months: Int): Budget {
-            val b = requireNotNull(of(category)) { "$category has no budget to extend." }
-            val last = requireNotNull(b.last) { "$category's budget has no end, so it needs no extending." }
-            val now = YearMonth.now()
-            val (from, to) = if (last < now) now to now.plusMonths(months - 1L) else (b.first ?: now) to last.plusMonths(months.toLong())
-            db.execSQL("UPDATE budgets SET first_month = ?, last_month = ?, recurring = 1, changed = ? WHERE category = ?",
-                arrayOf<Any>(from.toString(), to.toString(), java.time.Instant.now().toString(), category))
-            return of(category)!!
-        }
-    }
-
     private fun ensureCategory(name: String) {
         if (name !in Categories.all(country)) db.execSQL("INSERT OR IGNORE INTO categories (name) VALUES (?)", arrayOf<Any>(name))
     }

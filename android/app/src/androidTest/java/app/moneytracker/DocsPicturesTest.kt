@@ -191,10 +191,10 @@ class DocsPicturesTest {
                 app.session.cloud.save(CloudChoice(Provider.ANTHROPIC, "made-up-key-0123456789", "claude-example", true, true))
                 app.session.cloud.talk += listOf(Said(true, "What did I spend on groceries in November?"),
                     Said(false, "You spent £312.40 on groceries in November, across nine payments.", listOf("spending_total")),
-                    Said(true, "Set a groceries budget of £300, every month"),
-                    Said(false, "Done. Your groceries budget is £300 a month.", listOf("add_budget"), listOf("Groceries budget: £300.00 a month, Dec 2026 to Nov 2027")))
+                    Said(true, "How is my groceries budget doing?"),
+                    Said(false, "You have spent £212.10 of your £300 budget this month, so £87.90 is left.", listOf("list_budgets")))
             }
-            tab("Ask"); see("Saved. Groceries"); shot("phone-ask")
+            tab("Ask"); see("Looked at: budgets"); shot("phone-ask")
             tab("Settings")
             shot("phone-settings")
             compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); shot("phone-cloud")

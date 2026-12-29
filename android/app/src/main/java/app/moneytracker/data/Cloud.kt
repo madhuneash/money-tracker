@@ -22,6 +22,11 @@ class Cloud(private val session: Session) {
     val talk = mutableStateListOf<Said>()
     var asking by mutableStateOf(false)
         private set
+    /** While asking: what is being done, and the answer's words so far. */
+    var doing by mutableStateOf("")
+        private set
+    var words by mutableStateOf("")
+        private set
     private var job: Job? = null
     /** The question being answered now: one that was stopped may look nothing more up, and change nothing. */
     @Volatile private var current: Any? = null
@@ -53,19 +58,27 @@ class Cloud(private val session: Session) {
 
     fun clear() { stop(); talk.clear() }
 
-    fun stop() { job?.cancel(); job = null; current = null; asking = false }
+    fun stop() { job?.cancel(); job = null; current = null; asking = false; doing = ""; words = "" }
 
     fun ask(question: String) {
         val c = choice?.takeIf { it.questions } ?: return
-        val words = question.trim().take(500)
-        if (words.isEmpty() || asking) return
-        talk += Said(true, words)
-        asking = true
+        val asked = question.trim().take(500)
+        if (asked.isEmpty() || asking) return
+        talk += Said(true, asked)
+        asking = true; doing = ""; words = ""
         val books = books()
+        // The model's only way to your money: the app's own read-only MCP server.
+        val mcp = Mcp(McpServer(books)::handle)
         val before = talk.toList()
+        val mine = current
+        // Once stopped, nothing more is sent, not even a second try.
+        val model = CloudModel(c, { a, h, b, s, line ->
+            fun go() = require(current === mine) { "Stopped." }
+            go(); post(a, h, b, s, line?.let { l -> { x: String -> go(); l(x) } })
+        })
         job = MainScope().launch {
             val (said, tokens) = try {
-                withContext(Dispatchers.IO) { Ask.answer(CloudModel(c, post), books, before) }
+                withContext(Dispatchers.IO) { Ask.answer(model, mcp, books.country, books.today, before) { d, w -> if (current === mine) { if (d.isNotEmpty()) doing = d; words = w } } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -73,9 +86,8 @@ class Cloud(private val session: Session) {
             }
             if (!isActive || !session.unlocked) return@launch
             count("questions", tokens)
-            if (said.changed.isNotEmpty()) session.reload()
             talk += said
-            asking = false
+            asking = false; doing = ""; words = ""
         }
     }
 
@@ -85,11 +97,7 @@ class Cloud(private val session: Session) {
         val mine = Any().also { current = it }
         fun <T> now(use: (Repository) -> T): T { require(current === mine) { "Stopped." }; return session.withRepo(country, use) }
         return Books(country, LocalDate.now(), session.entries, session.shown, session.categories, session.parents, { now { it.budgetList() } },
-            session.trips, session.savingsStart, { id -> now { it.itemsOf(id) } }, r.withItems(), object : BudgetChanges {
-                override fun add(category: String, pence: Long, recurring: Boolean, start: YearMonth) = now { it.budgetChanges.add(category, pence, recurring, start) }
-                override fun update(category: String, pence: Long) = now { it.budgetChanges.update(category, pence) }
-                override fun extend(category: String, months: Int) = now { it.budgetChanges.extend(category, months) }
-            })
+            session.trips, session.savingsStart, { id -> now { it.itemsOf(id) } }, r.withItems())
     }
 
     /** Why the last bill could not be read by the cloud model, to be told once. */

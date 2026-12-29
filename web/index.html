@@ -738,7 +738,7 @@
   <div class="stack" id="modelBox">
     <label class="setting"><span>Model</span><select id="modelProvider"></select></label>
     <div id="cloudBox" class="stack" hidden>
-      <p class="hint"><b>This sends data to the internet.</b> With your key, the parts you turn on below go to the company you choose, under its terms, and it may charge you. It can look at payments and add or change a budget; it cannot remove or change anything else.</p>
+      <p class="hint"><b>This sends data to the internet.</b> With your key, the parts you turn on below go to the company you choose, under its terms, and it may charge you. It looks things up through the app's MCP server, which only lets it read; it cannot change anything.</p>
       <div class="row"><input id="modelKey" type="password" autocomplete="off" spellcheck="false" maxlength="300" aria-label="Your key" placeholder="Paste your key" style="flex:1 1 180px"><button id="modelKeySave" type="button">Save key</button><button id="modelKeyForget" type="button" hidden>Forget key</button></div>
       <label class="setting"><span>Which one</span><select id="modelName"></select></label>
       <label class="setting">Read bills the app finds unclear <input type="checkbox" id="modelBills"></label>

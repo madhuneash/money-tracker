@@ -1,6 +1,10 @@
 package app.moneytracker.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -8,7 +12,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,7 +50,7 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
         } else {
             NameAndLight(c.provider.label, c.model, true) { adding = true }
             Choice(Icons.Rounded.ReceiptLong, "Read unclear bills", "Sends a picture of a bill this phone could not finish", c.bills) { save(c.copy(bills = it)) }
-            Choice(Icons.Rounded.Android, "Answer questions", "Sends your question and the payments it looks up. It can change budgets when you ask, never payments", c.questions) {
+            Choice(Icons.Rounded.Android, "Answer questions", "Sends your question and what it looks up through the app's MCP server. It can only read, never change anything", c.questions) {
                 if (save(c.copy(questions = it)) && !it) cloud.clear()
             }
             val used = remember(c, cloud.talk.size) { cloud.used() }
@@ -93,6 +104,36 @@ private fun Choice(icon: androidx.compose.ui.graphics.vector.ImageVector, title:
     }
 }
 
+/** Every model, in a box of its own that is dragged up and down, with a bar that shows how far. Save stays in sight below it. */
+@Composable
+private fun ModelList(models: List<String>, chosen: String, onPick: (String) -> Unit) {
+    val list = rememberLazyListState(models.indexOf(chosen).coerceAtLeast(0))
+    LaunchedEffect(models) { if (chosen !in models) list.scrollToItem(0) }
+    // What is left once the title, the search box and the buttons have their room.
+    val tall = (LocalConfiguration.current.screenHeightDp - 400 * LocalDensity.current.fontScale).coerceIn(150f, 400f).dp
+    val bar = Palette.Muted
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = tall).testTag("model list").drawWithContent {
+        drawContent()
+        val seen = list.layoutInfo.visibleItemsInfo
+        val all = list.layoutInfo.totalItemsCount
+        if (seen.isNotEmpty() && (list.canScrollForward || list.canScrollBackward)) {
+            val each = seen.sumOf { it.size }.toFloat() / seen.size
+            val high = (size.height * size.height / (each * all)).coerceIn(24.dp.toPx(), size.height)
+            val gone = seen.first().index * each - seen.first().offset
+            val top = if (!list.canScrollForward) size.height - high else (gone / (each * all - size.height).coerceAtLeast(1f)).coerceIn(0f, 1f) * (size.height - high)
+            drawRoundRect(bar, Offset(size.width - 4.dp.toPx(), top), Size(4.dp.toPx(), high), CornerRadius(2.dp.toPx()))
+        }
+    }, list) {
+        items(models, key = { it }) { m ->
+            Row(Modifier.fillMaxWidth().selectable(m == chosen, role = Role.RadioButton) { onPick(m) }.heightIn(min = 48.dp).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(m == chosen, null, Modifier.padding(horizontal = 12.dp))
+                // Names can differ only at the end, so a long one takes a second line: it is never shortened or cut.
+                Text(m, Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
 /** The service, your key, then which of its models. The key is checked with the service, and kept only at the end. */
 @Composable
 private fun KeySheet(cloud: Cloud, onDismiss: () -> Unit, onSave: (CloudChoice) -> Unit) {
@@ -110,7 +151,7 @@ private fun KeySheet(cloud: Cloud, onDismiss: () -> Unit, onSave: (CloudChoice) 
     fun check() {
         checking = true; wrong = ""
         scope.launch {
-            try { models = withContext(Dispatchers.IO) { cloud.models(provider, used()) }; model = now?.model?.takeIf { it in models } ?: "" }
+            try { models = withContext(Dispatchers.IO) { cloud.models(provider, used()).distinct() }; model = now?.model?.takeIf { it in models } ?: "" }
             catch (e: IllegalArgumentException) { wrong = e.message ?: "That did not work." }
             checking = false
         }
@@ -127,14 +168,11 @@ private fun KeySheet(cloud: Cloud, onDismiss: () -> Unit, onSave: (CloudChoice) 
                 } else {
                     val fit = models.filter { find.isBlank() || find.trim().lowercase() in it.lowercase() }
                     if (models.size > 8) InputField(find, { find = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find a model") })
-                    for (m in fit.take(8)) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(m == model, { model = m }, Modifier.semantics { contentDescription = m })
-                        Text(m, Modifier.weight(1f))
-                    }
-                    if (fit.size > 8) Text("and ${fit.size - 8} more: type part of the name.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    ModelList(fit, model) { model = it }
+                    if (fit.isEmpty()) Text("No model has that in its name.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     Text("Reading bills needs a model that can see pictures.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 }
-                Text(wrong, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+                if (wrong.isNotEmpty()) Text(wrong, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {

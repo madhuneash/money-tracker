@@ -85,8 +85,8 @@ laptop and the phone are set up apart, with the same rules.
 | Protection | How |
 |---|---|
 | Statements stay with the app's own readers | The statement import has no way to a model. A bill's words are checked first (`StatementGuard`): sort codes, opening or closing balances, several account words, or rows of dated amounts keep it back, and so does a page with no readable words. A PDF that a statement reader recognises is kept back whatever it says. This is strict: an invoice laid out like a statement is kept back too, and you fill it in yourself |
-| Payments are read-only | It has the tools of the `CLOUD` role in `AgentPolicy`: it can look things up, and add, change or extend a budget. It cannot remove a budget, change a payment, or see a file. The app decides this, not the model |
-| Hidden words can't change a budget | The budget tools are offered only when your own question is about a budget or limit |
+| Everything is read-only | It reaches your money only through the app's MCP server: the `CLOUD` role in `AgentPolicy` on the laptop, `McpServer` inside the phone app. Both offer only tools that read. It cannot change a payment or a budget, or see a file. The app decides this, not the model |
+| Hidden words can't change anything | There is no tool that changes anything, so words in a payee's name or on a bill have nothing to use |
 | Only three addresses | They are fixed in the code, and redirects are not followed |
 | Your key | Checked with the service, then kept in the git-ignored `data` folder as a plain file only your Windows account should read. The page never shows it again, and it goes only in the request's header. **Forget key** deletes it here; also delete it at the service. On the phone it is locked with the data's own key and the phone's hardware, opens only while the app is unlocked, and is in no backup or sync |
 | Audited | Each tool call is in the same log as the personal agent's, as role `cloud`. `data\model-use.jsonl` counts requests, time and tokens, never words or amounts. The phone keeps only this month's totals of those |

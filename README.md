@@ -2,9 +2,9 @@
 
 # Money tracker
 
-A private, **read-only** spend tracker for UK bank accounts that runs on your own computer, with an
-optional Android app. You import your bank statements and bill photos; it categorises every payment,
-tracks budgets, gift cards and grocery items, and answers questions with a language model running on
+A private, **read-only** spend tracker for UK and Indian bank accounts that runs on your own computer, with an
+Android app that works with it or on its own. You import your bank statements and bills; it categorises every payment,
+tracks budgets, savings, trips, refunds and gift cards, and answers questions with a language model running on
 your own machine. Nothing goes to the cloud unless you turn on a cloud model with your own key ([what that sends](docs/DATA-HANDLING.md#if-you-turn-on-a-cloud-model)); statements never do. It cannot pay, move or change money anywhere.
 
 | | |
@@ -12,6 +12,38 @@ your own machine. Nothing goes to the cloud unless you turn on a cloud model wit
 | **Laptop app** | Windows 10 or 11, a dashboard in your browser at `http://localhost:8420` |
 | **Phone app** | Android 9 or later, encrypted, works on its own or syncs with the laptop over your home Wi-Fi |
 | **Your data** | Stays on your computer and phone. No account, no server, no tracking |
+
+## What it does
+
+| | |
+|---|---|
+| **Statements** | PDFs from any bank: a new layout is worked out from its headings and accepted only when the sums add up. CSV too. Read by the app's own code, never by a language model |
+| **Bills** | Take a photo, choose photos or PDFs, or share a file to the phone app from another app. Shop, date, items and total are read and matched to the bank payment. An unclear bill can go to a model on your computer, and waits for you if its sums don't work out |
+| **Gift cards** | What each card cost and what it is worth, groceries and shopping kept apart, and money friends paid you back. A bill paid partly by gift card stays one payment at its full value |
+| **Refunds** | Money a shop gives back counts neither as spending nor as income. Part refunds too |
+| **Trips** | What a holiday cost, by hotel, flights, food and so on, with its own budget and foreign amounts |
+| **Savings and budgets** | Savings tracked on their own; budgets for one month or repeating |
+| **Ask** | Questions in plain words, on the laptop or the phone's **Ask** tab, answered as you watch |
+| **Moving phones** | One encrypted backup file, saved wherever you like, such as Google Drive |
+
+### Asking with a cloud model
+
+Off until you add your own Claude, OpenAI or Gemini key. The model never touches your data itself: it asks the app's
+**MCP server**, which offers only tools that read.
+
+```mermaid
+flowchart LR
+    You["Your question"] --> Model["Cloud model<br/>your own key"]
+    Model -- "asks for a lookup" --> MCP["MCP server in the app<br/>read-only tools"]
+    MCP -- "only what was looked up" --> Model
+    MCP --- Data[("Payments, bills,<br/>budgets, trips")]
+    Statements["Statements"] --> Reader["The app's own reader"] --> Data
+    Model --> Answer["Answer"]
+```
+
+It can't change a payment, a budget or anything else, and statements are never sent. On the phone the server runs inside
+the app, so no laptop is needed. What a lookup finds does go to the company you choose:
+[what is sent](docs/DATA-HANDLING.md#if-you-turn-on-a-cloud-model).
 
 ## What it looks like
 
@@ -36,7 +68,10 @@ All pictures use invented data. More in the **[tour in pictures](docs/SCREENSHOT
 <img src="docs/images/phone-stats.png" alt="Phone: monthly spending ring chart" width="190">
 <img src="docs/images/phone-budget.png" alt="Phone: budgets" width="190">
 <img src="docs/images/phone-transactions.png" alt="Phone: weekly transactions" width="190">
-<img src="docs/images/phone-add.png" alt="Phone: adding a cash payment" width="190">
+<img src="docs/images/phone-ask.png" alt="Phone: asking a question" width="190">
+<img src="docs/images/phone-add-choice.png" alt="Phone: adding a bill by photo or typing it in" width="190">
+<img src="docs/images/phone-trip.png" alt="Phone: what a trip cost" width="190">
+<img src="docs/images/phone-gifts.png" alt="Phone: gift cards" width="190">
 </p>
 
 ## Download and install
@@ -67,10 +102,10 @@ To build it yourself, you need Windows 10 or 11, **Java 25** (Microsoft Build of
 `start.ps1`. The phone app also needs Android Studio. A local language model is optional.
 
 ### 2. [Using the app](docs/USING.md)
-Step by step: importing **statement PDFs** (HSBC credit card, HSBC current account, Monzo, HDFC and City
-Union Bank savings; password-protected ones too) or any bank's **CSV** (Indian banks' downloads included), keeping **UK and Indian money separately**
+Step by step: importing **statement PDFs** (HSBC, Monzo, HDFC and City Union Bank built in, other banks worked out;
+password-protected ones too) or any bank's **CSV** (Indian banks' downloads included), keeping **UK and Indian money separately**
 in their own currencies, photographing **bills**, reading **gift card screenshots**, categories and rules,
-budgets, savings goals, transfers between your accounts, and asking questions. A bill with no bank
+budgets, savings goals, trips, refunds, transfers between your accounts, and asking questions. A bill with no bank
 payment yet appears straight away as "Awaiting statement" and is matched when the statement arrives.
 
 ### 3. [How it works](docs/HOW-IT-WORKS.md)
@@ -87,18 +122,18 @@ lists what is **not** protected, such as the laptop database not being encrypted
 
 ### 5. [How your documents and data are handled](docs/DATA-HANDLING.md)
 Statements, bill photos and screenshots are read and then thrown away; only the extracted
-payments and items are kept. Card and account numbers are masked on import. The only thing that
-ever leaves your computer is an unfamiliar grocery product name sent to Open Food Facts, and you can
-switch that off.
+payments and items are kept. Card and account numbers are masked on import. By default the only thing that
+leaves your computer is an unfamiliar grocery product name sent to Open Food Facts, and you can
+switch that off. A cloud model, if you turn one on, is sent what you allow it, never statements.
 
 ### 6. [Phone app](docs/PHONE-APP.md)
-Building, signing and installing the Android app, the PIN and fingerprint lock, bill photos on the
-phone, pairing with the laptop, and what syncs.
+Building, signing and installing the Android app, the PIN and fingerprint lock, bills, the **Ask** tab and
+cloud models, backups, pairing with the laptop, and what syncs.
 
 ### 7. [Local AI assistant](docs/ASSISTANT.md)
 Typed questions ("groceries by month this year") use any OpenAI-compatible server on your machine
 (llama.cpp, vLLM, Ollama, LM Studio). Optional MCP tools let an assistant in WSL read your totals and
-manage budgets. Bank data stays read-only.
+manage budgets. Bank data stays read-only. A cloud model gets fewer tools: it can only read.
 
 ### 8. [Configuration and customising](docs/CONFIGURATION.md)
 Ports, data folder, model and lookups are set in `money-tracker.properties`, without changing the
@@ -108,6 +143,11 @@ layout, or change the look.
 ### 9. [Testing](docs/TESTING.md)
 `test-all.ps1` runs every test for both apps with made-up data only. It includes a browser walk-through
 of the dashboard and on-device tests that run only on an emulator.
+
+**[Evals](docs/EVALS.md)** measure how often it is right, on invented data and openly licensed receipt photos, and fail
+when a score drops. The assistant's tools give the right figures every time. The app's own reader gets everything right on
+clean bills, but the total on only 55% and the shop on 29% of hard till-receipt photos; that is why unclear bills are
+checked, can go to a model, and wait for you.
 
 ### 10. [Contributing and publishing safely](CONTRIBUTING.md)
 Code style, how to add a feature, and the **private data check** (`scripts\check-private-data.ps1`) to run
@@ -135,10 +175,10 @@ Then open http://localhost:8420 and import your first statement under **Import**
 ## Works with a personal assistant
 
 Money tracker works fully on its own. If you run a local AI agent, it can also answer questions about
-your money by voice or chat. [Personal assistant](../../../personal-assistant) is a
+your money by voice or chat. This is separate from the cloud model above. [Personal assistant](../../../personal-assistant) is a
 private voice and chat assistant for your own PC and phone. Add this app's MCP bridge to it (or to any
-agent that supports MCP tools) and ask "how much did I spend on groceries this month?". The tools are
-read-only, off until you set them up, and refuse to work with a cloud model. See
+agent that supports MCP tools) and ask "how much did I spend on groceries this month?". The tools read your bank data
+and can change only budgets, are off until you set them up, and this bridge refuses to work with a cloud model. See
 [docs/ASSISTANT.md](docs/ASSISTANT.md#2-tools-for-an-assistant-advanced-optional).
 
 ### How a question travels, and where it is checked
@@ -221,8 +261,8 @@ enough. New bank layouts are welcome: see [docs/CONTRIBUTING-BANKS.md](docs/CONT
 ## Status
 
 This is a personal project shared as it is. It has readers for its author's banks and works
-out other banks' statement PDFs on the laptop; CSV exports work too ([more](docs/USING.md#1-import-your-bank-statements)).
-Amounts are in pounds sterling. It is **not financial advice**.
+out other banks' statement PDFs on the laptop and the phone; CSV exports work too ([more](docs/USING.md#1-import-your-bank-statements)).
+UK accounts are in pounds and Indian ones in rupees, kept apart. It is **not financial advice**.
 
 ## Licence
 
