@@ -102,6 +102,25 @@ class Importer(private val context: Context) {
         }
     }
 
+    /** Whether a PDF is a statement, or all but one: no model may see it. One that cannot be checked counts as one. */
+    fun mayBeStatement(uri: Uri, password: String?): Boolean {
+        val pdf = read(uri)
+        try {
+            val text = text(pdf, markPaidIn = false, password)
+            if (text.isBlank()) return false // only a picture: its words are checked instead
+            Opened.open(text, { text(pdf, markPaidIn = true, password) }, { PdfRows.read(context, pdf, password) }, null)
+            return true
+        } catch (e: AnyStatement.NeedsBalances) {
+            return true
+        } catch (e: IllegalArgumentException) {
+            return false
+        } catch (e: Exception) {
+            return true
+        } finally {
+            pdf.fill(0)
+        }
+    }
+
     /** Whether a PDF is a bill or a statement, by its own figures. Throws InvalidPasswordException when it is locked. */
     fun kind(uri: Uri, password: String?): FileKind {
         val pdf = read(uri)

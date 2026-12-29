@@ -15,6 +15,11 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.core.CloudChoice
+import app.moneytracker.core.Provider
+import app.moneytracker.core.Said
+import app.moneytracker.core.Json
+import app.moneytracker.data.Https
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
 import app.moneytracker.core.Country
@@ -111,7 +116,7 @@ class FitsEveryScreenTest {
     }
 
     private fun reset() {
-        tools.runOnMainSync { app.session.lock() }
+        tools.runOnMainSync { app.session.lock(); app.session.cloud.post = Https::post }
         Repository.delete(context)
         app.session.vault.destroy()
     }
@@ -244,7 +249,28 @@ class FitsEveryScreenTest {
             compose.onNodeWithTag("accounts list").swipeTo("HSBC Rewards credit card")
             compose.onAllNodesWithText("HSBC Rewards credit card").onFirst().performScrollTo().performClick(); compose.waitForIdle()
             compose.onNodeWithTag("accounts list").performTouchInput { swipe(center, center - Offset(0f, height / 3f), 600) }; at("card open")
+            // Ask: before it is set up, then with a pretend service, whose answers are made up here.
+            press("Ask"); see("Ask about your money"); at("ask off")
+            fun service(used: Boolean) = CloudChoice(Provider.ANTHROPIC, "made-up-key-0123456789", "claude-with-a-rather-long-name-20261101", used, used)
+            tools.runOnMainSync {
+                app.session.cloud.post = { address, _, _, _ -> 200 to Json.write(if ("models" in address) mapOf("data" to (1..12).map { mapOf("id" to "claude-with-a-rather-long-name-202611$it") })
+                    else mapOf("content" to listOf(mapOf("type" to "text", "text" to "You spent £12,345,678.90 this month, most of it on rent and bills. That is £1,234.56 more than last month.")))) }
+                app.session.cloud.save(service(true))
+            }
+            see("TRY ASKING"); at("ask")
+            compose.onNodeWithTag("ask box").performTextInput("How much did I spend this month, and is it more than the month before?"); Thread.sleep(600); at("ask typing")
+            compose.onNodeWithTag("ask box").getBoundsInRoot().let { b -> if ((b.bottom - b.top).value < 44) problems += "${s.name} ask typing: the box is squashed to ${b.bottom - b.top}" }
+            press("Send"); see("You spent"); Thread.sleep(700); at("ask answered")
+            tools.runOnMainSync { app.session.cloud.talk += Said(false, "Done.", listOf("add_budget"), listOf("Groceries budget: £300.00 a month, Dec 2026 to Nov 2027")) }
+            compose.waitForIdle(); Thread.sleep(500); at("ask saved")
             press("Settings"); at("settings")
+            compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); compose.waitForIdle(); at("cloud settings")
+            link("Change"); see("Your API key"); Thread.sleep(500); at("cloud key")
+            compose.onNodeWithText("Check key").performSemanticsAction(SemanticsActions.OnClick); see("Choose a model"); Thread.sleep(500); at("cloud models")
+            compose.onAllNodesWithText("Cancel").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Choose a model") }
+            link("Forget key"); see("Forget this key?"); Thread.sleep(400); at("cloud forget")
+            compose.onAllNodesWithText("Yes, forget it").onLast().performSemanticsAction(SemanticsActions.OnClick); see("Off. With your own key"); at("cloud off")
+            compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(0)
             repeat(3) { compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() }; compose.waitForIdle(); at("settings ${it + 2}") }
             compose.onNodeWithText("Back up everything").performScrollTo().performClick(); see("Backup password"); Thread.sleep(500); at("backup")
         } catch (t: Throwable) {

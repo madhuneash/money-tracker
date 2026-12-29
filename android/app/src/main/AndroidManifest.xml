@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Only for asking the laptop on home Wi-Fi; see res/xml/network_security.xml. -->
+    <!-- For the paired laptop, and a cloud model if you add your own key and turn it on; see res/xml/network_security.xml. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Brought in by Google's usage reporting (removed below); not needed. -->

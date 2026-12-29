@@ -165,7 +165,7 @@ class ScreensOnDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
         // ---- every tab opens
-        for (tab in listOf("Stats", "Accounts", "Transactions")) {
+        for (tab in listOf("Stats", "Accounts", "Ask", "Transactions")) {
             compose.onNodeWithContentDescription(tab).performClick()
             compose.waitForIdle()
         }

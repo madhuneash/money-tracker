@@ -38,6 +38,7 @@ keeps them in `%LOCALAPPDATA%\Money tracker` instead.
 | Key for the local model, if it needs one | `data\llm-key.txt` | — |
 | Phone link certificate and paired phones (token hashes only) | `data\` | The laptop's address, pinned certificate and token, encrypted |
 | Assistant token, if you set it up | `data\personal-agent-token.txt` | — |
+| Your cloud model key, if you add one | `data\` (a plain file) | Encrypted, outside the database, so not in backups or sync. The laptop and phone each have their own |
 | Your settings | `money-tracker.properties` | Inside the encrypted database |
 
 Everything in this table is ignored by git.
@@ -47,7 +48,7 @@ Everything in this table is ignored by git.
 | What | To where | When | How to stop it |
 |---|---|---|---|
 | An unfamiliar **grocery product name** (for example "BRKFST PUDS 4PK"), alone, one at a time | Open Food Facts (`world.openfoodfacts.org`) | When a grocery bill has a name the app can't recognise | Set `lookup=off` in `money-tracker.properties` |
-| Unclear **bills**, and **questions** with the payments they look up | Anthropic, OpenAI or Google, whichever you choose | Only if you add your own key and turn that use on ([below](#if-you-turn-on-a-cloud-model)) | Settings, Reading and answers: choose **On this computer** |
+| Unclear **bills**, and **questions** with the payments they look up | Anthropic, OpenAI or Google, whichever you choose | Only if you add your own key and turn that use on ([below](#if-you-turn-on-a-cloud-model)) | Settings, Reading and answers: choose **On this computer**, or **Forget key** on the phone |
 | Nothing else | — | — | — |
 
 Otherwise questions go to the model server on **your own computer**. Only the question and your category names
@@ -57,7 +58,7 @@ are sent to it, never payments. A bill the app can't read by itself is shown to 
 
 - **Bills:** a picture of a bill the app could not finish, drawn again so that hidden details such as where the
   photo was taken are left out. What is printed on the bill, such as your name or address, can be seen in it.
-- **Questions:** your question, then whatever the model looks up to answer it: dates, payees, amounts, accounts,
+- **Questions:** your question (on the phone, also the last few in that conversation), then whatever the model looks up to answer it: dates, payees, amounts, accounts,
   bill items, budgets and trips. **Review this month** sends that month's totals.
 - **Never:** statements, passwords, or your data as a whole.
 

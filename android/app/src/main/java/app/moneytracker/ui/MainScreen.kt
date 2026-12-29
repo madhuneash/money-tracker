@@ -55,7 +55,7 @@ private class LayoutAsk(val file: String, val found: Importer.Learn?, val why: S
 private enum class Tab(val icon: ImageVector, val label: String, val short: String = label) {
     // Opens on the chart; the day-by-day list is next.
     STATS(Icons.Rounded.BarChart, "Stats"), HOME(Icons.Rounded.ReceiptLong, "Transactions", "Payments"),
-    ACCOUNTS(Icons.Rounded.Storage, "Accounts")
+    ACCOUNTS(Icons.Rounded.Storage, "Accounts"), ASK(Icons.Rounded.Android, "Ask")
 }
 
 /** The setting that holds the day until which a backup is not suggested again. */
@@ -127,8 +127,9 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         var failed: IllegalArgumentException? = null
                         val own = try { if (isPdf(uri)) readPdfBill(uri, n, passwords[uri]) else listOf(billReader.read(uri)) }
                             catch (e: IllegalArgumentException) { failed = e; emptyList() }
-                        // Unclear, and not several bills in one file: the paired laptop's model tries too.
-                        val second = if (own.size > 1) null else session.secondReading(own.firstOrNull(), { billReader.pictures(uri, isPdf(uri), passwords[uri]) }, billReader.seen)
+                        // Unclear, and not several bills in one file: the cloud model you turned on tries too, or else the paired laptop's.
+                        val second = if (own.size > 1) null else session.cloud.bill(own.firstOrNull(), { billReader.pictures(uri, isPdf(uri), passwords[uri]) }, billReader.seen) {
+                            isPdf(uri) && importer.mayBeStatement(uri, passwords[uri]) } ?: session.secondReading(own.firstOrNull(), { billReader.pictures(uri, isPdf(uri), passwords[uri]) }, billReader.seen)
                         val drafts = second?.let { listOf(it) } ?: own.ifEmpty { throw failed ?: IllegalArgumentException("This bill could not be read.") }
                         drafts.map { draft ->
                         val r = repo.saveBill(draft)
@@ -150,7 +151,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             val waiting = bills.count { it.status == "review" }
             val said = listOfNotNull(saved.takeIf { it > 0 }?.let { if (it == 1) "1 bill saved" else "$it bills saved" }, waiting.takeIf { it > 0 }?.let { "$it to check" })
                 .joinToString(", ").ifEmpty { ("No bills saved. " + (bills.singleOrNull()?.note ?: "")).trim() }
-            toast(said)
+            toast(listOfNotNull(said, session.cloud.trouble).joinToString(". "))
+            session.cloud.trouble = null
             Notices.post(Icons.Rounded.ReceiptLong, if (pdf) "Bill PDFs read" else "Bill photos read", said)
         }
     }
@@ -243,7 +245,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
 
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val haptic = rememberHaptic()
-    // The three pages swipe sideways; the bottom bar follows the page, and a tap on it goes there.
+    // The pages swipe sideways; the bottom bar follows the page, and a tap on it goes there.
     val pager = rememberPagerState { Tab.entries.size }
     val tab = Tab.entries[pager.currentPage]
     fun go(t: Tab) { scope.launch { pager.animateScrollToPage(t.ordinal) } }
@@ -407,6 +409,8 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                         titleContentColor = Palette.Text, navigationIconContentColor = Palette.Text, actionIconContentColor = Palette.Text),
                 )
                 // On its side the phone has no height for a title: the side rail names the page, so the country goes here.
+                // And with the keyboard up as well, only the question box fits.
+                else if (short && tab == Tab.ASK && WindowInsets.ime.getBottom(LocalDensity.current) > 0) Spacer(Modifier.fillMaxWidth().statusBarsPadding())
                 else if (short) TopAppBar(
                     title = { CountrySwitch(session.country, Modifier) { c -> runCatching { session.switchCountry(c) }.onFailure { toast(it.message ?: "Could not switch.") } } },
                     actions = {
@@ -509,6 +513,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                                 session.repo!!.opening(o.account, o.date, o.pence); session.reload()
                             }.onSuccess { toast("Amount owed saved.") }.onFailure { toast(it.message ?: "Could not save.") }
                         })
+                    Tab.ASK -> AskScreen(session.cloud, padding.calculateBottomPadding()) { settingsOpen = true }
                 }
             }
           }
@@ -707,12 +712,12 @@ private fun CountrySwitch(country: Country, modifier: Modifier = Modifier, onCho
         MaterialTheme.typography.labelLarge)
 }
 
-/** The three pages down the side, for a phone held sideways. */
+/** The pages down the side, for a phone held sideways. */
 @Composable
 private fun SideRail(tab: Tab, onGo: (Tab) -> Unit) {
     val words = listOf(Tab.entries.map { it.label.uppercase() }, Tab.entries.map { it.short.uppercase() })
     val style = MaterialTheme.typography.labelSmall
-    // The three names stand one above the other, so each has the rail's whole width.
+    // The names stand one above the other, so each has the rail's whole width.
     val fit = rememberEqualFit(words, style, 80.dp * Tab.entries.size, 6.dp)
     NavigationRail(containerColor = Palette.Deep, windowInsets = WindowInsets(0)) {
         for (t in Tab.entries) NavigationRailItem(t == tab, { onGo(t) }, { Icon(t.icon, t.label) },

@@ -193,6 +193,27 @@ class Vault(context: Context) {
         runCatching { keyStore.deleteEntry(DEVICE_KEY) }
     }
 
+    // ------------------------------------------------------------ small secrets
+
+    /**
+     * Keeps [text] (such as a cloud service's key) locked twice, like the PIN's copy: by the data's own key, so it opens
+     * only while the app is unlocked, and by this phone's hardware. It is in no database, so no backup or sync holds it.
+     */
+    fun keepSecret(name: String, text: String?, dbKey: ByteArray) {
+        if (text == null) { prefs.edit().remove(SECRET + name).commit(); return }
+        prefs.edit().putString(SECRET + name, encode(deviceEncrypt(gcmEncrypt(secretKey(name, dbKey), text.toByteArray())))).commit()
+    }
+
+    /** Null when there is none, or it was sealed on another phone or for other data. */
+    fun secret(name: String, dbKey: ByteArray): String? = prefs.getString(SECRET + name, null)?.let {
+        runCatching { gcmDecrypt(secretKey(name, dbKey), deviceDecrypt(decode(it))).decodeToString() }.getOrNull()
+    }
+
+    private fun secretKey(name: String, dbKey: ByteArray): SecretKeySpec = javax.crypto.Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(dbKey, "HmacSHA256"))
+        SecretKeySpec(doFinal("money tracker secret: $name".toByteArray()), "AES")
+    }
+
     // ------------------------------------------------------------ helpers
 
     /**
@@ -295,5 +316,6 @@ class Vault(context: Context) {
         const val LOCKED_UNTIL = "locked_until"
         const val KEY_KIND = "key_kind"
         const val PIN_LENGTH = "pin_length"
+        const val SECRET = "secret_"
     }
 }

@@ -58,7 +58,7 @@ Never commit it: `.gitignore` leaves out `*.p12`, and `scripts\check-private-dat
 ## First start
 
 1. Choose a **PIN** of 6 to 12 digits. Then turn on fingerprint or face if you like.
-2. The app starts on **Stats** (Spending, Budget and Gift cards). Use the bottom tabs for Transactions, Accounts and Settings.
+2. The app starts on **Stats** (Spending, Budget and Gift cards). Use the bottom tabs for Transactions, Accounts and Ask; Settings is behind the gear.
 
 The security details are in [SECURITY.md](SECURITY.md#phone-app).
 
@@ -79,7 +79,7 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   scroll through all its payments of the month, and use the arrows for other months. Under **Budget**, tap a budget
   for its payments or to change it. Tap a payment to open it.
 - **The + button** steps aside while you scroll down, so it covers no amounts. Pull the page down a little to bring it back.
-- **Getting about:** swipe sideways, or use the bar at the bottom, for Stats, Transactions and Accounts. Settings is
+- **Getting about:** swipe sideways, or use the bar at the bottom, for Stats, Transactions, Accounts and Ask. Settings is
   behind the gear at the top.
 - **PIN:** the app opens on the last digit, with no OK to press. Only choosing a new PIN needs a button.
 - **The eye** at the top hides every amount as dots until you tap it again. Text you share still has its amounts.
@@ -192,6 +192,25 @@ another phone, run `.\scripts\phone-link-autostart.ps1 -Remove`, pair with **Pho
 
 The phone link uses port **8443**, and the laptop must be on the same home network or on Tailscale.
 When Windows asks whether Java may use the network, allow **private networks only**.
+
+## Ask, and a cloud model
+
+The **Ask** tab (the Android robot) answers questions such as "How much did I spend at Tesco this month?". It needs your
+own key for Claude, OpenAI or Gemini, works without a laptop, and is off until you set it up:
+
+1. Settings, then **Reading and answers**, then **Add an API key**. Choose the company, paste the key and press **Check key**.
+2. Choose a model. Reading bills needs one that can see pictures.
+3. Turn on what it may do. Both start off:
+   - **Read unclear bills:** a bill the phone can't finish goes to that model instead of the paired laptop. Its answer is
+     checked in the same way, and waits for you when the sums don't work out.
+   - **Answer questions:** it looks up what it needs and answers on **Ask**.
+
+It can add, change or extend a budget when you ask, and asks first whether a new one repeats. It cannot change or delete
+payments, or remove a budget. **Saved** under an answer is the app's own word that a budget changed. Statements are never
+sent. The conversation is forgotten when the app locks. **Forget key** turns it all off.
+
+The service may charge you; Settings shows this month's questions, bills and tokens. Read
+[what is sent](DATA-HANDLING.md#if-you-turn-on-a-cloud-model) first. The key is not in backups, so add it again on a new phone.
 
 ## Changing the app
 

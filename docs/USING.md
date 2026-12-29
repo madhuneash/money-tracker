@@ -406,7 +406,8 @@ answer questions, or both. It can look at payments and add or change a budget, n
 When a bill's shop, date or sums don't work out, the model reads the picture again. The app checks its answer: the
 items must make the total, the payments must too, and the amounts and the shop's name must be ones the app's own reader also saw. If so, it is
 saved and says who read it. If not, it waits under **Check** with the reason. A phone sends an unclear bill to its paired
-laptop for this; without a laptop in reach, the bill waits for you as before.
+laptop for this, or to a cloud model if you turned one on [in the phone app](PHONE-APP.md#ask-and-a-cloud-model); with
+neither, the bill waits for you as before.
 
 ## 9. Your database
 

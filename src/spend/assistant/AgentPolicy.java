@@ -168,7 +168,8 @@ public final class AgentPolicy {
     }
 
     static final String ASK_REPEAT = "ask the owner whether the budget repeats every month. Nothing was added.";
-    private static final Pattern ONCE = Pattern.compile("\\b(once|one[- ]off|single month|one month|(this|next) month|not|no|nope)\\b|n['\u2019]t\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ONCE = Pattern.compile("\\b(once|one[- ]off|single month|one month|(just|only)( for)? (this|next) month|(this|next) month only|for (this|next) month)\\b"
+            + "|^\\W*(no|nope|nah)\\b(?! (more|less))|\\b(not|never|no|don['\u2019]?t|doesn['\u2019]?t)( \\w+){0,2} (repeat\\w*|recurring|ongoing|(every|each) (single )?month)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern REPEATS = Pattern.compile("\\b(repeat\\w*|recurring|ongoing|(every|each) (single )?month|all year|(12|twelve) months|every year|month after month)\\b"
             + "|^\\W*(yes|yeah|yep|yup|ok|okay|sure)\\b", Pattern.CASE_INSENSITIVE);
 

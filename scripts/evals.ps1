@@ -34,6 +34,16 @@ try {
         $files += "$results\agent.json", "$results\model.json"
         & python evals\agent_eval.py evals\cases.json $files[2] --part agent --no-thinking '--' "${bin}java" @java spend.EvalServer
         & "${bin}java" @java spend.ModelEval $files[3] $photos --photos 40
+        # The phone's own questions code with the same model, where Android's build tools are set up.
+        if (Test-Path android\local.properties) {
+            $env:MONEY_TRACKER_MODEL = if ($env:LLM_URL) { $env:LLM_URL.TrimEnd('/') -replace '/v1$', '' } else { 'http://127.0.0.1:8000' }
+            $env:MONEY_TRACKER_MODEL_KEY = (Resolve-Path $env:LLM_KEY_FILE).Path
+            $env:MONEY_TRACKER_MODEL_NAME = $env:LLM_MODEL
+            if (-not $env:JAVA_HOME) { $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr' }
+            Push-Location android
+            & .\gradlew.bat --offline testDebugUnitTest --tests '*AskTest.scoredWithTheLocalModel' --rerun -i | Select-String '^\s+(ok|WRONG|phone) '
+            Pop-Location
+        }
     }
     $keep = @(); if ($Save) { $keep = @('--save') }
     & python evals\compare.py evals\baseline.json @files @keep

@@ -1,5 +1,8 @@
 package app.moneytracker
 
+import app.moneytracker.core.CloudChoice
+import app.moneytracker.core.Provider
+import app.moneytracker.core.Said
 import app.moneytracker.core.Trip
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -183,8 +186,18 @@ class DocsPicturesTest {
             tap("Set amount owed"); see("Amount owed")
             shot("phone-card-owed", having = "owed")
             tap("Cancel")
+            // An invented conversation, with no service behind it.
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                app.session.cloud.save(CloudChoice(Provider.ANTHROPIC, "made-up-key-0123456789", "claude-example", true, true))
+                app.session.cloud.talk += listOf(Said(true, "What did I spend on groceries in November?"),
+                    Said(false, "You spent £312.40 on groceries in November, across nine payments.", listOf("spending_total")),
+                    Said(true, "Set a groceries budget of £300, every month"),
+                    Said(false, "Done. Your groceries budget is £300 a month.", listOf("add_budget"), listOf("Groceries budget: £300.00 a month, Dec 2026 to Nov 2027")))
+            }
+            tab("Ask"); see("Saved. Groceries"); shot("phone-ask")
             tab("Settings")
             shot("phone-settings")
+            compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); shot("phone-cloud")
         } finally {
             scenario.close()
             reset()

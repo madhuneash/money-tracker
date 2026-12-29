@@ -12,7 +12,7 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 /**
- * The only network code in the app. It talks to your laptop's phone link over TLS 1.3 and trusts
+ * The only network code in the app besides data/Https.kt, which is unused until you add a cloud key. It talks to your laptop's phone link over TLS 1.3 and trusts
  * exactly one certificate: the one you checked when pairing. Only private network addresses are allowed.
  * What is sent: this phone's payments, categories, budgets, bill items and gift card changes, to sync; and a picture of
  * a bill this phone could not read, for the laptop's model to try. The laptop does not keep that picture.

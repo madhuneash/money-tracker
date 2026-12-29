@@ -58,7 +58,7 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
                     "Statements, photos and screenshots are read in memory and never saved. Card and account numbers are masked.",
                     "Nothing is backed up by itself. A backup is made only when you ask, locked with a password only you know.",
                     "Screenshots and the recent-apps preview are blocked.",
-                    "The only connection is to your own laptop for questions, encrypted and checked against the certificate you paired with.",
+                    "It connects only to your own laptop, checked against the certificate you paired with, and to a cloud model if you add a key and turn it on. Statements go to neither.",
                     "Wrong PINs lock the app for longer and longer.",
                 )) Row(Modifier.padding(top = 6.dp)) {
                     // The dot stands apart, so a second line starts under the first.
@@ -90,6 +90,8 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
         }
         item { Heading("LAPTOP") }
         item { laptop() }
+        item { Heading("READING AND ANSWERS") }
+        item { CloudCard(session.cloud, toast) }
         item { Heading("CATEGORY RULES") }
         if (session.rules.isEmpty()) item {
             SectionCard { Text("None yet. Change a payment's category with \"move similar payments\" on to make one.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall) }

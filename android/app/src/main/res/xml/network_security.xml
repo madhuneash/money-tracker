@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No plain-text traffic anywhere. The laptop link uses TLS with a certificate pinned at pairing. -->
+<!-- No plain-text traffic anywhere. The laptop link uses TLS with a certificate pinned at pairing; a cloud model, off until you add a key, its usual one. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>

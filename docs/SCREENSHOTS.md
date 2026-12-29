@@ -88,6 +88,8 @@ Statement PDFs, bank CSVs and receipt files, with a list of what has been import
 </tr>
 <tr>
 <td align="center"><img src="images/phone-settings.png" alt="Settings" width="200"><br><b>Settings</b><br>Security, how your data is protected, and pairing with the laptop.</td>
+<td align="center"><img src="images/phone-ask.png" alt="The Ask tab" width="200"><br><b>Ask</b><br>Questions answered by a cloud model with your own key. Off until you turn it on.</td>
+<td align="center"><img src="images/phone-cloud.png" alt="Choosing what a cloud model may do" width="200"><br><b>Reading and answers</b><br>What the model may do. Statements are never sent.</td>
 </tr>
 <tr>
 <td align="center"><img src="images/phone-gifts.png" alt="Gift cards" width="200"><br><b>Gift cards</b><br>What is left on each card. Name a card, and choose which card paid a gift card payment.</td>

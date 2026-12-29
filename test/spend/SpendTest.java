@@ -1773,7 +1773,7 @@ public final class SpendTest {
         eq(true, tool.apply("{\"name\":\"list_budgets\",\"arguments\":{}}").contains("No budgets are set"), "no budgets at first");
         eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":300}}")
                 .contains("ask the owner whether the budget repeats"), "repeating or not must be asked");
-        for (String words : List.of("Set a groceries budget of 300", "300 a month", "please"))
+        for (String words : List.of("Set a groceries budget of 300", "300 a month", "please", "I do not want to spend more than 300", "no more than 300 this month on food"))
             eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":300,\"recurring\":true,\"repeat_words\":\"" + words + "\"}}")
                     .contains("ask the owner whether the budget repeats"), "assumed, not said: " + words);
         eq(true, tool.apply("{\"name\":\"add_budget\",\"arguments\":{\"category\":\"Groceries\",\"amount\":300,\"recurring\":true,\"repeat_words\":\"no, only October\"}}")

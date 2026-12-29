@@ -1,0 +1,131 @@
+package app.moneytracker.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.moneytracker.core.CloudChoice
+import app.moneytracker.core.Provider
+import app.moneytracker.data.Cloud
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** "Reading and answers" in Settings: your own key for a cloud model, and what it may do. Everything starts off. */
+@Composable
+fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    var forgetting by remember { mutableStateOf(false) }
+    val c = cloud.choice
+    fun save(n: CloudChoice?) = runCatching { cloud.save(n) }.onFailure { toast("This phone could not keep that. Try again.") }.isSuccess
+    SectionCard {
+        if (c == null) {
+            Text("Cloud model", fontWeight = FontWeight.SemiBold)
+            Text("Off. With your own key, Claude, OpenAI or Gemini can read bills this phone can't, and answer questions on the Ask tab.",
+                color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(10.dp))
+            GhostButton({ adding = true }, Modifier.fillMaxWidth()) { ButtonText("Add an API key", "Add a key") }
+        } else {
+            Text(c.provider.label, fontWeight = FontWeight.SemiBold)
+            Text(c.model, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            Choice(Icons.Rounded.ReceiptLong, "Read unclear bills", "Sends a picture of a bill this phone could not finish", c.bills) { save(c.copy(bills = it)) }
+            Choice(Icons.Rounded.Android, "Answer questions", "Sends your question and the payments it looks up. It can change budgets when you ask, never payments", c.questions) {
+                if (save(c.copy(questions = it)) && !it) cloud.clear()
+            }
+            val used = remember(c, cloud.talk.size) { cloud.used() }
+            Text("This month: ${used.questions} ${if (used.questions == 1L) "question" else "questions"}, ${used.bills} ${if (used.bills == 1L) "bill" else "bills"}, " +
+                String.format(java.util.Locale.UK, "%,d", used.tokens) + " tokens. The service may charge you.",
+                Modifier.padding(top = 10.dp), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            EdgeRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                TextLink("Change", { adding = true })
+                TextLink("Forget key", { forgetting = true }, color = Palette.Red)
+            }
+        }
+        Text("Statements are never sent. The key is locked on this phone, and is in no backup or sync.",
+            Modifier.padding(top = 8.dp), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+    }
+    if (adding) KeySheet(cloud, onDismiss = { adding = false }) { chosen ->
+        if (save(chosen)) { adding = false; toast("Key saved. Now choose what it may do.") }
+    }
+    if (forgetting) FormSheet(onDismissRequest = { forgetting = false }, title = { Text("Forget this key?") },
+        text = { Text("Bills and questions stop going to ${c?.provider?.label}. The key still works elsewhere until you delete it on their website.") },
+        confirmButton = { TextButton({ forgetting = false; if (save(null)) { cloud.clear(); toast("Key forgotten.") } }) { Text("Yes, forget it", color = Palette.Red) } },
+        dismissButton = { TextButton({ forgetting = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun Choice(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, says: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 10.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = Palette.AccentLight)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(says, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(on, onChange, Modifier.semantics { contentDescription = title })
+    }
+}
+
+/** The service, your key, then which of its models. The key is checked with the service, and kept only at the end. */
+@Composable
+private fun KeySheet(cloud: Cloud, onDismiss: () -> Unit, onSave: (CloudChoice) -> Unit) {
+    val now = cloud.choice
+    var provider by remember { mutableStateOf(now?.provider ?: Provider.ANTHROPIC) }
+    var key by remember { mutableStateOf("") }
+    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var model by remember { mutableStateOf("") }
+    var find by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(false) }
+    var wrong by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    // The saved key is never shown again, but another of its models can be chosen without typing it.
+    fun used() = key.trim().ifEmpty { now?.takeIf { it.provider == provider }?.key.orEmpty() }
+    fun check() {
+        checking = true; wrong = ""
+        scope.launch {
+            try { models = withContext(Dispatchers.IO) { cloud.models(provider, used()) }; model = now?.model?.takeIf { it in models } ?: "" }
+            catch (e: IllegalArgumentException) { wrong = e.message ?: "That did not work." }
+            checking = false
+        }
+    }
+    FormSheet(onDismissRequest = onDismiss, title = { Text(if (models.isEmpty()) "Your API key" else "Choose a model") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (models.isEmpty()) {
+                    Segments(Provider.entries, provider, listOf({ it.short }), { provider = it; wrong = "" })
+                    InputField(key, { key = it.trim().take(300); wrong = "" }, modifier = Modifier.fillMaxWidth().testTag("cloud key"), singleLine = true,
+                        label = { Text(if (now?.provider == provider) "New key (or keep the saved one)" else "API key") }, visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                    Text("Make a key on ${provider.label}'s own website. It is sent only to them.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    val fit = models.filter { find.isBlank() || find.trim().lowercase() in it.lowercase() }
+                    if (models.size > 8) InputField(find, { find = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find a model") })
+                    for (m in fit.take(8)) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(m == model, { model = m }, Modifier.semantics { contentDescription = m })
+                        Text(m, Modifier.weight(1f))
+                    }
+                    if (fit.size > 8) Text("and ${fit.size - 8} more: type part of the name.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("Reading bills needs a model that can see pictures.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(wrong, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            if (models.isEmpty()) PopButton({ check() }, enabled = !checking && used().isNotEmpty()) { ButtonText(if (checking) "Checking…" else "Check key") }
+            // A new service or model starts with both uses off, unless only the model changed.
+            else PopButton({ onSave(now?.takeIf { it.provider == provider }?.copy(key = used(), model = model) ?: CloudChoice(provider, used(), model)) }, enabled = model.isNotEmpty()) { Text("Save") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}

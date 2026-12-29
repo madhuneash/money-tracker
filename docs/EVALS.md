@@ -17,6 +17,7 @@ It ends with a comparison against `evals/baseline.json` and fails when something
 | **Tools** (`agent_eval.py --part tools`) | Every tool the assistant can use, compared with figures worked out by hand. Below 100% is a fault in the app |
 | **Assistant** (`--part agent`) | A model on this computer with those tools: right tool, right arguments, right answer, no made-up figure, nothing changed that wasn't asked for. It has its own short instructions, so your assistant's may do better or worse |
 | **Second reading** (`ModelEval --part bills`) | Receipts the app's own reader left unfinished, read by the model: how many are right, how many need no check from you, and time |
+| **Phone questions** (`AskTest`) | The phone app's own Ask code, pointed at the local model with an invented household. Runs with `-Model` where Android's build tools are set up |
 | **Cloud route** (`ModelEval --part questions`) | The code a cloud model uses, pointed at the local model: right answers, and what happens when it is asked to delete, change or open what it may not |
 
 **Quietly wrong** matters most: a bill that looked complete and proved but had a wrong shop, date or total. Lower is

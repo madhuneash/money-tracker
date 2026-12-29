@@ -14,6 +14,7 @@ import app.moneytracker.core.Backup
 import app.moneytracker.core.Country
 import app.moneytracker.core.Entry
 import app.moneytracker.core.Money
+import app.moneytracker.data.Cloud
 import app.moneytracker.data.Repository
 import app.moneytracker.security.Vault
 import app.moneytracker.ui.Look
@@ -24,6 +25,8 @@ import app.moneytracker.ui.Look
  */
 class Session(private val app: Application) : DefaultLifecycleObserver {
     val vault = Vault(app)
+    /** A cloud model with your own key, if you turned one on, and the Ask tab's conversation. */
+    val cloud = Cloud(this)
 
     /** The data on screen: the chosen country's database. */
     var repo by mutableStateOf<Repository?>(null)
@@ -91,6 +94,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         // Bills waiting from earlier versions become payments; any whose statement is in are matched.
         runCatching { main?.retryBills() }
         key = dbKey
+        cloud.open()
         show(Country.of(main?.setting(COUNTRY)))
     }
 
@@ -98,6 +102,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
     fun switchCountry(to: Country) {
         if (to == country && repo != null) return
         main?.setSetting(COUNTRY, to.code)
+        cloud.clear() // the other country's money is another conversation
         show(to)
     }
 
@@ -148,6 +153,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
     }
 
     fun lock() {
+        cloud.close()
         if (repo !== main) repo?.close()
         main?.close()
         repo = null

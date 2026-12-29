@@ -79,7 +79,8 @@ assistant is set up with a cloud model, and can change budgets but not bank data
 
 ## Cloud model (optional)
 
-Off by default. In **Settings, Reading and answers** you can use Anthropic, OpenAI or Google with your own key.
+Off by default. In **Settings, Reading and answers** you can use Anthropic, OpenAI or Google with your own key. The
+laptop and the phone are set up apart, with the same rules.
 
 | Protection | How |
 |---|---|
@@ -87,8 +88,8 @@ Off by default. In **Settings, Reading and answers** you can use Anthropic, Open
 | Payments are read-only | It has the tools of the `CLOUD` role in `AgentPolicy`: it can look things up, and add, change or extend a budget. It cannot remove a budget, change a payment, or see a file. The app decides this, not the model |
 | Hidden words can't change a budget | The budget tools are offered only when your own question is about a budget or limit |
 | Only three addresses | They are fixed in the code, and redirects are not followed |
-| Your key | Checked with the service, then kept in the git-ignored `data` folder as a plain file only your Windows account should read. The page never shows it again, and it goes only in the request's header. **Forget key** deletes it here; also delete it at the service |
-| Audited | Each tool call is in the same log as the personal agent's, as role `cloud`. `data\model-use.jsonl` counts requests, time and tokens, never words or amounts |
+| Your key | Checked with the service, then kept in the git-ignored `data` folder as a plain file only your Windows account should read. The page never shows it again, and it goes only in the request's header. **Forget key** deletes it here; also delete it at the service. On the phone it is locked with the data's own key and the phone's hardware, opens only while the app is unlocked, and is in no backup or sync |
+| Audited | Each tool call is in the same log as the personal agent's, as role `cloud`. `data\model-use.jsonl` counts requests, time and tokens, never words or amounts. The phone keeps only this month's totals of those |
 
 No rule can be perfect at telling a photo of a statement from a bill. If that matters to you, leave bills on
 the local model.

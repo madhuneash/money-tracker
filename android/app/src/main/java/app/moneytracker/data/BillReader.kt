@@ -18,7 +18,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 /**
  * Reads a bill photo on this phone with ML Kit's built-in text model: this class sends nothing anywhere, and
  * the photo is read from Android's picker into memory only. It is never copied or kept. When the reading falls
- * short and a laptop is paired, [pictures] and [seen] let the laptop try (see LaptopLink.readBill).
+ * short, [pictures] and [seen] let a cloud model you turned on (Cloud.bill) or a paired laptop (LaptopLink.readBill) try.
  * Call from a background thread.
  */
 class BillReader(private val context: Context) {
@@ -144,5 +144,18 @@ class BillReader(private val context: Context) {
     /** A receipt copied as text, for example from a shop's website. */
     fun fromText(text: String): BillDraft = Bills.fromText(text)
 
-    private companion object { const val LONGEST = 1800 }
+    companion object {
+        private const val LONGEST = 1800
+
+        /** The whole picture, then its halves, so small print is large enough for a model to read. */
+        fun views(jpeg: ByteArray): List<ByteArray> {
+            val whole = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return listOf(jpeg)
+            val (w, h) = whole.width to whole.height
+            if (maxOf(w, h) < 900) return listOf(jpeg)
+            fun part(x: Int, y: Int, wide: Int, high: Int) = Bitmap.createBitmap(whole, x, y, wide, high).let { b ->
+                java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray() }
+            return listOf(jpeg) + if (h >= w) listOf(part(0, 0, w, h * 55 / 100), part(0, h * 45 / 100, w, h - h * 45 / 100))
+                else listOf(part(0, 0, w * 60 / 100, h), part(w * 40 / 100, 0, w - w * 40 / 100, h))
+        }
+    }
 }
