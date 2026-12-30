@@ -157,6 +157,22 @@ class AskTest {
             chunk(emptyMap(), "tool_calls"), "data: [DONE]"), listOf(chunk(mapOf("content" to "You spent ")), chunk(mapOf("content" to "£966.50.")), chunk(emptyMap(), "stop"), "data: [DONE]"))
         val gemini = listOf(listOf(chunk(mapOf("tool_calls" to listOf(mapOf("id" to "a", "type" to "function", "extra_content" to mapOf("google" to mapOf("thought_signature" to "keep me")), "function" to mapOf("name" to "spending_total", "arguments" to "{\"from\":\"2026-11-01\"}")),
             mapOf("id" to "b", "type" to "function", "function" to mapOf("name" to "savings", "arguments" to "{}")))), "tool_calls"), "data: [DONE]"), openai[1])
+        // Thinking, in every shape it comes in, is kept apart: never shown as the answer, not even for a moment, nor sent back as one.
+        val call = mapOf("tool_calls" to listOf(mapOf("id" to "a", "type" to "function", "function" to mapOf("name" to "spending_total", "arguments" to "{}"))))
+        for (shape in listOf(listOf(mapOf("content" to "<tho"), mapOf("content" to "ught>Hmm, SECRET £1.00"), mapOf("content" to "</thou"), mapOf("content" to "ght>You spent ")),
+            listOf(mapOf("content" to "<think>Hmm, SECRET</think>\n\nYou spent ")), listOf(mapOf("reasoning_content" to "Hmm, "), mapOf("reasoning_content" to "SECRET"), mapOf("content" to "You spent ")),
+            listOf(mapOf("content" to "<thought>Hmm, SECRET", "extra_content" to mapOf("google" to mapOf("thought" to true))), mapOf("content" to "You spent ")))) {
+            val (r, _, said) = ask(Provider.GEMINI, listOf(chunk(mapOf("content" to "NOTE: I will look it up.")), chunk(call, "tool_calls"), "data: [DONE]"),
+                shape.map { chunk(it) } + chunk(mapOf("content" to "£966.50.")) + chunk(emptyMap(), "stop") + "data: [DONE]")
+            assertEquals("$shape", "You spent £966.50.", r.text)
+            assertTrue("$shape: ${r.thoughts}", "NOTE" in r.thoughts && "Hmm, SECRET" in r.thoughts && "<" !in r.thoughts)
+            assertTrue("$said", said.none { "SECRET" in it || "<" in it })
+            assertEquals("kept with the chat", listOf(r), Chat.read(Chat.write(listOf(r))))
+        }
+        assertEquals("5 < 6 is true" to "", Thoughts.split("5 < 6 is true"))
+        assertEquals("Yes." to "all of this", Thoughts.split("all of this</think>Yes."))
+        assertEquals("" to "never ends", Thoughts.split("<think>never ends"))
+        assertEquals("Yes." to "so", Thoughts.split("<|channel>thought\nso<channel|>Yes."))
         for ((p, s) in listOf(Provider.ANTHROPIC to claude, Provider.OPENAI to openai, Provider.GEMINI to gemini)) {
             val (r, sent, said) = ask(p, *s.toTypedArray())
             assertEquals("$p", "You spent £966.50.", r.text)

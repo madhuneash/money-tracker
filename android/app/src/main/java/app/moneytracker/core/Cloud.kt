@@ -30,7 +30,7 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
     class Call(val id: String, val name: String, val arguments: Map<*, *>)
 
     /** One reply: words, the tools it wants, and the message to send back unchanged on the next turn. */
-    class Turn(val text: String, val calls: List<Call>, val message: Map<*, *>, val tokens: Long)
+    class Turn(val text: String, val calls: List<Call>, val message: Map<*, *>, val tokens: Long, /** The model's thinking, never part of [text]. */ val thoughts: String = "")
 
     private val anthropic = choice.provider == Provider.ANTHROPIC
 
@@ -51,7 +51,7 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
             "output_config" to mapOf("format" to mapOf("type" to "json_schema", "schema" to form))
             else "response_format" to mapOf("type" to "json_schema", "json_schema" to mapOf("name" to "form", "strict" to true, "schema" to form))
         val t = read(send(path, asked, 180))
-        return try { Json.parse(t.text.trim().replace(Regex("^```(?:json)?|```$"), "")) to t.tokens }
+        return try { Json.parse(t.text.replace(Regex("^```(?:json)?|```$"), "")) to t.tokens }
             catch (e: IllegalArgumentException) { throw IllegalArgumentException("The model's answer could not be read.") }
     }
 
@@ -104,9 +104,11 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
             if (m["stop_reason"] == "refusal") throw IllegalArgumentException("The model declined to answer.")
             val blocks = (m["content"] as? List<*> ?: throw unexpected())
             val each = blocks.filterIsInstance<Map<*, *>>()
-            return Turn(each.filter { it["type"] == "text" }.joinToString("") { it["text"].toString() },
+            val (answer, thought) = Thoughts.split(each.filter { it["type"] == "text" }.joinToString("") { it["text"].toString() })
+            return Turn(answer,
                 each.filter { it["type"] == "tool_use" }.map { Call(it["id"].toString(), it["name"].toString(), it["input"] as? Map<*, *> ?: emptyMap<String, Any?>()) },
-                mapOf("role" to "assistant", "content" to blocks), count("input_tokens", "output_tokens"))
+                mapOf("role" to "assistant", "content" to blocks), count("input_tokens", "output_tokens"),
+                thoughts(each.filter { it["type"] == "thinking" }.joinToString("\n") { it["thinking"]?.toString().orEmpty() }, thought))
         }
         val message = ((m["choices"] as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("message") as? Map<*, *> ?: throw unexpected()
         if (!(message["refusal"] as? String).isNullOrBlank()) throw IllegalArgumentException("The model declined to answer.")
@@ -115,8 +117,11 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
             // Arguments that cannot be read become none, which the tool's own check refuses.
             Call(t["id"].toString(), f["name"].toString(), runCatching { Json.parse(f["arguments"].toString()) }.getOrNull() as? Map<*, *> ?: emptyMap<String, Any?>())
         }
-        return Turn(message["content"] as? String ?: "", calls, message, count("prompt_tokens", "completion_tokens"))
+        val (answer, thought) = Thoughts.split(message["content"] as? String ?: "")
+        return Turn(answer, calls, message, count("prompt_tokens", "completion_tokens"), thoughts(m["thinking"], message["reasoning_content"], thought))
     }
+
+    private fun thoughts(vararg parts: Any?) = parts.mapNotNull { (it as? String)?.let { t -> Thoughts.split(t).let { (a, b) -> "$a\n$b" } }?.trim()?.ifEmpty { null } }.joinToString("\n")
 
     private fun unexpected() = IllegalArgumentException("${choice.provider.label} gave an unexpected reply.")
 

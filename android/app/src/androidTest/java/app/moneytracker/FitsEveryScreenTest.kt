@@ -265,13 +265,14 @@ class FitsEveryScreenTest {
             fun service(used: Boolean) = CloudChoice(Provider.ANTHROPIC, "made-up-key-0123456789", "claude-with-a-rather-long-name-20261101", used, used)
             tools.runOnMainSync {
                 app.session.cloud.post = { address, _, _, _, _ -> 200 to Json.write(if ("models" in address) mapOf("data" to (1..12).map { mapOf("id" to "claude-with-a-rather-long-name-202611$it") })
-                    else mapOf("content" to listOf(mapOf("type" to "text", "text" to "You spent £12,345,678.90 this month, most of it on rent and bills. That is £1,234.56 more than last month.")))) }
+                    else mapOf("content" to listOf(mapOf("type" to "thinking", "thinking" to "They want this month against the last. I should total both, £12,345,678.90 and £11,111,111.11."), mapOf("type" to "text", "text" to "You spent £12,345,678.90 this month, most of it on rent and bills. That is £1,234.56 more than last month.")))) }
                 app.session.cloud.save(service(true))
             }
             see("TRY ASKING"); at("ask")
             compose.onNodeWithTag("ask box").performTextInput("How much did I spend this month, and is it more than the month before?"); Thread.sleep(600); at("ask typing")
             compose.onNodeWithTag("ask box").getBoundsInRoot().let { b -> if ((b.bottom - b.top).value < 44) problems += "${s.name} ask typing: the box is squashed to ${b.bottom - b.top}" }
             press("Send"); see("You spent"); Thread.sleep(700); at("ask answered")
+            assertTrue("thinking starts folded away", !has("They want this month")); tap("Show thinking"); see("They want this month"); Thread.sleep(300); at("ask thinking"); tap("Hide thinking")
             press("Past chats"); see("Close"); Thread.sleep(500); at("past chats"); tap("Close"); compose.waitUntil(5_000) { !has("Close") }
             press("Settings"); at("settings")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); compose.waitForIdle(); at("cloud settings")

@@ -89,6 +89,9 @@ public class ModelTest {
     }
 
     static void settings(TestKit t) throws Exception {
+        for (String said : List.of("<thought>Hmm, SECRET</thought>Yes.", "<think>\nSECRET\n</think>\n\nYes.", "SECRET</think>Yes.", "<|channel>thought\nSECRET<channel|>Yes.", "Yes.<thinking>SECRET"))
+            t.yes(Models.answer(said).equals("Yes."), "a model's thinking is not part of its answer: " + said);
+        t.yes(Models.answer("5 < 6 is true").equals("5 < 6 is true"), "other signs stay");
         Path dir = TestKit.tempDir("models");
         Models m = new Models(dir);
         t.eq(Models.Choice.LOCAL, m.choice(), "the model on this computer unless you choose otherwise");

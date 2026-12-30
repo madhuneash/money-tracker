@@ -324,7 +324,7 @@ public final class Models {
                     if ("tool_use".equals(b.get("type")) && b.get("input") instanceof Map<?, ?> input)
                         calls.add(new Call(String.valueOf(b.get("id")), String.valueOf(b.get("name")), input));
                 }
-            return new Turn(text.toString(), calls, Map.of("role", "assistant", "content", blocks), count(usage, "input_tokens"), count(usage, "output_tokens"));
+            return new Turn(answer(text.toString()), calls, Map.of("role", "assistant", "content", blocks), count(usage, "input_tokens"), count(usage, "output_tokens"));
         }
         if (!(m.get("choices") instanceof List<?> choices) || choices.isEmpty() || !(choices.getFirst() instanceof Map<?, ?> first)
                 || !(first.get("message") instanceof Map<?, ?> message)) throw unexpected(c);
@@ -341,7 +341,15 @@ public final class Models {
                     }
                     calls.add(new Call(String.valueOf(t.get("id")), String.valueOf(f.get("name")), given instanceof Map<?, ?> g ? g : Map.of()));
                 }
-        return new Turn(text.toString(), calls, message, count(usage, "prompt_tokens"), count(usage, "completion_tokens"));
+        return new Turn(answer(text.toString()), calls, message, count(usage, "prompt_tokens"), count(usage, "completion_tokens"));
+    }
+
+    private static final String THINKING = "(?:think|thinking|thought|thoughts|reasoning)";
+
+    /** Some models write their thinking into the answer, between marks such as &lt;think> and &lt;/think>. Only the answer is kept (Thoughts.kt on the phone). */
+    public static String answer(String text) {
+        String open = "(?:<" + THINKING + ">|<\\|channel>\\s*" + THINKING + "\\b)", close = "(?:</" + THINKING + ">|<channel\\|>)";
+        return text.replaceAll("(?is)" + open + ".*?(?:" + close + "|\\z)", "").replaceFirst("(?is)\\A.*?" + close, "").strip();
     }
 
     private static long count(Map<?, ?> usage, String key) {

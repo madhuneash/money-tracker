@@ -170,6 +170,11 @@ private fun Bubble(s: Said) {
         Surface(Modifier.widthIn(max = 520.dp).padding(start = if (s.mine) 40.dp else 0.dp, end = if (s.mine) 0.dp else 24.dp), shape = RoundedCornerShape(18.dp),
             color = if (s.mine) Palette.CardHigh else Palette.Surface, contentColor = Palette.Text) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (s.thoughts.isNotEmpty()) {
+                    var open by rememberSaveable { mutableStateOf(false) }
+                    TextLink(if (open) "Hide thinking" else "Show thinking", { open = !open }, color = Palette.Muted, trailing = if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore)
+                    if (open) Text(hidden(s.thoughts), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
                 Text(hidden(s.text), color = if (s.trouble) Palette.Red else Palette.Text)
                 if (s.looked.isNotEmpty()) Text("Looked at: " + Ask.looked(s.looked), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 if (s.took.isNotEmpty()) Text(s.took, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)

@@ -213,6 +213,7 @@ Tap the microphone in the box to speak instead of typing, if your phone has voic
 listens, so the app has no microphone permission, but Google may process what you say. Check the words, then send.
 The answer appears as it is written, with what is being looked up. Under it is how long the first words took: most of a
 long wait is the model thinking about what to look up, so the app asks for the least thinking the model allows.
+The model's thinking, when the service shares it, is folded away behind **Show thinking** above the answer.
 While an answer is on its way, the send button is a stop button. Chats are saved in the app's locked database, the newest
 50 for each country: **New chat** starts another, and the clock icon opens or deletes earlier ones. They are in the
 encrypted backup file, but never in a laptop sync. In Settings, **Change model** needs no key again, and **Forget key**

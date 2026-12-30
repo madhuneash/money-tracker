@@ -2,7 +2,7 @@ package app.moneytracker.core
 
 /**
  * Puts a reply that arrives in pieces ("data: ..." lines) back together as the whole reply it would have been, so the
- * rest of the app reads both alike. [onText] is told the words so far, to show them as they come.
+ * rest of the app reads both alike. [onText] is told the answer's words so far, never the thinking, to show them as they come.
  */
 class Streamed(private val anthropic: Boolean, private val onText: (String) -> Unit) {
     /** The status of an error sent in place of the rest; 0 when there was none. */
@@ -14,6 +14,7 @@ class Streamed(private val anthropic: Boolean, private val onText: (String) -> U
     var started = false
         private set
     private val words = StringBuilder()
+    private val thinking = StringBuilder()
     private val usage = LinkedHashMap<String, Any?>()
     // Anthropic: the blocks in order, and the words of a tool's arguments until they are whole.
     private val blocks = sortedMapOf<Long, MutableMap<String, Any?>>()
@@ -39,7 +40,7 @@ class Streamed(private val anthropic: Boolean, private val onText: (String) -> U
         if (anthropic) block(m) else piece(m)
     }
 
-    private fun say(more: String) { if (more.isNotEmpty()) { words.append(more); onText(words.toString()) } }
+    private fun say(more: String) { if (more.isNotEmpty()) { words.append(more); onText(Thoughts.split(words.toString(), whole = false).first) } }
 
     @Suppress("UNCHECKED_CAST")
     private fun block(m: Map<*, *>) {
@@ -70,10 +71,14 @@ class Streamed(private val anthropic: Boolean, private val onText: (String) -> U
         (m["usage"] as? Map<*, *>)?.forEach { (k, v) -> usage[k.toString()] = v }
         val choice = (m["choices"] as? List<*>)?.firstOrNull() as? Map<*, *> ?: return
         if (choice["finish_reason"] != null) finished = true
-        for ((k, v) in choice["delta"] as? Map<*, *> ?: return) when (k) {
+        val delta = choice["delta"] as? Map<*, *> ?: return
+        // A piece marked as thinking, not as part of the answer.
+        if (((delta["extra_content"] as? Map<*, *>)?.get("google") as? Map<*, *>)?.get("thought") == true) { thinking.append(delta["content"] as? String ?: ""); return }
+        for ((k, v) in delta) when (k) {
             "role" -> {}
             "content" -> if (v is String) { say(v); message["content"] = words.toString() }
             "tool_calls" -> (v as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach(::call)
+            "reasoning_content", "reasoning" -> if (v is String) thinking.append(v)
             "refusal" -> if (v is String) message["refusal"] = (message["refusal"] as? String).orEmpty() + v
             else -> if (v != null) message[k.toString()] = v // such as Gemini's signature, which has to go back unchanged
         }
@@ -102,6 +107,6 @@ class Streamed(private val anthropic: Boolean, private val onText: (String) -> U
             return mapOf("content" to blocks.values.toList(), "stop_reason" to stop, "usage" to usage)
         }
         if (calls.isNotEmpty()) message["tool_calls"] = calls
-        return mapOf("choices" to listOf(mapOf("message" to message)), "usage" to usage)
+        return mapOf("choices" to listOf(mapOf("message" to message)), "usage" to usage, "thinking" to thinking.toString())
     }
 }
