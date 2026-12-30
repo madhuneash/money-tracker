@@ -207,13 +207,24 @@ class AskTools(private val b: Books) {
     }
 }
 
-/** One line of the conversation. */
-data class Said(val mine: Boolean, val text: String, val looked: List<String> = emptyList(), val trouble: Boolean = false)
+/** One line of the conversation. [took]: how long its first words took, and on what. */
+data class Said(val mine: Boolean, val text: String, val looked: List<String> = emptyList(), val took: String = "", val trouble: Boolean = false)
+
+/** A conversation kept in the app's locked database. [said] is empty in a list of them. */
+data class Chat(val id: String, val title: String, val changed: String, val said: List<Said> = emptyList()) {
+    companion object {
+        fun write(said: List<Said>): String = Json.write(said.takeLast(200).map { mapOf("mine" to it.mine, "text" to it.text, "looked" to it.looked, "took" to it.took, "trouble" to it.trouble) })
+
+        fun read(text: String): List<Said> = (runCatching { Json.parse(text) }.getOrNull() as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { m ->
+            Said(m["mine"] == true, m["text"]?.toString().orEmpty(), (m["looked"] as? List<*>).orEmpty().map { it.toString() }, m["took"]?.toString().orEmpty(), m["trouble"] == true) }
+    }
+}
 
 /** Answers a question by letting the model look things up through [Mcp], a few steps at most. It holds nothing else of yours. */
 object Ask {
     private const val MOST_TURNS = 8
     private const val MOST_CALLS = 16
+
     /** [talk] ends with the new question. [now] is told what is being done, and the answer's words so far. Returns the reply, and how many tokens it took. */
     fun answer(model: CloudModel, mcp: Mcp, country: Country, today: LocalDate, talk: List<Said>, now: (doing: String, words: String) -> Unit = { _, _ -> }): Pair<Said, Long> {
         val offered = try { mcp.tools() } catch (e: IllegalArgumentException) { return Said(false, e.message!!, trouble = true) to 0L }
@@ -232,10 +243,16 @@ object Ask {
         val looked = mutableListOf<String>()
         var tokens = 0L
         fun stopped(why: String) = Said(false, why, looked, trouble = true) to tokens
-        repeat(MOST_TURNS) {
-            val turn = try { model.turn(system, messages, offered) { now("", plain(it)) } } catch (e: IllegalArgumentException) { return stopped(e.message ?: "It did not work.") }
+        val began = System.nanoTime()
+        model.busy = { now("$it is busy. Trying again…", "") }
+        repeat(MOST_TURNS) { step ->
+            val asked = System.nanoTime()
+            var first = 0L
+            fun secs(from: Long, to: Long) = String.format(java.util.Locale.UK, "%.1f s", (to - from) / 1e9)
+            val turn = try { model.turn(system, messages, offered) { if (first == 0L) first = System.nanoTime(); now("", plain(it)) } } catch (e: IllegalArgumentException) { return stopped(e.message ?: "It did not work.") }
             tokens += turn.tokens
-            if (turn.calls.isEmpty()) return if (turn.text.isBlank()) stopped("The model gave no answer. Try asking another way.") else Said(false, plain(turn.text), looked.distinct()) to tokens
+            if (turn.calls.isEmpty()) return if (turn.text.isBlank()) stopped("The model gave no answer. Try asking another way.") else Said(false, plain(turn.text), looked.distinct(), (if (first == 0L) System.nanoTime() else first).let { f ->
+                "First words in ${secs(began, f)}" + if (step == 0) "" else ": ${secs(began, asked)} finding what to look up, ${secs(asked, f)} answering" }) to tokens
             now("Looking at ${looked(turn.calls.map { it.name }.filter { n -> offered.any { it.name == n } }).ifEmpty { "it" }}…", "")
             messages.add(turn.message)
             messages.addAll(model.answers(turn.calls, turn.calls.map { c ->

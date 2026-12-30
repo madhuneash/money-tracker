@@ -38,6 +38,7 @@ class CloudOnDeviceTest {
             session.cloud.post = { address, headers, body, _, _ ->
                 assertTrue(address, address.startsWith(Provider.ANTHROPIC.address)); assertEquals(key, headers["x-api-key"])
                 synchronized(sent) { sent += body.orEmpty() }
+                slow?.await(20, java.util.concurrent.TimeUnit.SECONDS)
                 200 to if (address.endsWith("models?limit=100")) Json.write(mapOf("data" to (1..49).map { mapOf("id" to "claude-number-$it") } + mapOf("id" to "claude-last"))) else replies.removeFirst()
             }
         }
@@ -46,15 +47,18 @@ class CloudOnDeviceTest {
         ui { session.reload() }
     }
 
+    /** Holds the pretend service back until let go. */
+    @Volatile private var slow: java.util.concurrent.CountDownLatch? = null
+
     @After fun clear() { ui { if (Money.hidden) Privacy.toggle(context); session.lock(); session.cloud.post = Https::post }; Repository.delete(context); session.vault.destroy() }
 
     private fun see(text: String) = try { compose.waitUntil(15_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() } }
         catch (t: Throwable) { throw AssertionError("Never saw \"$text\"", t) }
     /** A finger on the glass, not a call into the app: from low in the list to its top. */
-    private fun drag(tag: String) {
+    private fun drag(tag: String, back: Boolean = false) {
         val b = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().let { n -> n.positionOnScreen.let { p -> androidx.compose.ui.geometry.Rect(p, androidx.compose.ui.geometry.Size(n.size.width.toFloat(), n.size.height.toFloat())) } }
         val low = minOf(b.bottom - 20, context.resources.displayMetrics.heightPixels * 0.8f) // clear of the phone's own swipe up from the edge
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(tools.uiAutomation.executeShellCommand("input swipe ${b.center.x.toInt()} ${low.toInt()} ${b.center.x.toInt()} ${(b.top + 10).toInt()} 250")).use { it.readBytes() }
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(tools.uiAutomation.executeShellCommand("input swipe ${b.center.x.toInt()} ${(if (back) b.top + 10 else low).toInt()} ${b.center.x.toInt()} ${(if (back) low else b.top + 10).toInt()} 250")).use { it.readBytes() }
         compose.waitForIdle(); Thread.sleep(300)
     }
 
@@ -122,7 +126,19 @@ class CloudOnDeviceTest {
             compose.onNodeWithText("Save").assertIsDisplayed()
             compose.onNodeWithText("claude-last").assertIsDisplayed().performClick()
             compose.onNodeWithText("Save").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("Read unclear bills")
-            compose.onNodeWithContentDescription("Key added. Change it").assertExists() // now green
+            compose.onNodeWithContentDescription("Key added. Change the model").assertExists() // now green
+            // Another model, without the key again.
+            compose.onNodeWithText("Change model").performScrollTo().performClick(); see("Find a model"); Thread.sleep(600)
+            compose.onNodeWithTag("cloud key").assertDoesNotExist()
+            compose.onAllNodesWithText("claude-last").onLast().assertIsDisplayed() // opened at the one in use, and dragged back from there
+            fun far() = compose.onNodeWithTag("model list", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange].value()
+            val end = far(); drag("model list", back = true); assertTrue("$end ${far()}", far() < end)
+            compose.onNodeWithText("Find a model").performTextInput("number-2"); compose.waitForIdle()
+            compose.onNodeWithText("claude-number-2").performClick()
+            compose.onNodeWithText("Save").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.waitUntil(5_000) { session.cloud.choice!!.model == "claude-number-2" }
+            assertEquals(key, session.cloud.choice!!.key)
+            ui { session.cloud.save(session.cloud.choice!!.copy(model = "claude-last")) }
             session.cloud.choice!!.let { assertTrue("both start off", it.model == "claude-last" && !it.bills && !it.questions) }
             compose.onNodeWithContentDescription("Answer questions").performScrollTo().performClick()
             compose.waitUntil(5_000) { session.cloud.choice!!.questions }
@@ -145,12 +161,63 @@ class CloudOnDeviceTest {
             assertTrue("that tool is not available" in sent.last())
             assertEquals(before, session.entries)
             assertTrue(sent.none { key in it })
-            // The eye hides the amounts here too, and locking forgets the conversation.
+            // Spoken instead of typed, with a stand-in for Google's screen: the words wait in the box until sent.
+            val voice = object : android.app.Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? =
+                    if (intent.action != android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH) null
+                    else android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, android.content.Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS, arrayListOf("how much on groceries")))
+            }
+            tools.addMonitor(voice)
+            val asked = sent.size
+            compose.onNodeWithContentDescription("Speak your question").performClick(); see("how much on groceries")
+            tools.removeMonitor(voice)
+            assertEquals("nothing is sent by speaking", asked, sent.size)
+            replies += words("£45.50 on groceries.")
+            compose.onNodeWithContentDescription("Send").performClick(); see("£45.50 on groceries.")
+            assertTrue("how much on groceries" in sent.last())
+            // The eye hides the amounts here too, and the conversation is kept, but only behind the lock.
             compose.onNodeWithContentDescription("Hide amounts").performClick()
             compose.onNodeWithTag("ask list").performScrollToNode(hasText("You spent " + Money.DOTS + "."))
             compose.onNodeWithContentDescription("Show amounts").performClick()
+            // While it waits, Send is Stop. A stopped question gets no answer, even when one comes later.
+            val gate = java.util.concurrent.CountDownLatch(1).also { slow = it }
+            replies += words("Too late.")
+            compose.onNodeWithTag("ask box").performTextInput("Slow one")
+            compose.onNodeWithContentDescription("Send").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Stop").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Send").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Stop").performClick()
+            compose.onNodeWithContentDescription("Send").assertExists()
+            slow = null; gate.countDown(); Thread.sleep(500)
+            assertEquals("Slow one", session.cloud.talk.last().text)
+            val said = session.cloud.talk.toList()
             ui { session.lock() }
+            assertTrue("nothing left in memory", session.cloud.talk.isEmpty() && session.cloud.chats.isEmpty())
+            ui { unlock() }
+            assertEquals("the whole conversation is back", said, session.cloud.talk.toList())
+            compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Ask").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Ask").performClick(); see("New chat")
+            // A second one; the first is opened again, then deleted.
+            compose.onNodeWithText("New chat").performClick(); see("TRY ASKING")
+            replies += words("Your rent is not in there.")
+            compose.onNodeWithTag("ask box").performTextInput("And my rent?")
+            compose.onNodeWithContentDescription("Send").performClick(); see("Your rent is not in there.")
+            assertTrue("a new chat sends nothing of the old one", "What did I spend?" !in sent.last())
+            assertEquals(listOf("And my rent?", "What did I spend?"), session.cloud.chats.map { it.title })
+            compose.onNodeWithContentDescription("Past chats").performClick(); Thread.sleep(600)
+            compose.onAllNodesWithText("What did I spend?").onLast().performClick()
+            compose.waitUntil(5_000) { session.cloud.talk.toList() == said }
+            compose.onNodeWithContentDescription("Past chats").performClick(); Thread.sleep(600)
+            compose.onAllNodesWithContentDescription("Delete chat").onLast().performClick(); see("Delete this chat?")
+            assertEquals("asked first", 2, session.cloud.chats.size)
+            compose.onNodeWithText("Yes").performClick()
+            compose.waitUntil(5_000) { session.cloud.chats.map { it.title } == listOf("And my rent?") }
             assertTrue(session.cloud.talk.isEmpty())
+            // The other country has its own.
+            ui { session.switchCountry(Country.INDIA) }
+            assertTrue(session.cloud.chats.isEmpty() && session.cloud.talk.isEmpty())
+            ui { session.switchCountry(Country.UK) }
+            assertEquals(1, session.cloud.chats.size)
         } finally { scenario.close() }
     }
 }

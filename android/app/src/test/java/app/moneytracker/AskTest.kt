@@ -160,13 +160,16 @@ class AskTest {
         for ((p, s) in listOf(Provider.ANTHROPIC to claude, Provider.OPENAI to openai, Provider.GEMINI to gemini)) {
             val (r, sent, said) = ask(p, *s.toTypedArray())
             assertEquals("$p", "You spent £966.50.", r.text)
-            assertTrue("$p asks for pieces and less thinking", "\"stream\":true" in sent[0] && "\"low\"" in sent[0])
+            assertTrue("$p asks for pieces and less thinking", "\"stream\":true" in sent[0] && (if (p == Provider.GEMINI) "\"minimal\"" else "\"low\"") in sent[0])
             assertTrue("$p looked it up: ${sent[1]}", "£966.50" in sent[1])
             assertTrue("$said", said.any { it.startsWith("Looking at totals") } && said.last() == "|You spent £966.50." && "|You spent" in said)
             if (p != Provider.OPENAI) assertTrue("the signature goes back", "keep me" in sent[1])
             if (p == Provider.GEMINI) assertEquals("both calls answered", listOf("spending_total", "savings"), r.looked)
             // A model without that setting is asked again without it, and the next step does not try it.
-            ask(p, listOf("400"), *s.toTypedArray()).let { (again, asks) -> assertEquals("You spent £966.50.", again.text); assertTrue(asks.drop(1).none { "\"low\"" in it }) }
+            val no = List(if (p == Provider.GEMINI) 2 else 1) { listOf("400") }
+            ask(p, *(no + s).toTypedArray()).let { (again, asks) -> assertEquals("You spent £966.50.", again.text); assertTrue(asks.drop(no.size).none { "\"low\"" in it || "\"minimal\"" in it }) }
+            assertTrue("remembered for the next question", ask(p, *s.toTypedArray()).second.none { "\"low\"" in it || "\"minimal\"" in it })
+            assertTrue(r.took, Regex("First words in [\\d.]+ s: [\\d.]+ s finding what to look up, [\\d.]+ s answering").matches(r.took))
             assertTrue("cut short", "partway" in ask(p, s[1].take(3).filter { "stop" !in it && "DONE" !in it }).first.text)
             assertTrue("an error in place of the rest", "overloaded" in ask(p, *Array(3) { listOf(d(mapOf("error" to mapOf("code" to 503, "message" to "x")))) }).first.text)
         }
@@ -229,7 +232,7 @@ class AskTest {
             val words = r.text.lowercase().replace('\u2019', '\'')
             val ok = !r.trouble && say.all { s -> s.split('|').any { it in words } }
             asked++; if (ok) right++; tokens += n
-            println("  ${if (ok) "ok   " else "WRONG"} ${talk.last().text} (${(System.nanoTime() - t0) / 1_000_000_000}s) ${if (ok) "" else "said: ${r.text} looked: ${r.looked}"}")
+            println("  ${if (ok) "ok   " else "WRONG"} ${talk.last().text} (${(System.nanoTime() - t0) / 1_000_000_000}s) looked: ${r.looked} ${r.took} ${if (ok) "" else "said: ${r.text} looked: ${r.looked}"}")
             return r
         }
         fun one(q: String, vararg say: String) = Home(today).also { ask(it, listOf(Said(true, q)), *say) }

@@ -7,10 +7,10 @@ package app.moneytracker.core
 typealias Post = (address: String, headers: Map<String, String>, body: String?, seconds: Int, line: ((String) -> Unit)?) -> Pair<Int, String>
 
 /** The cloud services, off until you add your own key. Their addresses are fixed here, so no setting can send anything elsewhere. */
-enum class Provider(val label: String, val short: String, val address: String) {
-    ANTHROPIC("Anthropic (Claude)", "Claude", "https://api.anthropic.com/v1/"),
-    OPENAI("OpenAI", "OpenAI", "https://api.openai.com/v1/"),
-    GEMINI("Google (Gemini)", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/");
+enum class Provider(val label: String, val short: String, val address: String, /** The word in its quickest models' names. */ val quick: String) {
+    ANTHROPIC("Anthropic (Claude)", "Claude", "https://api.anthropic.com/v1/", "Haiku"),
+    OPENAI("OpenAI", "OpenAI", "https://api.openai.com/v1/", "mini"),
+    GEMINI("Google (Gemini)", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/", "Flash-Lite");
 
     val code: String get() = name.lowercase()
 
@@ -55,8 +55,8 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
             catch (e: IllegalArgumentException) { throw IllegalArgumentException("The model's answer could not be read.") }
     }
 
-    /** Whether to ask for less thinking first: looking up a figure needs little. Dropped if the model has no such setting. */
-    private var quick = true
+    /** Told the service's name when it is busy and is about to be asked again. */
+    var busy: (String) -> Unit = {}
 
     /** One turn of a conversation, told to [onText] as it comes. [tools]: name, description and inputSchema. */
     fun turn(system: String, messages: List<Any?>, tools: List<Tool>, onText: (String) -> Unit = {}): Turn {
@@ -66,9 +66,16 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
         }
         val asked = body(system, messages, 4000) + (if (offered.isEmpty()) emptyMap() else mapOf("tools" to offered)) + ("stream" to true) +
             (if (anthropic) emptyMap() else mapOf("stream_options" to mapOf("include_usage" to true)))
-        val less = if (anthropic) "output_config" to mapOf("effort" to "low") else "reasoning_effort" to "low"
-        if (quick) try { return read(send(path, asked + less, 120, onText)) } catch (e: NotUnderstood) { quick = false }
-        return read(send(path, asked, 120, onText))
+        // Thinking comes before the first word, and looking up a figure needs little: the least is asked for first. A model
+        // without that setting refuses at once, and what it did take is remembered until the app closes.
+        val levels = if (choice.provider == Provider.GEMINI) listOf("minimal", "low", null) else listOf("low", null)
+        val known = choice.provider.code + " " + choice.model
+        for (n in (taken[known] ?: 0)..levels.lastIndex) {
+            val less = levels[n]?.let { if (anthropic) mapOf("output_config" to mapOf("effort" to it)) else mapOf("reasoning_effort" to it) }.orEmpty()
+            try { return read(send(path, asked + less, 120, onText)).also { taken[known] = n } }
+            catch (e: NotUnderstood) { if (n == levels.lastIndex) throw e }
+        }
+        throw unexpected()
     }
 
     /** The answers to a turn's calls, as the messages to add: one for each, or one holding them all. */
@@ -127,14 +134,14 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
                 val r = post(choice.provider.address + path, headers, body?.let(Json::write), seconds, s?.let { it::line })
                 if (s != null && s.failed != 0) s.failed to "" else r
             } catch (e: java.net.SocketTimeoutException) {
-                throw IllegalArgumentException("$who took too long: nothing came for $seconds seconds. Try again, or choose a faster model in Settings, such as one with ${if (anthropic) "Haiku" else if (choice.provider == Provider.GEMINI) "Flash" else "mini"} in its name.")
+                throw IllegalArgumentException("$who took too long: nothing came for $seconds seconds. Try again, or choose a faster model in Settings, such as one with ${choice.provider.quick} in its name.")
             } catch (e: java.io.IOException) {
                 throw IllegalArgumentException(if (s?.started == true) "The connection to $who was lost partway through the answer. Try again." else "$who could not be reached. Check your internet connection.")
             }
         }
         var reply = once()
         // Often over in seconds, so it is worth asking again. A refused key or a used-up credit is not.
-        for (wait in waits) if (reply.first in AGAIN) { Thread.sleep(wait); reply = once() }
+        for (wait in waits) if (reply.first in AGAIN) { busy(who); Thread.sleep(wait); reply = once() }
         val (status, text) = reply
         // The reply's own words are left out: they can repeat what was sent.
         when (status) {
@@ -154,6 +161,7 @@ class CloudModel(private val choice: CloudChoice, private val post: Post, privat
     }
 
     companion object {
+        private val taken = java.util.concurrent.ConcurrentHashMap<String, Int>()
         private val AGAIN = setOf(500, 502, 503, 504, 529)
         private val NOT_FOR_THIS = Regex("embed|tts|whisper|dall-e|image|audio|realtime|moderation|transcribe|sora|veo|imagen|aqa|babbage|davinci|instruct|lyria", RegexOption.IGNORE_CASE)
 

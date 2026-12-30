@@ -155,7 +155,7 @@ class DataOnDeviceTest {
 
     @Test fun anOlderDatabaseIsBroughtUpToDate() {
         open().add("Monzo", Csv.parse(statement), "statement")
-        raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts", "payment_shops")) db.execSQL("DROP TABLE $t")
+        raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts", "payment_shops", "chats")) db.execSQL("DROP TABLE $t")
             for (c in listOf("read_by", "unsure")) db.execSQL("ALTER TABLE bills DROP COLUMN $c")
             db.execSQL("INSERT INTO bills (id, shop, date, total, tender, items, note) VALUES ('old', 'Tea Room', '', 450, 'card', '[]', 'No date')")
             db.version = 10 }
@@ -218,7 +218,7 @@ class DataOnDeviceTest {
             column("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'android_metadata' ORDER BY name", 0)
                 .joinToString(" ") { it + ":" + column("PRAGMA table_info($it)", 1).size }
         }
-        assertEquals("14 bill_orders:5 bills:10 budgets:6 categories:2 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 payment_shops:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
+        assertEquals("15 bill_orders:5 bills:10 budgets:6 categories:2 chats:4 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 payment_shops:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
             "${Repository.version} $tables")
     }
 

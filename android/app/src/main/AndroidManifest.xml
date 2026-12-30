@@ -8,6 +8,9 @@
     <!-- Brought in by Google's usage reporting (removed below); not needed. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
+    <!-- To know whether the phone has a voice typing screen for the Ask box. It listens, not this app: no microphone permission. -->
+    <queries><intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent></queries>
+
     <!--
       allowBackup/fullBackupContent/dataExtractionRules: nothing leaves the phone in backups or
       device-to-device transfers. No storage or camera permission: files and photos are picked by

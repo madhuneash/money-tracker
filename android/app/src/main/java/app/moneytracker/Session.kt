@@ -102,7 +102,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
     fun switchCountry(to: Country) {
         if (to == country && repo != null) return
         main?.setSetting(COUNTRY, to.code)
-        cloud.clear() // the other country's money is another conversation
+        cloud.stop() // the other country's money is another conversation
         show(to)
     }
 
@@ -113,6 +113,7 @@ class Session(private val app: Application) : DefaultLifecycleObserver {
         country = to
         Money.country = to
         reload()
+        cloud.resume()
     }
 
     /**

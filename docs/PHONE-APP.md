@@ -201,6 +201,7 @@ own key for Claude, OpenAI or Gemini, works without a laptop, and is off until y
 1. Settings, then **Reading and answers**, then **Add an API key**. Choose the company, paste the key and press **Check key**.
    The light beside the model is red until a key is added, then green.
 2. Drag the list to choose a model, or type part of its name. Reading bills needs one that can see pictures.
+   For quick answers choose one of the company's quickest: names with Haiku, mini or Flash-Lite.
 3. Turn on what it may do. Both start off:
    - **Read unclear bills:** a bill the phone can't finish goes to that model instead of the paired laptop. Its answer is
      checked in the same way, and waits for you when the sums don't work out.
@@ -208,7 +209,14 @@ own key for Claude, OpenAI or Gemini, works without a laptop, and is off until y
 
 The model never touches the app's data itself. It asks the app's own MCP server, which runs inside the app, offers only
 tools that read, and refuses anything else. It cannot change payments, budgets or anything else. Statements are never sent.
-The answer appears as it is written, with what is being looked up. The conversation is forgotten when the app locks. **Forget key** turns it all off.
+Tap the microphone in the box to speak instead of typing, if your phone has voice typing. Google's own speech screen
+listens, so the app has no microphone permission, but Google may process what you say. Check the words, then send.
+The answer appears as it is written, with what is being looked up. Under it is how long the first words took: most of a
+long wait is the model thinking about what to look up, so the app asks for the least thinking the model allows.
+While an answer is on its way, the send button is a stop button. Chats are saved in the app's locked database, the newest
+50 for each country: **New chat** starts another, and the clock icon opens or deletes earlier ones. They are in the
+encrypted backup file, but never in a laptop sync. In Settings, **Change model** needs no key again, and **Forget key**
+turns it all off; your saved chats stay until you delete them.
 
 If the service is overloaded, the app tries twice more, then says so: wait a few minutes, or choose another model.
 The service may charge you; Settings shows this month's questions, bills and tokens. Read

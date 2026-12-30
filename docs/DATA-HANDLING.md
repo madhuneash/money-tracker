@@ -60,6 +60,9 @@ are sent to it, never payments. A bill the app can't read by itself is shown to 
   photo was taken are left out. What is printed on the bill, such as your name or address, can be seen in it.
 - **Questions:** your question (on the phone, also the last few in that conversation), then whatever the model looks up to answer it: dates, payees, amounts, accounts,
   bill items, budgets and trips. **Review this month** sends that month's totals.
+- **Saved chats:** kept only on the phone, in the locked database and in a backup you make. Not in a laptop sync.
+- **Speaking a question:** the phone's voice typing, usually Google's, hears it under its own terms. Only used when you tap
+  the microphone.
 - **Never:** statements, passwords, or your data as a whole.
 
 The service's own terms decide how long it keeps what it is sent, and it may charge you.

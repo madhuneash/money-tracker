@@ -513,7 +513,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                                 session.repo!!.opening(o.account, o.date, o.pence); session.reload()
                             }.onSuccess { toast("Amount owed saved.") }.onFailure { toast(it.message ?: "Could not save.") }
                         })
-                    Tab.ASK -> AskScreen(session.cloud, padding.calculateBottomPadding()) { settingsOpen = true }
+                    Tab.ASK -> AskScreen(session.cloud, padding.calculateBottomPadding(), session::holdLock) { settingsOpen = true }
                 }
             }
           }

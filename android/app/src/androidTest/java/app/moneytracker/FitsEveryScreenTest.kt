@@ -272,9 +272,10 @@ class FitsEveryScreenTest {
             compose.onNodeWithTag("ask box").performTextInput("How much did I spend this month, and is it more than the month before?"); Thread.sleep(600); at("ask typing")
             compose.onNodeWithTag("ask box").getBoundsInRoot().let { b -> if ((b.bottom - b.top).value < 44) problems += "${s.name} ask typing: the box is squashed to ${b.bottom - b.top}" }
             press("Send"); see("You spent"); Thread.sleep(700); at("ask answered")
+            press("Past chats"); see("Close"); Thread.sleep(500); at("past chats"); tap("Close"); compose.waitUntil(5_000) { !has("Close") }
             press("Settings"); at("settings")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); compose.waitForIdle(); at("cloud settings")
-            link("Change"); see("Your API key"); Thread.sleep(500); at("cloud key")
+            link("Change key"); see("Your API key"); Thread.sleep(500); at("cloud key")
             compose.onNodeWithText("Check key").performSemanticsAction(SemanticsActions.OnClick); see("Choose a model"); Thread.sleep(500); at("cloud models")
             drag("model list"); at("cloud models lower")
             assertTrue("the list was dragged", compose.onNodeWithTag("model list", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() > 0)

@@ -29,7 +29,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
         private const val SAVINGS_START = "savings.start" // savings from before the first statement: "pence changed"; optional
         // Raise it with every new table or column: without that, only new installs get them.
-        private const val VERSION = 14 // 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
+        private const val VERSION = 15 // 15: chats; 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -144,6 +144,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             // 14: which model read a waiting bill, and why that is not proved, so trying it again never adds it without you.
             for (column in listOf("read_by", "unsure"))
                 if (column !in billColumns) db.execSQL("ALTER TABLE bills ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+            // 15: conversations on the Ask tab.
+            db.execSQL("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, changed TEXT NOT NULL, said TEXT NOT NULL)")
             db.version = VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -877,6 +879,24 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     }
 
     // ------------------------------------------------------------ trips
+
+    /** Conversations on the Ask tab, the latest first, without what was said. They are in no sync. */
+    fun chats(): List<Chat> = db.rawQuery("SELECT id, title, changed FROM chats ORDER BY changed DESC, rowid DESC", emptyArray<String>()).use { c ->
+        buildList { while (c.moveToNext()) add(Chat(c.getString(0), c.getString(1), c.getString(2))) }
+    }
+
+    fun chat(id: String): Chat? = db.rawQuery("SELECT id, title, changed, said FROM chats WHERE id = ?", arrayOf(id)).use { c ->
+        if (c.moveToFirst()) Chat(c.getString(0), c.getString(1), c.getString(2), Chat.read(c.getString(3))) else null
+    }
+
+    /** Keeps the newest fifty. */
+    fun saveChat(id: String, said: List<Said>) = transaction {
+        val title = said.firstOrNull { it.mine }?.text.orEmpty().take(120)
+        db.execSQL("INSERT OR REPLACE INTO chats (id, title, changed, said) VALUES (?, ?, ?, ?)", arrayOf<Any>(id, title, now(), Chat.write(said)))
+        db.execSQL("DELETE FROM chats WHERE id NOT IN (SELECT id FROM chats ORDER BY changed DESC, rowid DESC LIMIT 50)")
+    }
+
+    fun deleteChat(id: String) = db.execSQL("DELETE FROM chats WHERE id = ?", arrayOf<Any>(id))
 
     fun trips(): List<Trip> = db.rawQuery("SELECT id, name, first, last, budget, limits FROM trips WHERE removed = 0 ORDER BY first DESC, name", emptyArray<String>()).use { c ->
         buildList { while (c.moveToNext()) add(Trip(c.getString(0), c.getString(1), LocalDate.parse(c.getString(2)), LocalDate.parse(c.getString(3)), c.getLong(4), c.getString(5))) }

@@ -12,14 +12,19 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * The cloud model you may turn on for this phone, and the conversation on the Ask tab. All of it is forgotten when the
- * app locks, except your choice and key, which stay sealed (Vault.keepSecret). Statements have no way here.
+ * The cloud model you may turn on for this phone, and the conversations on the Ask tab. They are kept in each country's
+ * locked database; your choice and key stay sealed apart from it (Vault.keepSecret). Statements have no way here.
  */
 class Cloud(private val session: Session) {
     /** Null until a key is saved. */
     var choice by mutableStateOf<CloudChoice?>(null)
         private set
     val talk = mutableStateListOf<Said>()
+    /** The saved conversations of the country shown, the latest first. */
+    var chats by mutableStateOf<List<Chat>>(emptyList())
+        private set
+    /** The saved conversation [talk] is; null for a new one. */
+    private var chat: String? = null
     var asking by mutableStateOf(false)
         private set
     /** While asking: what is being done, and the answer's words so far. */
@@ -42,7 +47,7 @@ class Cloud(private val session: Session) {
             else CloudChoice(provider, m["key"].toString(), m["model"].toString(), m["bills"] == true, m["questions"] == true)
     }
 
-    fun close() { stop(); talk.clear(); choice = null }
+    fun close() { stop(); talk.clear(); chat = null; chats = emptyList(); choice = null }
 
     fun save(c: CloudChoice?) {
         val text = c?.let { Json.write(mapOf("provider" to it.provider.code, "key" to it.key, "model" to it.model, "bills" to it.bills, "questions" to it.questions)) }
@@ -56,7 +61,33 @@ class Cloud(private val session: Session) {
         return CloudModel(CloudChoice(provider, key), post).models()
     }
 
-    fun clear() { stop(); talk.clear() }
+    /** Starts a new conversation; the one before it stays saved. */
+    fun fresh() { stop(); talk.clear(); chat = null }
+
+    /** Goes on with the latest conversation about the country now shown. */
+    fun resume() {
+        fresh()
+        chats = runCatching { session.repo?.chats() }.getOrNull().orEmpty()
+        chats.firstOrNull()?.let { openChat(it.id) }
+    }
+
+    fun openChat(id: String) {
+        val c = session.repo?.chat(id) ?: return
+        stop(); talk.clear(); talk += c.said; chat = id
+    }
+
+    fun deleteChat(id: String) {
+        session.repo?.deleteChat(id)
+        if (chat == id) fresh()
+        chats = session.repo?.chats().orEmpty()
+    }
+
+    private fun keep() {
+        val r = session.repo ?: return
+        val id = chat ?: java.util.UUID.randomUUID().toString().also { chat = it }
+        // An answer is still shown when it could not be kept, such as on a full phone.
+        runCatching { r.saveChat(id, talk.toList()); chats = r.chats() }
+    }
 
     fun stop() { job?.cancel(); job = null; current = null; asking = false; doing = ""; words = "" }
 
@@ -65,6 +96,7 @@ class Cloud(private val session: Session) {
         val asked = question.trim().take(500)
         if (asked.isEmpty() || asking) return
         talk += Said(true, asked)
+        keep()
         asking = true; doing = ""; words = ""
         val books = books()
         // The model's only way to your money: the app's own read-only MCP server.
@@ -87,6 +119,7 @@ class Cloud(private val session: Session) {
             if (!isActive || !session.unlocked) return@launch
             count("questions", tokens)
             talk += said
+            keep()
             asking = false; doing = ""; words = ""
         }
     }

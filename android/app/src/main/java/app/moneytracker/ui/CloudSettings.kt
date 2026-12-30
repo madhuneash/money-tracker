@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
     var adding by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     var forgetting by remember { mutableStateOf(false) }
     val c = cloud.choice
     fun save(n: CloudChoice?) = runCatching { cloud.save(n) }.onFailure { toast("This phone could not keep that. Try again.") }.isSuccess
@@ -48,33 +49,34 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
             Spacer(Modifier.height(10.dp))
             GhostButton({ adding = true }, Modifier.fillMaxWidth()) { ButtonText("Add an API key", "Add a key") }
         } else {
-            NameAndLight(c.provider.label, c.model, true) { adding = true }
+            NameAndLight(c.provider.label, c.model, true) { picking = true }
             Choice(Icons.Rounded.ReceiptLong, "Read unclear bills", "Sends a picture of a bill this phone could not finish", c.bills) { save(c.copy(bills = it)) }
             Choice(Icons.Rounded.Android, "Answer questions", "Sends your question and what it looks up through the app's MCP server. It can only read, never change anything", c.questions) {
-                if (save(c.copy(questions = it)) && !it) cloud.clear()
+                if (save(c.copy(questions = it)) && !it) cloud.stop()
             }
             val used = remember(c, cloud.talk.size) { cloud.used() }
             Text("This month: ${used.questions} ${if (used.questions == 1L) "question" else "questions"}, ${used.bills} ${if (used.bills == 1L) "bill" else "bills"}, " +
                 String.format(java.util.Locale.UK, "%,d", used.tokens) + " tokens. The service may charge you.",
                 Modifier.padding(top = 10.dp), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
             EdgeRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                TextLink("Change", { adding = true })
+                TextLink("Change model", { picking = true })
+                TextLink("Change key", { adding = true })
                 TextLink("Forget key", { forgetting = true }, color = Palette.Red)
             }
         }
         Text("Statements are never sent. The key is locked on this phone, and is in no backup or sync.",
             Modifier.padding(top = 8.dp), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
     }
-    if (adding) KeySheet(cloud, onDismiss = { adding = false }) { chosen ->
-        if (save(chosen)) { adding = false; toast("Key saved. Now choose what it may do.") }
+    if (adding || picking) KeySheet(cloud, picking, onDismiss = { adding = false; picking = false }) { chosen ->
+        if (save(chosen)) { toast(if (picking) "Model changed." else "Key saved. Now choose what it may do."); adding = false; picking = false }
     }
     if (forgetting) FormSheet(onDismissRequest = { forgetting = false }, title = { Text("Forget this key?") },
         text = { Text("Bills and questions stop going to ${c?.provider?.label}. The key still works elsewhere until you delete it on their website.") },
-        confirmButton = { TextButton({ forgetting = false; if (save(null)) { cloud.clear(); toast("Key forgotten.") } }) { Text("Yes, forget it", color = Palette.Red) } },
+        confirmButton = { TextButton({ forgetting = false; if (save(null)) { cloud.stop(); toast("Key forgotten.") } }) { Text("Yes, forget it", color = Palette.Red) } },
         dismissButton = { TextButton({ forgetting = false }) { Text("Cancel") } })
 }
 
-/** The model's name, and a light: green with a tick once a key is added, red with a cross until then. Tap it to add or change the key. */
+/** The model's name, and a light: green with a tick once a key is added, red with a cross until then. Tap it to add a key, or change the model. */
 @Composable
 private fun NameAndLight(name: String, detail: String, added: Boolean, onTap: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -83,7 +85,7 @@ private fun NameAndLight(name: String, detail: String, added: Boolean, onTap: ()
             Text(detail, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
         IconButton(onTap) {
-            Icon(if (added) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel, if (added) "Key added. Change it" else "No key added. Add one",
+            Icon(if (added) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel, if (added) "Key added. Change the model" else "No key added. Add one",
                 Modifier.size(28.dp), tint = if (added) Palette.Green else Palette.Red)
         }
     }
@@ -134,9 +136,9 @@ private fun ModelList(models: List<String>, chosen: String, onPick: (String) -> 
     }
 }
 
-/** The service, your key, then which of its models. The key is checked with the service, and kept only at the end. */
+/** The service, your key, then which of its models; with [modelOnly], straight to the models of the saved key. The key is checked with the service, and kept only at the end. */
 @Composable
-private fun KeySheet(cloud: Cloud, onDismiss: () -> Unit, onSave: (CloudChoice) -> Unit) {
+private fun KeySheet(cloud: Cloud, modelOnly: Boolean, onDismiss: () -> Unit, onSave: (CloudChoice) -> Unit) {
     val now = cloud.choice
     var provider by remember { mutableStateOf(now?.provider ?: Provider.ANTHROPIC) }
     var key by remember { mutableStateOf("") }
@@ -156,10 +158,13 @@ private fun KeySheet(cloud: Cloud, onDismiss: () -> Unit, onSave: (CloudChoice) 
             checking = false
         }
     }
-    FormSheet(onDismissRequest = onDismiss, title = { Text(if (models.isEmpty()) "Your API key" else "Choose a model") },
+    if (modelOnly) LaunchedEffect(Unit) { check() }
+    FormSheet(onDismissRequest = onDismiss, title = { Text(if (models.isEmpty() && !modelOnly) "Your API key" else "Choose a model") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (models.isEmpty()) {
+                if (models.isEmpty() && modelOnly) {
+                    if (checking) Text("Getting ${provider.short}'s models…", color = Palette.Muted)
+                } else if (models.isEmpty()) {
                     Segments(Provider.entries, provider, listOf({ it.short }), { provider = it; wrong = "" })
                     InputField(key, { key = it.trim().take(300); wrong = "" }, modifier = Modifier.fillMaxWidth().testTag("cloud key"), singleLine = true,
                         label = { Text(if (now?.provider == provider) "New key (or keep the saved one)" else "API key") }, visualTransformation = PasswordVisualTransformation(),
@@ -170,13 +175,13 @@ private fun KeySheet(cloud: Cloud, onDismiss: () -> Unit, onSave: (CloudChoice) 
                     if (models.size > 8) InputField(find, { find = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find a model") })
                     ModelList(fit, model) { model = it }
                     if (fit.isEmpty()) Text("No model has that in its name.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-                    Text("Reading bills needs a model that can see pictures.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("Quickest: names with ${provider.quick}. Bills need one that sees pictures.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 if (wrong.isNotEmpty()) Text(wrong, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
-            if (models.isEmpty()) PopButton({ check() }, enabled = !checking && used().isNotEmpty()) { ButtonText(if (checking) "Checking…" else "Check key") }
+            if (models.isEmpty()) PopButton({ check() }, enabled = !checking && used().isNotEmpty()) { ButtonText(if (checking) "Checking…" else if (modelOnly) "Try again" else "Check key") }
             // A new service or model starts with both uses off, unless only the model changed.
             else PopButton({ onSave(now?.takeIf { it.provider == provider }?.copy(key = used(), model = model) ?: CloudChoice(provider, used(), model)) }, enabled = model.isNotEmpty()) { Text("Save") }
         },
