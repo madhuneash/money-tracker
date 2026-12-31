@@ -132,8 +132,8 @@ cloud models, backups, pairing with the laptop, and what syncs.
 
 ### 7. [Local AI assistant](docs/ASSISTANT.md)
 Typed questions ("groceries by month this year") use any OpenAI-compatible server on your machine
-(llama.cpp, vLLM, Ollama, LM Studio). Optional MCP tools let an assistant in WSL read your totals and
-manage budgets. Bank data stays read-only. A cloud model gets fewer tools: it can only read.
+(llama.cpp, vLLM, Ollama, LM Studio). Optional MCP tools let an assistant in WSL read your totals, payments
+and gift cards, and manage budgets. Bank data and gift cards stay read-only. A cloud model gets fewer tools: it can only read.
 
 ### 8. [Configuration and customising](docs/CONFIGURATION.md)
 Ports, data folder, model and lookups are set in `money-tracker.properties`, without changing the
@@ -177,8 +177,8 @@ Then open http://localhost:8420 and import your first statement under **Import**
 Money tracker works fully on its own. If you run a local AI agent, it can also answer questions about
 your money by voice or chat. This is separate from the cloud model above. [Personal assistant](../../../personal-assistant) is a
 private voice and chat assistant for your own PC and phone. Add this app's MCP bridge to it (or to any
-agent that supports MCP tools) and ask "how much did I spend on groceries this month?". The tools read your bank data
-and can change only budgets, are off until you set them up, and this bridge refuses to work with a cloud model. See
+agent that supports MCP tools) and ask "how much did I spend on groceries this month?" or "what is left on my gift cards?". The tools read your
+bank data and gift cards and can change only budgets, are off until you set them up, and this bridge refuses to work with a cloud model. See
 [docs/ASSISTANT.md](docs/ASSISTANT.md#2-tools-for-an-assistant-advanced-optional).
 
 ### How a question travels, and where it is checked
@@ -208,7 +208,7 @@ nothing the model or a person says can change a role.
 | | Owner (`admin`: the owner's token, and the owner's voice in the voice agent) | Anyone else (`guest`) |
 |---|---|---|
 | Spending totals, month summaries | Yes | No: no tools are offered, and every call is refused |
-| Payments, payees, accounts, bill items, savings | Yes | No |
+| Payments, payees, accounts, bill items, gift cards, savings | Yes | No |
 | Budgets: list, add, update, extend, remove | Yes | No |
 | Change bank data or export | No: never offered to anyone | No |
 | Voice agent | Answers with the money tools | Local model only, with no tools or data |
