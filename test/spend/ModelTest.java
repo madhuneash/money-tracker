@@ -251,7 +251,7 @@ public class ModelTest {
         Set<String> listed = new TreeSet<>();
         for (Object o : (List<?>) map(map(tools.rpc(Map.of("id", 1L, "method", "tools/list"), AgentPolicy.Role.CLOUD, "s")).get("result")).get("tools")) listed.add((String) map(o).get("name"));
         t.eq(new TreeSet<>(may), listed, p + ": exactly these tools");
-        for (String tool : List.of("add_budget", "update_budget", "extend_budget", "remove_budget", "import_statement", "read_file"))
+        for (String tool : List.of("add_budget", "update_budget", "extend_budget", "remove_budget", "gift_cards", "import_statement", "read_file"))
             t.eq(true, map(map(tools.rpc(Map.of("id", 1L, "method", "tools/call", "params", Map.of("name", tool, "arguments", Map.of())), AgentPolicy.Role.CLOUD, "s")).get("result")).get("isError"), p + ": " + tool + " refused");
         String log = String.join("\n", Files.walk(m.audit() == null ? Path.of(".") : dirOf(m)).filter(f -> f.toString().endsWith(AuditLog.FILE)).map(f -> {
             try {

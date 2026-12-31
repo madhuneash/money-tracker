@@ -629,6 +629,7 @@ public final class SpendTest {
         String voucherId = (String) voucher.get("id");
         eq(12500L, voucher.get("face"), "value assumed at 20% off");
         eq(true, voucher.get("assumed"), "marked as assumed");
+        eq(true, Json.write(new PersonalAgent(points, "t".repeat(40)).answer("gift_cards", Map.of())).contains("an estimate"), "the assistant is told the value is an estimate");
         points.useGiftCard(voucherId, "2026-06-10", "Kettle, Argos", 5000, "Electronics & home");
         Map<String, Object> june2 = points.summary("2026-06");
         eq(5000L, june2.get("total"), "use counts at its full value");
@@ -655,6 +656,19 @@ public final class SpendTest {
         voucher = (Map<?, ?>) ((List<?>) reopened.summary("2026-06").get("giftCards")).get(0);
         eq(0L, voucher.get("left"), "voucher used up");
         eq(2500L, voucher.get("saved"), "total saved");
+        // The assistant reads the cards: the newest one, the newest purchase with one, and what is left.
+        PersonalAgent cardAgent = new PersonalAgent(reopened, "t".repeat(40));
+        String cardText = Json.write(cardAgent.answer("gift_cards", Map.of()));
+        eq(true, cardText.contains("\"last_card_bought\":{\"bought\":\"2026-05-02\"") && cardText.contains("\"paid\":\"£100.00\""), "the newest card " + cardText);
+        eq(true, cardText.contains("\"last_purchase_with_a_card\":{\"date\":\"2026-06-12\",\"shop\":\"Toaster, Currys\",\"amount\":\"£75.00\""), "the newest purchase " + cardText);
+        eq(true, cardText.contains("\"cards_not_named_yet\":1") && cardText.contains("\"money_left_on_them\":\"£0.00\""), "what is still to add " + cardText);
+        eq(true, Json.write(cardAgent.answer("gift_cards", Map.of("with_money_left", true))).contains("No gift card matches"), "none with money left");
+        eq(true, Json.write(cardAgent.answer("gift_cards", Map.of("shops", List.of("currys")))).contains("\"cards_found\":1"), "found by where it was used");
+        eq(true, Json.write(cardAgent.answer("gift_cards", Map.of("shops", List.of("tesco")))).contains("\"cards_found\":0"), "another shop finds nothing");
+        reopened.setGiftCard(voucherId, 12500, "Argos gift card", "IOC-10001-1000001");
+        cardText = Json.write(cardAgent.answer("gift_cards", Map.of()));
+        eq(true, cardText.contains("\"card\":\"Argos gift card\",\"named\":true") && cardText.contains("\"cards_not_named_yet\":0"), "named after a screenshot " + cardText);
+        eq(false, cardText.contains("IOC-10001-1000001"), "its order number is not given out");
         reopened.undoGiftUse((String) ((Map<?, ?>) ((List<?>) voucher.get("uses")).get(1)).get("id"));
         eq(5000L, reopened.summary("2026-06").get("total"), "undo removes the spend");
 
@@ -1646,10 +1660,10 @@ public final class SpendTest {
         eq(null, agent.rpc(Json.parse("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")), "notification needs no answer");
         List<?> tools = (List<?>) ((Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"))).get("result")).get("tools");
-        eq(15, tools.size(), "ten read-only tools and five for budgets");
+        eq(16, tools.size(), "eleven read-only tools and five for budgets");
         String toolsJson = Json.write(tools);
         eq(false, toolsJson.contains(":null"), "no empty values in the tool schemas (agents reject every tool for one)");
-        eq(15, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
+        eq(16, toolsJson.split("\"country\":\\{\"type\":\"string\"", -1).length - 1, "every tool offers the country");
         java.util.function.Function<String, String> tool = toolArgs -> {
             Map<?, ?> r = (Map<?, ?>) ((Map<?, ?>) agent.rpc(Json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":" + toolArgs + "}"))).get("result");

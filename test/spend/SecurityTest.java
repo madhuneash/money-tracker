@@ -40,7 +40,7 @@ public class SecurityTest {
         AuditLog audit = new AuditLog(auditFile, OWNER);
         PersonalAgent agent = new PersonalAgent(Map.of(store.country, store), OWNER, audit);
         List<String> all = List.of("list_categories", "spending_total", "list_payments", "list_bill_items", "month_summary",
-                "savings", "regular_payments", "unusual_payments", "tax_year_summary", "trips", "list_budgets", "add_budget", "update_budget", "extend_budget", "remove_budget");
+                "savings", "regular_payments", "unusual_payments", "tax_year_summary", "trips", "gift_cards", "list_budgets", "add_budget", "update_budget", "extend_budget", "remove_budget");
 
         // ---- who sees which tools
         t.eq(all, tools(agent, Role.ADMIN).stream().map(x -> ((Map<?, ?>) x).get("name")).toList(), "the owner sees every tool");

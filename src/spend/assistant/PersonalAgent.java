@@ -364,6 +364,16 @@ public final class PersonalAgent {
                     Store.map("trip", prop("string", "The trip's name or a word of it, e.g. \"Goa\". Omit to list every trip."),
                             "kind", Store.map("type", "string", "enum", List.copyOf(spend.money.Trips.KINDS.keySet()),
                                     "description", "Only what was spent on this. hotel is any place to stay; transport is getting around there."))),
+            tool("gift_cards", "Gift cards and vouchers the owner bought, newest first: the day bought, what was paid, its value, what is left, and every "
+                            + "purchase made with it. Use for any question about gift cards, such as \"what is the last gift card I bought\", "
+                            + "\"how much is left on my Tesco card\" or \"which gift cards or purchases still need a screenshot\". "
+                            + "last_card_bought and last_purchase_with_a_card are the newest ones recorded in the app, so anything "
+                            + "after those days is still to be added. named false means its shop and value were never added, for "
+                            + "example from a screenshot. waiting_for_a_card are purchases paid by gift card with no card chosen yet. "
+                            + "This only reads: the owner adds screenshots and changes cards in the app.",
+                    Store.map("shops", list("Only cards or purchases with any of these words in their name, e.g. [\"tesco\"]. Omit for every card."),
+                            "with_money_left", prop("boolean", "true for only the cards with money left on them."),
+                            "limit", Store.map("type", "integer", "description", "Cards to show, 1 to 50, default 10. Totals always cover every match."))),
             tool("list_budgets", "Every budget (monthly spending limit) running or still to start: amount, months it covers, "
                             + "and this month's spending against it, with notices about budgets gone over or ending soon.",
                     Map.of()),
@@ -468,6 +478,7 @@ public final class PersonalAgent {
                 yield out;
             }
             case "trips" -> store().tripAnswer(a.get("trip") instanceof String t ? t : "", a.get("kind") instanceof String k ? k : "");
+            case "gift_cards" -> giftCards(a);
             case "regular_payments" -> regularPayments();
             case "unusual_payments" -> unusualPayments();
             case "tax_year_summary" -> {
@@ -489,6 +500,64 @@ public final class PersonalAgent {
             }
             default -> throw new IllegalArgumentException("Unknown tool " + name + ".");
         };
+    }
+
+    /** The owner's gift cards, newest first. Order numbers read from screenshots are left out: no answer needs them. */
+    private Map<String, Object> giftCards(Map<?, ?> a) {
+        Store s = store();
+        List<String> shops = strings(a, "shops").stream().map(w -> w.toLowerCase(Locale.UK)).toList();
+        java.util.function.Predicate<String> named = text -> shops.isEmpty() || shops.stream().anyMatch(text.toLowerCase(Locale.UK)::contains);
+        boolean left = a.get("with_money_left") != null && yes(a, "with_money_left");
+        int limit = a.get("limit") == null ? 10 : (int) Math.max(1, Math.min(50, whole(a.get("limit"), "limit")));
+        List<Map<String, Object>> shown = new ArrayList<>();
+        Map<String, Object> lastCard = null, lastUse = null;
+        long onCards = 0;
+        int matching = 0, unnamed = 0;
+        for (var c : s.giftCards()) {
+            List<Map<String, Object>> uses = new ArrayList<>();
+            boolean used = false;
+            String label = (String) c.get("label"), name = label.isEmpty() ? (String) c.get("description") : label;
+            for (Object o : (List<?>) c.get("uses")) {
+                Map<?, ?> u = (Map<?, ?>) o;
+                uses.add(Store.map("date", u.get("date"), "shop", u.get("shop"), "amount", s.money((Long) u.get("value"))));
+                used |= named.test((String) u.get("shop"));
+            }
+            if (!used && !named.test(name + " " + c.get("description")) || left && (Long) c.get("left") <= 0) continue;
+            matching++;
+            onCards += Math.max(0, (Long) c.get("left"));
+            if (label.isEmpty()) unnamed++;
+            if (lastCard == null) lastCard = Store.map("bought", c.get("date"), "card", name, "paid", s.money((Long) c.get("paid")));
+            for (var u : uses)
+                if (named.test(name + " " + c.get("description") + " " + u.get("shop"))
+                        && (lastUse == null || ((String) u.get("date")).compareTo((String) lastUse.get("date")) >= 0)) {
+                    lastUse = new LinkedHashMap<>(u);
+                    lastUse.put("card", name);
+                }
+            if (shown.size() >= limit) continue;
+            Map<String, Object> card = Store.map("bought", c.get("date"), "card", name, "named", !label.isEmpty(), "paid", s.money((Long) c.get("paid")),
+                    "value", s.money((Long) c.get("face")), "left", s.money((Long) c.get("left")), "purchases", uses);
+            if ((Boolean) c.get("assumed")) card.put("value_is", "an estimate: the owner has not entered it");
+            if (!"".equals(c.get("closed"))) card.put("marked_used_up", c.get("closed"));
+            if (c.get("back") instanceof Map<?, ?> b) card.put("given_to_a_friend_who_paid_back", b.get("date"));
+            shown.add(card);
+        }
+        List<Map<String, Object>> waiting = s.unlinkedGiftPayments().stream().filter(p -> named.test((String) p.get("shop")))
+                .map(p -> Store.map("date", p.get("date"), "shop", p.get("shop"), "amount", s.money((Long) p.get("value")))).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("today", LocalDate.now().toString());
+        out.put("last_card_bought", lastCard);
+        out.put("last_purchase_with_a_card", lastUse);
+        out.put("cards_found", matching);
+        out.put("cards_not_named_yet", unnamed);
+        out.put("money_left_on_them", s.money(onCards));
+        out.put("cards", shown);
+        if (!waiting.isEmpty()) {
+            out.put("waiting_for_a_card", waiting.stream().limit(20).toList());
+            out.put("waiting_for_a_card_count", waiting.size());
+        }
+        out.put("statements_imported", s.importedRange());
+        if (matching == 0) out.put("note", "No gift card matches. A card appears once the payment that bought it is imported or typed in.");
+        return out;
     }
 
     private record Filter(LocalDate from, LocalDate to, Set<String> categories, Set<String> notCategories,

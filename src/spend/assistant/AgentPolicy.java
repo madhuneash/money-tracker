@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  *
  * <ul>
  * <li>ADMIN (the owner's token): every tool, including the budget changes.</li>
- * <li>CLOUD (a cloud model you turned on with your own key): only reads. It cannot change a payment, a budget or
+ * <li>CLOUD (a cloud model you turned on with your own key): only reads, and not the gift cards. It cannot change a payment, a budget or
  *     anything else, or see a statement: no tool gives those out.</li>
  * <li>GUEST (anyone else): no tools at all. The owner keeps their money to themselves, so there is no guest token;
  *     the role exists so that any caller that is not the owner is refused by rule, not by accident.</li>
@@ -100,6 +100,9 @@ public final class AgentPolicy {
         t.put("tax_year_summary", new Tool(READER, args(), Set.of()));
         t.put("trips", new Tool(READER, args(Map.of(), "trip", Arg.of(Kind.TEXT), "kind",
                 Arg.oneOf(spend.money.Trips.KINDS.keySet().toArray(String[]::new))), Set.of()));
+        // Only the owner's own assistant: a cloud model gets the totals in savings, not each card.
+        t.put("gift_cards", new Tool(OWNER, args(Map.of(), "shops", Arg.of(Kind.WORDS), "with_money_left", Arg.of(Kind.BOOL),
+                "limit", Arg.range(1, 50)), Set.of()));
         t.put("list_budgets", new Tool(READER, args(), Set.of()));
         t.put("add_budget", new Tool(OWNER, args(Map.of(), "category", Arg.of(Kind.TEXT), "amount", Arg.of(Kind.AMOUNT),
                 "recurring", Arg.of(Kind.BOOL), "repeat_words", Arg.of(Kind.TEXT), "start_month", Arg.of(Kind.MONTH)),

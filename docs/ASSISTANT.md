@@ -62,6 +62,7 @@ can offer it tools to answer questions about your money and to manage budgets. T
 | `unusual_payments` | Possible double charges and payments far above what you usually pay that payee, from the last 60 days imported |
 | `tax_year_summary` | Income, spending, money into savings and money sent to India for each tax year (UK 6 April, India 1 April). Not tax advice |
 | `regular_payments` | Regular payments and subscriptions with their monthly and yearly cost, price rises, ones that seem stopped, and the bills still to come this month with the money left over after them |
+| `gift_cards` | Gift cards, newest first: when bought, paid, value, what is left and the purchases made with each, plus the last card and last purchase recorded, so you know which screenshots are still to add. Only reads, gives no order numbers, and is not offered to cloud models |
 | `list_budgets` | Budgets and their months |
 | `add_budget`, `update_budget`, `extend_budget`, `remove_budget` | Change budgets, and only budgets. Adding one needs your own words on whether it repeats (12 months); without them the app refuses, so the assistant has to ask |
 
