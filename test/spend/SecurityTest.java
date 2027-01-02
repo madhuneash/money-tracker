@@ -195,6 +195,25 @@ public class SecurityTest {
             server.stop(0);
         }
         t.eq(null, AuditLog.verify(auditFile), "the chain is whole at the end");
+
+        // ---- credentials are kept safe at rest: wrapped where DPAPI is available, and round-trip either way
+        Path keyFile = dir.resolve("cloud-openai-key.txt");
+        Secrets.writeSecret(keyFile, "sk-made-up-0123456789");
+        t.eq("sk-made-up-0123456789", Secrets.readSecret(keyFile), "a saved key reads back");
+        String stored = Files.readString(keyFile, StandardCharsets.UTF_8);
+        if (Secrets.wrapped(stored)) { // DPAPI is present (it is on Windows)
+            t.yes(!stored.contains("sk-made-up-0123456789"), "the key is not stored in the clear");
+            Path bad = dir.resolve("tampered.txt");
+            Files.writeString(bad, stored.substring(0, stored.length() - 6) + "AAAAAA", StandardCharsets.UTF_8);
+            t.eq(null, Secrets.readSecret(bad), "a damaged or foreign-machine value fails closed");
+        }
+        Path plain = dir.resolve("personal-agent-token.txt");
+        Files.writeString(plain, "t".repeat(40), StandardCharsets.UTF_8); // as the owner first writes it, in plain text
+        t.eq("t".repeat(40), Secrets.readSecret(plain), "a plain-text credential still reads (backward compatible)");
+        Secrets.harden(dir); // wraps any plain-text credential in place; the value must not change
+        t.eq("t".repeat(40), Secrets.readSecret(plain), "still readable after hardening");
+        t.eq(null, Secrets.readSecret(dir.resolve("not-there.txt")), "a missing credential is simply absent");
+
         System.exit(t.finish());
     }
 

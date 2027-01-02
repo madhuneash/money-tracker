@@ -20,7 +20,7 @@ optional. The app reads it when it starts, so restart the app after a change.
 | `port` | `8420` | Dashboard port: `http://localhost:<port>` |
 | `data` | `data/spend.db` | The UK database. India's is beside it (`spend-in.db`). Its folder also holds keys, tokens and the backups |
 | `csv.date`, `csv.description`, `csv.amount`, `csv.out`, `csv.in` | (none) | Extra CSV column headings your bank uses, separated by commas ([how](CONTRIBUTING-BANKS.md#1-try-a-csv-first-no-code)) |
-| `lookup` | `on` | `off` stops grocery product names being looked up on Open Food Facts, so nothing is sent online |
+| `lookup` | `off` | `on` lets unfamiliar grocery product names be looked up on Open Food Facts (the name only); left off, nothing is sent online |
 | `llm.url` | `http://127.0.0.1:8000` | Your local model server ([ASSISTANT.md](ASSISTANT.md)). Must be `127.0.0.1` or `localhost` |
 | `llm.model` | `local-model` | Model name sent to that server |
 | `llm.keyfile` | `data/llm-key.txt` | File holding the server's API key, if it needs one |

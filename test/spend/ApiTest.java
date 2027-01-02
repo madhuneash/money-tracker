@@ -44,6 +44,13 @@ public class ApiTest {
         // ---- the page itself, and the guards around it
         Object page = web.get("/");
         t.eq(200, web.status, "page served");
+        // The page loads its script from the app, and the policy forbids any inline or outside script.
+        String csp = web.header("Content-Security-Policy");
+        t.yes(csp.contains("script-src 'self'") && !csp.contains("script-src 'unsafe-inline'"), "no inline scripts allowed: " + csp);
+        t.yes(page instanceof String html0 && html0.contains("src=\"/app.js\""), "page loads its script from /app.js");
+        web.get("/app.js");
+        t.eq(200, web.status, "the script is served");
+        t.yes(web.header("Content-Type").startsWith("text/javascript"), "the script is javascript");
         t.yes(page.toString().contains("<title>"), "page is the dashboard");
         web.get("/nope");
         t.eq(404, web.status, "unknown page");
@@ -69,8 +76,8 @@ public class ApiTest {
         t.eq(List.of(), empty.get("transactions"), "no transactions yet");
         t.yes(empty.containsKey("savings") && empty.containsKey("overview"), "empty summary has every part");
 
-        // ---- every API path the page calls exists on the server
-        String html = Files.readString(java.nio.file.Path.of("web/index.html"), StandardCharsets.UTF_8);
+        // ---- every API path the page calls exists on the server (the page's script lives in app.js)
+        String html = Files.readString(java.nio.file.Path.of("web/app.js"), StandardCharsets.UTF_8);
         Matcher paths = Pattern.compile("'(/api/[a-z/]+)[?']").matcher(html);
         int checked = 0;
         while (paths.find()) {

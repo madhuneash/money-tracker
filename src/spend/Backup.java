@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec;
  * File: MAGIC, salt (16), iv (12), then AES-256-GCM of each country's code and database.
  */
 public final class Backup {
-    public static final int LARGEST = 200 * 1024 * 1024;
+    public static final int LARGEST = 64 * 1024 * 1024;
     private static final byte[] MAGIC = "MTLAPTOP1".getBytes(StandardCharsets.US_ASCII), PHONE = "MTBACKUP1".getBytes(StandardCharsets.US_ASCII);
     private static final int SALT = 16, IV = 12, ROUNDS = 600_000;
 

@@ -72,6 +72,7 @@ public final class App {
             return;
         }
         Path dataFile = Settings.dataFile();
+        Secrets.harden(dataFile.toAbsolutePath().getParent()); // lock the data folder to this user; encrypt the keys and token
         Map<Country, Store> stores = openAll(dataFile);
         Store store = stores.get(Country.UK);
         if (args.length > 0 && args[0].equals("personal-agent")) {
@@ -88,8 +89,9 @@ public final class App {
         for (Store each : stores.values()) each.retryBills(); // waiting bills benefit from any improvement in matching
         start(stores, port);
         PersonalAgent.startWhenReady(stores, dataFile.toAbsolutePath().getParent()); // only if set up
-        // Product names are looked up quietly. Set lookup=off (settings file or -D) to send nothing.
-        if (!"off".equals(Settings.get("lookup", "on"))) Thread.ofVirtual().start(() -> lookUpProducts(store));
+        // Off by default: nothing leaves this computer. Set lookup=on (settings file or -D) to let unfamiliar
+        // product names be tidied up against Open Food Facts (the name only; see docs/DATA-HANDLING.md).
+        if ("on".equals(Settings.get("lookup", "off"))) Thread.ofVirtual().start(() -> lookUpProducts(store));
         System.out.println("Money tracker running at http://localhost:" + port + "  (Ctrl+C to stop)");
         if (Settings.installed()) System.out.println("Your data is in " + dataFile.toAbsolutePath().getParent() + ". Close this window to stop.");
         if (browser) openBrowser(port);
@@ -250,6 +252,11 @@ public final class App {
             if (path.equals("/")) {
                 try (InputStream in = App.class.getResourceAsStream("/web/index.html")) {
                     send(x, 200, "text/html; charset=utf-8", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            } else if (path.equals("/app.js")) {
+                // The page's script, served from this app so the policy can forbid any other script.
+                try (InputStream in = App.class.getResourceAsStream("/web/app.js")) {
+                    send(x, 200, "text/javascript; charset=utf-8", new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 }
             } else if (path.equals("/api/purchases")) {
                 Set<String> shops = new HashSet<>();
@@ -657,7 +664,7 @@ public final class App {
         x.getResponseHeaders().set("Cache-Control", "no-store");
         x.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         // No framing (click tricks), and the page may only talk to this app.
-        x.getResponseHeaders().set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
+        x.getResponseHeaders().set("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
                 + "style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         x.getResponseHeaders().set("Referrer-Policy", "no-referrer");
         if (x.getRequestMethod().equals("HEAD")) {

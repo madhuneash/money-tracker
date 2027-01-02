@@ -29,15 +29,20 @@ protects, how, and what it does **not** protect, so you can decide whether it is
 | Stalled clients can't block the app | Request and response time limits |
 | The language model stays local | Only model addresses on this computer are accepted. The model gets your question and category names, never your payments |
 | Card and account numbers aren't stored | Long digit runs are masked on import |
+| The data folder is yours alone | On first run it is restricted to your Windows account (SYSTEM, Administrators and other users removed); you are granted full access first, so it can't lock you out |
+| Keys and tokens are encrypted at rest | The cloud model keys and the personal-agent token are wrapped with Windows DPAPI, tied to your account, so a copy of the folder is useless on another machine or account |
 
 ### What is not protected on the laptop
 
-- **`data\spend.db` is not encrypted.** Anyone who can sign in to your Windows account, or who gets
-  your disk, can read it. Use Windows sign-in with a strong password, and turn on BitLocker device
-  encryption if your edition of Windows has it.
+- **`data\spend.db` is not encrypted.** The folder is locked to your Windows account, but the database
+  file itself holds no extra lock, so anyone who can sign in to your account, or who gets your disk, can
+  read it. Use Windows sign-in with a strong password, and turn on BitLocker device encryption if your
+  edition of Windows has it. (The keys and token in the folder are separately encrypted, as above.)
 - **Names inside payment descriptions are kept** (for example a person you paid). They are your data,
   but keep it in mind before sharing the database.
-- Other programs running as you can read the `data` folder.
+- **A program running as you can still read the folder.** The lockdown keeps out other accounts, not
+  software running under your own sign-in; and DPAPI ties the keys to your account, not to this one app.
+  Keep your account and devices trusted, and the folder out of cloud-synced locations.
 
 ## Phone link (laptop ↔ phone)
 
@@ -88,7 +93,7 @@ laptop and the phone are set up apart, with the same rules.
 | Everything is read-only | It reaches your money only through the app's MCP server: the `CLOUD` role in `AgentPolicy` on the laptop, `McpServer` inside the phone app. Both offer only tools that read. It cannot change a payment or a budget, or see a file. The app decides this, not the model |
 | Hidden words can't change anything | There is no tool that changes anything, so words in a payee's name or on a bill have nothing to use |
 | Only three addresses | They are fixed in the code, and redirects are not followed |
-| Your key | Checked with the service, then kept in the git-ignored `data` folder as a plain file only your Windows account should read. The page never shows it again, and it goes only in the request's header. **Forget key** deletes it here; also delete it at the service. On the phone it is locked with the data's own key and the phone's hardware, opens only while the app is unlocked, and is in no backup or sync |
+| Your key | Checked with the service, then kept in the git-ignored `data` folder, encrypted with Windows DPAPI and tied to your account. The page never shows it again, and it goes only in the request's header. **Forget key** deletes it here; also delete it at the service. On the phone it is locked with the data's own key and the phone's hardware, opens only while the app is unlocked, and is in no backup or sync |
 | Audited | Each tool call is in the same log as the personal agent's, as role `cloud`. `data\model-use.jsonl` counts requests, time and tokens, never words or amounts. The phone keeps only this month's totals of those |
 
 No rule can be perfect at telling a photo of a statement from a bill. If that matters to you, leave bills on

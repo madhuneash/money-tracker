@@ -71,9 +71,9 @@ public final class PersonalAgent {
     /** The token file, or null when personal agent access is not set up. */
     public static String token(Path dataDir) throws IOException {
         Path file = dataDir.resolve("personal-agent-token.txt");
-        if (!Files.exists(file)) return null;
-        String t = Files.readString(file).strip();
-        return t.length() >= 32 ? t : null;
+        if (!Files.exists(file)) return null; // deleting the file still switches access off at once (no decryption needed)
+        String t = spend.Secrets.readSecret(file); // plain text or a DPAPI-encrypted token; cached by modification time
+        return t != null && t.strip().length() >= 32 ? t.strip() : null;
     }
 
     /** Waits for its address (WSL's network appears when WSL starts), then serves on it only. */

@@ -64,6 +64,7 @@ final class TestKit {
         final HttpClient http = HttpClient.newHttpClient();
         int status;
         String text;
+        HttpResponse<String> last;
 
         Web(int port) {
             base = "http://localhost:" + port;
@@ -85,10 +86,16 @@ final class TestKit {
 
         Object send(HttpRequest.Builder request) throws IOException, InterruptedException {
             HttpResponse<String> r = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            last = r;
             status = r.statusCode();
             text = r.body();
             String type = r.headers().firstValue("Content-Type").orElse("");
             return type.startsWith("application/json") ? Json.parse(text) : text;
+        }
+
+        /** A header of the last reply, or "". */
+        String header(String name) {
+            return last == null ? "" : last.headers().firstValue(name).orElse("");
         }
 
         /** The error message of the last reply, or "" if it had none. */

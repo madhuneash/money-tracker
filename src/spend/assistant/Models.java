@@ -135,7 +135,7 @@ public final class Models {
         String clean = key.strip();
         if (p == Provider.LOCAL || !clean.matches("[\\x21-\\x7e]{16,300}")) throw new IllegalArgumentException("That does not look like a key.");
         List<String> models = list(p, clean);
-        write(keyFile(p), clean);
+        Secrets.writeSecret(keyFile(p), clean); // encrypted at rest with DPAPI where available
         return models;
     }
 
@@ -164,8 +164,12 @@ public final class Models {
     }
 
     private String key(Provider p) throws IOException {
-        Path file = p == Provider.LOCAL ? Settings.path("llm.keyfile", "data/llm-key.txt") : keyFile(p);
-        return Files.exists(file) ? Files.readString(file).replace("\uFEFF", "").strip() : "";
+        if (p == Provider.LOCAL) {
+            Path file = Settings.path("llm.keyfile", "data/llm-key.txt");
+            return Files.exists(file) ? Files.readString(file).replace("\uFEFF", "").strip() : "";
+        }
+        String k = Secrets.readSecret(keyFile(p)); // unwraps the DPAPI-encrypted cloud key; cached by modification time
+        return k == null ? "" : k;
     }
 
     private List<String> list(Provider p, String key) throws IOException {

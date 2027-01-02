@@ -47,7 +47,7 @@ Everything in this table is ignored by git.
 
 | What | To where | When | How to stop it |
 |---|---|---|---|
-| An unfamiliar **grocery product name** (for example "BRKFST PUDS 4PK"), alone, one at a time | Open Food Facts (`world.openfoodfacts.org`) | When a grocery bill has a name the app can't recognise | Set `lookup=off` in `money-tracker.properties` |
+| An unfamiliar **grocery product name** (for example "BRKFST PUDS 4PK"), alone, one at a time | Open Food Facts (`world.openfoodfacts.org`) | Only if you set `lookup=on`; off by default, so nothing is sent | It is off unless you set `lookup=on` in `money-tracker.properties` |
 | Unclear **bills**, and **questions** with the payments they look up | Anthropic, OpenAI or Google, whichever you choose | Only if you add your own key and turn that use on ([below](#if-you-turn-on-a-cloud-model)) | Settings, Reading and answers: choose **On this computer**, or **Forget key** on the phone |
 | Nothing else | — | — | — |
 

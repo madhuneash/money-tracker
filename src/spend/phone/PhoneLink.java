@@ -77,6 +77,7 @@ public final class PhoneLink {
     }
 
     public static void main(Path dir, Path dataFile, boolean forget) throws Exception {
+        spend.Secrets.harden(dir); // lock the data folder to this user, whichever way the app is started
         PhoneLink link = new PhoneLink(dir, forget ? Map.of() : App.openAll(dataFile));
         if (forget) {
             Files.deleteIfExists(link.tokens);
