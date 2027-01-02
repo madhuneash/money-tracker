@@ -188,7 +188,7 @@ public final class PdfWords {
 
     public static List<Row> read(byte[] pdf, String password) {
         List<Glyph> glyphs = new ArrayList<>();
-        try (PDDocument document = Loader.loadPDF(pdf, password == null ? "" : password)) {
+        try (PDDocument document = PdfSize.open(pdf, password)) {
             if (document.getNumberOfPages() > MAX_PAGES)
                 throw new IllegalArgumentException("This PDF has more than " + MAX_PAGES + " pages.");
             PDFTextStripper stripper = new PDFTextStripper() {

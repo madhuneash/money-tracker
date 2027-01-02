@@ -154,7 +154,7 @@ public final class BillHelp {
     }
 
     private static List<Map<String, Object>> pages(Models models, byte[] pdf, String password, LocalDate today) throws IOException {
-        try (var document = org.apache.pdfbox.Loader.loadPDF(pdf, password)) {
+        try (var document = spend.statements.PdfSize.open(pdf, password)) {
             int count = document.getNumberOfPages();
             if (count == 0 || count > 6) return null;
             var renderer = new org.apache.pdfbox.rendering.PDFRenderer(document);

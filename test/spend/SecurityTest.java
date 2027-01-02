@@ -214,9 +214,13 @@ public class SecurityTest {
         Files.writeString(other, "not the app's");
         Files.writeString(dir.resolve("spend.db"), "made up");
         String before = rules(other), folder = rules(dir);
+        Path link = dir.resolve("phone-link.secret");
+        Files.writeString(link, "link-made-up");
         Secrets.harden(dir); // wraps any plain-text credential in place; the value must not change
         t.eq("t".repeat(40), Secrets.readSecret(plain), "still readable after hardening");
         t.eq(null, Secrets.readSecret(dir.resolve("not-there.txt")), "a missing credential is simply absent");
+        t.eq("link-made-up", Secrets.readSecret(link), "the phone link's password still opens its key");
+        if (Secrets.wrapped(stored)) t.yes(Secrets.wrapped(Files.readString(link)), "and is no longer in the clear");
 
         // ---- a folder the user chose may hold other things: only the app's own files are locked there
         if (!before.isEmpty()) { // Windows

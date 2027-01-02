@@ -68,7 +68,9 @@ public class ApiTest {
         web.post("/api/budget", "[1]");
         t.eq("Expected a JSON object.", web.error(), "array instead of object");
         web.postBytes("/api/import?account=Monzo", new byte[App.MAX_BODY + 10]);
-        t.eq("File is too large.", web.error(), "oversized upload refused");
+        t.eq("File is too large. The most is 5 MB.", web.error(), "oversized upload refused");
+        web.postBytes("/api/import?account=Monzo", new byte[40 * 1024 * 1024]);
+        t.eq("File is too large. The most is 5 MB.", web.error(), "and told so however large, not cut off");
 
         // ---- an empty database still gives a full summary
         Map<String, Object> empty = map(web.get("/api/summary"));

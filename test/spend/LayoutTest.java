@@ -284,6 +284,22 @@ public final class LayoutTest {
         // Real PDF files give the same answers as the laid-out text.
         eq(rows(read(COLUMNS)), rows(AnyStatement.read(PdfWords.read(pdf(COLUMNS, null), ""), null, TODAY)), "as a PDF");
         eq(rows(read(CARD)), rows(AnyStatement.read(PdfWords.read(pdf(CARD, "example-pass"), "example-pass"), null, TODAY)), "as a locked PDF");
+        // A date that does not exist is no date, and a year far off is a mistake: neither may quietly become a payment.
+        for (String no : List.of("31/02/2026", "2026-02-30", "29 Feb 2026", "31-Apr-2026")) eq(null, Csv.date(no), no + " does not exist");
+        eq(LocalDate.of(2024, 2, 29), Csv.date("29/02/24"), "a leap day does");
+        eq("Row 2: unrecognised date.", refused(() -> Csv.parse("01/02/2026,A,-1.00\n31/02/2026,B,-1.00\n01/03/2026,C,-1.00\n", false)), "refused by its row");
+        for (String day : List.of("01/03/1900", "01/03/2099"))
+            eq("Row 2: the year in " + day + " looks wrong.", refused(() -> Csv.parse("01/02/2026,A,-1.00\n" + day + ",B,-1.00\n", false)), "an unlikely year");
+        eq(1, Csv.parse(LocalDate.now().plusDays(3) + ",PENDING,-1.00\n", false).size(), "a payment about to be taken is kept");
+        // A small PDF that unpacks to a third of a gigabyte is turned away at once.
+        var packed = new java.io.ByteArrayOutputStream();
+        packed.writeBytes("%PDF-1.4\n1 0 obj\n<</Filter/FlateDecode>>\nstream\n".getBytes());
+        try (var out = new java.util.zip.DeflaterOutputStream(packed, new java.util.zip.Deflater(1))) {
+            for (int i = 0; i < 320; i++) out.write(new byte[1 << 20]);
+        }
+        long began = System.nanoTime();
+        eq("This PDF unpacks to far more than a statement or a bill holds, so it was not read.", refused(() -> PdfWords.read(packed.toByteArray(), "")), "a PDF bomb");
+        eq(true, System.nanoTime() - began < 5_000_000_000L, "and quickly");
         System.out.println("LayoutTest: all " + checks + " checks passed.");
     }
 }

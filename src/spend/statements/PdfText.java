@@ -60,7 +60,7 @@ public final class PdfText {
      * file and the password are never written anywhere.
      */
     public static String text(byte[] pdf, String password) {
-        try (PDDocument document = Loader.loadPDF(pdf, password == null ? "" : password)) {
+        try (PDDocument document = PdfSize.open(pdf, password)) {
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setSortByPosition(true);
             return stripper.getText(document);
@@ -83,7 +83,7 @@ public final class PdfText {
     }
 
     public static String textWithPaidIn(byte[] pdf, String password) throws IOException {
-        try (PDDocument document = Loader.loadPDF(pdf, password == null ? "" : password)) {
+        try (PDDocument document = PdfSize.open(pdf, password)) {
             PDFTextStripper stripper = new PDFTextStripper() {
                 // Centres of the column headings, taken from the latest heading line.
                 private float out = -1, in = -1, balance = -1, paidX, paidY = -1;

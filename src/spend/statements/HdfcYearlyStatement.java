@@ -29,7 +29,7 @@ public final class HdfcYearlyStatement {
     private static final Pattern HEADINGS = Pattern.compile("Chq\\.\\s*/\\s*Ref\\.?\\s*No\\.");
     /** Narrations are cut at this many characters; a full line carries on into the next. */
     private static final int WIDTH = 40;
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK).withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     private HdfcYearlyStatement() { }
 

@@ -140,6 +140,11 @@ public class InjectionTest {
         s.add("Madeup debit", Csv.parse("05/12/2026,\u202ETFIG MADEUP\u202C" + tags + "\u200B,-5.00\n06/12/2026,\u0915\u094D\u200D\u0937 STORE,-6.00\n", false));
         List<Object> names = TestKit.list(s.payments().get("transactions")).stream().map(x -> x.get("description")).toList();
         t.eq(List.of("\u0915\u094D\u200D\u0937 STORE", "TFIG MADEUP"), names, "characters nobody can see are dropped, and Indian letters stay whole");
+        // One enormous name would be sent with every page.
+        s.add("Madeup debit", Csv.parse("07/12/2026," + "LONG ".repeat(200_000) + ",-7.00\n", false));
+        String longest = TestKit.list(s.payments().get("transactions")).stream().map(x -> (String) x.get("description")).filter(x -> x.startsWith("LONG")).findFirst().orElse("");
+        t.eq(299, longest.length(), "a name is kept to 300 characters");
+        t.eq(0, s.add("Madeup debit", Csv.parse("07/12/2026," + "LONG ".repeat(200_000) + ",-7.00\n", false)), "and is still known when imported again");
     }
 
     static void tools(TestKit t, Store store, Path dir, Path file) throws Exception {

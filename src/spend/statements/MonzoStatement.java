@@ -16,7 +16,7 @@ public final class MonzoStatement {
     /** Foreign currency notes and similar, which are not part of the payee's name. */
     private static final Pattern NOISE = Pattern.compile(
             "^(Amount: .*|[\\d.,-]+\\.?|This relates to a previous transaction)$");
-    private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu");
+    private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     /** What a shop abroad charged: "Amount: EUR -45.00. Conversion rate: 1.17". */
     private static final Pattern FOREIGN = Pattern.compile("Amount: (?!GBP)([A-Z]{3}) -?([\\d,]+(?:\\.\\d\\d)?)(?![\\d,])");

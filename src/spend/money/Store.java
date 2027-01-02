@@ -366,9 +366,14 @@ public final class Store {
         else db.run("UPDATE imports SET row_count = ? WHERE id = ?", added, id);
     }
 
+    /** As on the phone. */
+    private static final int LONGEST_NAME = 300;
+
     private int insert(String id, String date, long pence, String description, long account, long category,
                        Long importId, String by) {
         if (db.number("SELECT COUNT(*) FROM transactions WHERE id = ?", id) > 0) return 0;
+        // No bank writes a longer name; one of megabytes would be sent with every page.
+        if (description.length() > LONGEST_NAME) description = description.substring(0, LONGEST_NAME).strip();
         return db.run("INSERT INTO transactions (id, date, pence, description, account_id, merchant_id, "
                         + "category_id, import_id, categorised_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 id, date, pence, description, account, merchant(description), category, importId, by);

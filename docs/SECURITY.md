@@ -30,7 +30,8 @@ protects, how, and what it does **not** protect, so you can decide whether it is
 | The language model stays local | Only model addresses on this computer are accepted. The model gets your question and category names, never your payments |
 | Card and account numbers aren't stored | Long digit runs are masked on import |
 | The data folder is yours alone | On first run the app's own `data` folder is restricted to your Windows account (SYSTEM, Administrators and other users removed). If you keep the database somewhere else with the `data` setting, only the app's own files there are restricted, and nothing else in that folder is touched |
-| Keys and tokens are encrypted at rest | The cloud model keys and the personal-agent token are wrapped with Windows DPAPI, tied to your account, so a copy of the folder is useless on another machine or account |
+| Keys and tokens are encrypted at rest | The cloud model keys, the personal-agent token and the password of the phone link's private key are wrapped with Windows DPAPI, tied to your account, so they cannot be used from a copy of the folder on another machine or account. (Moved to a new laptop, pair the phone again.) |
+| Files made to cause trouble are refused | A PDF that unpacks to hundreds of megabytes, a date that does not exist, a year before 2000 or more than a month ahead in a CSV, and uploads over 5 MB are turned away with the reason. Payee names are kept to 300 characters |
 
 ### What is not protected on the laptop
 

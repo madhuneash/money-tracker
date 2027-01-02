@@ -178,7 +178,7 @@ public final class Invoice {
         List<Row> rows = PdfWords.read(pdf, password);
         if (!rows.isEmpty()) return bills(rows, LocalDate.now());
         // A scan of several bills: each page read on its own, and taken only if every bill adds up.
-        try (var document = org.apache.pdfbox.Loader.loadPDF(pdf, password)) {
+        try (var document = spend.statements.PdfSize.open(pdf, password)) {
             int pages = document.getNumberOfPages();
             if (pages > 1 && pages <= 10) {
                 var renderer = new org.apache.pdfbox.rendering.PDFRenderer(document);
@@ -199,7 +199,7 @@ public final class Invoice {
     public static Map<String, Object> read(byte[] pdf, String password) throws java.io.IOException {
         List<Row> rows = PdfWords.read(pdf, password);
         if (!rows.isEmpty()) return read(rows, LocalDate.now());
-        try (var document = org.apache.pdfbox.Loader.loadPDF(pdf, password); var png = new java.io.ByteArrayOutputStream()) {
+        try (var document = spend.statements.PdfSize.open(pdf, password); var png = new java.io.ByteArrayOutputStream()) {
             if (document.getNumberOfPages() == 0) throw new IllegalArgumentException("This PDF has no pages.");
             // Up to three pages, one below the other, each drawn about 1,600 dots wide whatever size it claims to be.
             var renderer = new org.apache.pdfbox.rendering.PDFRenderer(document);

@@ -23,7 +23,7 @@ public final class HdfcStatement {
     static final Pattern REF = Pattern.compile("\\s+(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{8,}$");
     private static final Pattern SUMMARY = Pattern.compile(
             "(?m)^\\s*(-?[\\d,]+\\.\\d\\d)\\s+(\\d+)\\s+(\\d+)\\s+([\\d,]+\\.\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)\\s*$");
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uu", Locale.UK);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uu", Locale.UK).withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     private HdfcStatement() { }
 

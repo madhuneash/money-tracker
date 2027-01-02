@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  *       Windows user, removing SYSTEM, Administrators and any other account. The user is granted full access
  *       in the same step, so this can never lock them out. A folder the user chose with the {@code data} setting
  *       may hold other things (it could be Documents), so there only the app's own files are restricted.</li>
- *   <li><b>Encrypted credentials.</b> The cloud model keys and the personal-agent token are wrapped with
+ *   <li><b>Encrypted credentials.</b> The cloud model keys, the personal-agent token and the password of the phone link's key are wrapped with
  *       Windows DPAPI (CurrentUser), so a copy of the folder is useless on another machine or account. A
  *       wrapped value is {@code DPAPI1:} followed by base64. Encryption is verified before a file is
  *       replaced, so a half-working key store can never lose a credential, and anything that fails falls
@@ -39,7 +39,8 @@ public final class Secrets {
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
     /** The credential files the data folder may hold, relative to it. */
     private static final List<String> CREDENTIALS = List.of(
-            "cloud-anthropic-key.txt", "cloud-openai-key.txt", "cloud-gemini-key.txt", "personal-agent-token.txt");
+            "cloud-anthropic-key.txt", "cloud-openai-key.txt", "cloud-gemini-key.txt", "personal-agent-token.txt",
+            "phone-link.secret"); // opens phone-link.p12, the phone link's private key
     /** What the app itself writes beside a database, wherever that is. */
     private static final Pattern OWN_FILE = Pattern.compile(
             "spend(-in)?\\.db(\\.bak|\\.before-restore\\.bak)?|cloud-[a-z]+-key\\.txt|personal-agent-token\\.txt|phone-link\\.(p12|secret)|phone-tokens\\.txt");

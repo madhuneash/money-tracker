@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.ResolverStyle;
 import java.util.*;
 
 /**
@@ -52,7 +53,8 @@ public final class Csv {
     }
 
     private static DateTimeFormatter format(String pattern) {
-        return new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(pattern).toFormatter(Locale.US); // UK data expects "Sept", banks write "Sep"
+        return new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(pattern).toFormatter(Locale.US)
+                .withResolverStyle(ResolverStyle.STRICT); // UK data expects "Sept", banks write "Sep"
     }
 
     public static List<List<String>> records(String text) {
@@ -122,6 +124,8 @@ public final class Csv {
                 if (rows.isEmpty() && cell(r, date).matches("[*=\\-\\s]*")) continue;
                 throw new IllegalArgumentException("Row " + (n + 1) + ": unrecognised date.");
             }
+            // One wrong year would open the app on a month decades away.
+            if (!likely(d, LocalDate.now())) throw new IllegalArgumentException("Row " + (n + 1) + ": the year in " + cell(r, date) + " looks wrong.");
             long pence;
             try {
                 if (amount >= 0) pence = signed(cell(r, amount));
@@ -164,6 +168,12 @@ public final class Csv {
         return new BigDecimal(clean).movePointRight(2).longValueExact();
     }
 
+    /** A bank lists what has happened, and at most a little of what is about to. */
+    static boolean likely(LocalDate d, LocalDate today) {
+        return d.getYear() >= 2000 && !d.isAfter(today.plusDays(31));
+    }
+
+    /** Null for anything that is not a date, such as 31/02/2026. */
     public static LocalDate date(String s) {
         for (DateTimeFormatter f : DATES) {
             try {

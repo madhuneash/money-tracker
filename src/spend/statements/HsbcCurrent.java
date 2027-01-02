@@ -21,7 +21,8 @@ public final class HsbcCurrent {
     private static final Pattern FORWARD = Pattern.compile(
             "BALANCE\\s*(BROUGHT|CARRIED)\\s*FORWARD\\s+([\\d,]+\\.\\d\\d)(\\s?D)?");
     private static final DateTimeFormatter FORMAT = new DateTimeFormatterBuilder()
-            .parseCaseInsensitive().appendPattern("dd MMM yy").toFormatter(Locale.US);
+            .parseCaseInsensitive().appendPattern("dd MMM uu").toFormatter(Locale.US)
+            .withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     public static boolean matches(String text) {
         return text.contains("CARRIED FORWARD");

@@ -38,7 +38,7 @@ keeps them in `%LOCALAPPDATA%\Money tracker` instead.
 | Key for the local model, if it needs one | `data\llm-key.txt` | — |
 | Phone link certificate and paired phones (token hashes only) | `data\` | The laptop's address, pinned certificate and token, encrypted |
 | Assistant token, if you set it up | `data\personal-agent-token.txt` | — |
-| Your cloud model key, if you add one | `data\` (a plain file) | Encrypted, outside the database, so not in backups or sync. The laptop and phone each have their own |
+| Your cloud model key, if you add one | `data\`, encrypted with Windows DPAPI | Encrypted, outside the database, so not in backups or sync. The laptop and phone each have their own |
 | Your settings | `money-tracker.properties` | Inside the encrypted database |
 
 Everything in this table is ignored by git.

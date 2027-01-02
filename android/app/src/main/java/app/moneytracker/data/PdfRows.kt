@@ -16,6 +16,7 @@ object PdfRows {
     fun read(context: Context, pdf: ByteArray, password: String?): List<PdfWords.Row> {
         PDFBoxResourceLoader.init(context)
         val glyphs = mutableListOf<PdfWords.Glyph>()
+        app.moneytracker.core.PdfSize.check(pdf)
         PDDocument.load(pdf, password ?: "", null, null, MemoryUsageSetting.setupMainMemoryOnly()).use { document ->
             require(document.numberOfPages <= MAX_PAGES) { "This PDF has more than $MAX_PAGES pages." }
             val stripper = object : PDFTextStripper() {

@@ -312,9 +312,13 @@ public final class PhoneLink {
         if (!Files.exists(file)) {
             byte[] raw = new byte[24];
             random.nextBytes(raw);
-            Files.writeString(file, Base64.getUrlEncoder().withoutPadding().encodeToString(raw));
+            spend.Secrets.writeSecret(file, Base64.getUrlEncoder().withoutPadding().encodeToString(raw));
         }
-        return Files.readString(file).strip().toCharArray();
+        // Never made anew when it cannot be opened: every paired phone would stop trusting this laptop without a word.
+        String secret = spend.Secrets.readSecret(file);
+        if (secret == null || secret.isEmpty()) throw new IOException("The phone link's key could not be opened. It works only on the computer and "
+                + "Windows account that made it. To start afresh, delete phone-link.p12 and phone-link.secret in the data folder and pair the phone again.");
+        return secret.toCharArray();
     }
 
     /** Made once with the JDK's keytool; the private key never leaves this folder. */

@@ -88,6 +88,8 @@ class Importer(private val context: Context) {
             Result(name, null, 0, 0, "This file is empty or could not be read.")
         } catch (e: IllegalArgumentException) {
             Result(name, null, 0, 0, e.message ?: "This file could not be read.")
+        } catch (e: java.time.DateTimeException) {
+            Result(name, null, 0, 0, "A date in this file does not exist, such as 31 February. Nothing was imported.")
         } finally {
             bytes?.fill(0) // the statement does not linger in memory either
         }
@@ -162,6 +164,7 @@ class Importer(private val context: Context) {
     private fun text(pdf: ByteArray, markPaidIn: Boolean, password: String?): String {
         PDFBoxResourceLoader.init(context)
         // Main memory only: PDFBox would otherwise spill large files to a temporary file.
+        app.moneytracker.core.PdfSize.check(pdf)
         PDDocument.load(pdf, password ?: "", null, null, MemoryUsageSetting.setupMainMemoryOnly()).use { document ->
             val stripper = if (markPaidIn) PaidInStripper() else PDFTextStripper()
             stripper.sortByPosition = true

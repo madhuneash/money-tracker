@@ -302,7 +302,16 @@ public final class App {
         }
         int most = path.equals("/api/restore") ? Backup.LARGEST : MAX_BODY;
         byte[] bytes = x.getRequestBody().readNBytes(most + 1);
-        if (bytes.length > most) throw new IllegalArgumentException("File is too large.");
+        if (bytes.length > most) {
+            // The rest is read and dropped: answered half way through sending, a browser shows only "Failed to fetch".
+            byte[] rest = new byte[64 * 1024];
+            for (long n = 0; n < 512L * 1024 * 1024; ) {
+                int got = x.getRequestBody().read(rest);
+                if (got < 0) break;
+                n += got;
+            }
+            throw new IllegalArgumentException("File is too large. The most is " + most / (1024 * 1024) + " MB.");
+        }
         if (path.equals("/api/backup")) {
             // Every country's data in one locked file. The password is used here and kept nowhere.
             Map<String, byte[]> all = new LinkedHashMap<>();

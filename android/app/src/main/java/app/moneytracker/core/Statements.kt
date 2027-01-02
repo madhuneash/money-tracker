@@ -221,7 +221,7 @@ object HsbcCurrent {
 object Monzo {
     private val ROW = Regex("^(\\d\\d/\\d\\d/\\d{4})\\s+(?:(.*?)\\s+)?(-?[\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)$")
     private val NOISE = Regex("^(Amount: .*|[\\d.,-]+\\.?|This relates to a previous transaction)$")
-    private val FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+    private val FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(java.time.format.ResolverStyle.STRICT)
 
     /** What a shop abroad charged: "Amount: EUR -45.00. Conversion rate: 1.17". */
     private val FOREIGN = Regex("Amount: (?!GBP)([A-Z]{3}) -?([\\d,]+(?:\\.\\d\\d)?)(?![\\d,])")

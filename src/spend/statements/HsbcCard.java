@@ -14,7 +14,8 @@ public final class HsbcCard {
     private static final Pattern START = Pattern.compile("^(" + DATE + ")\\s+(" + DATE + ")\\s+(.*)$");
     private static final Pattern AMOUNT = Pattern.compile("^(.*?)\\s*£?([\\d,]+\\.\\d\\d)(CR)?$");
     private static final DateTimeFormatter FORMAT = new DateTimeFormatterBuilder()
-            .parseCaseInsensitive().appendPattern("dd MMM yy").toFormatter(Locale.US);
+            .parseCaseInsensitive().appendPattern("dd MMM uu").toFormatter(Locale.US)
+            .withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     public static List<Csv.Row> parse(String text) {
         List<Csv.Row> rows = new ArrayList<>();

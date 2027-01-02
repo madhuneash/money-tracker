@@ -7,6 +7,7 @@ import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
+import java.time.format.ResolverStyle
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
@@ -109,7 +110,7 @@ fun sha(s: String, bytes: Int = 12): String =
 object Csv {
     private val DATES = listOf("d/M/uuuu", "uuuu-MM-dd", "d MMM uuuu", "d-MMM-uuuu",
         "d-M-uuuu", "d.M.uuuu", "d/M/uu", "d-M-uu", "d MMM uu", "d-MMM-uu").map {
-        DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(it).toFormatter(Locale.US)
+        DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(it).toFormatter(Locale.US).withResolverStyle(ResolverStyle.STRICT)
     }
 
     private val DATE = listOf("date", "transaction date", "txn date", "tran date", "value date", "value dt")
@@ -183,6 +184,8 @@ object Csv {
                 if (rows.isEmpty() && cell(r, date).matches(Regex("[*=\\-\\s]*"))) continue
                 throw Unreadable("Row ${n + 1}: unrecognised date.")
             }
+            // One wrong year would open the app on a month decades away.
+            if (!likely(d, LocalDate.now())) throw Unreadable("Row ${n + 1}: the year in ${cell(r, date)} looks wrong.")
             val pence = try {
                 if (amount >= 0) Money.signed(cell(r, amount))
                 else Math.abs(Money.signed(cell(r, inn))) - Math.abs(Money.signed(cell(r, out)))
@@ -202,6 +205,10 @@ object Csv {
 
     private fun cell(row: List<String>, i: Int) = if (i >= 0 && i < row.size) row[i].trim() else ""
 
+    /** A bank lists what has happened, and at most a little of what is about to. */
+    internal fun likely(d: LocalDate, today: LocalDate) = d.year >= 2000 && !d.isAfter(today.plusDays(31))
+
+    /** Null for anything that is not a date, such as 31/02/2026. */
     fun date(s: String): LocalDate? {
         for (f in DATES) {
             try { return LocalDate.parse(s.trim(), f) } catch (_: DateTimeParseException) { }
@@ -211,7 +218,7 @@ object Csv {
 }
 
 internal val STATEMENT_DATE: DateTimeFormatter =
-    DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd MMM yy").toFormatter(Locale.US)
+    DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd MMM uu").toFormatter(Locale.US).withResolverStyle(ResolverStyle.STRICT)
 
 internal fun unreadable(why: String) = Unreadable("Statement not imported: $why.")
 

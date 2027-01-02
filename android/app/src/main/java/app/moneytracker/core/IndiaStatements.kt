@@ -41,7 +41,7 @@ object Hdfc {
     private val ROW = Regex("^(\\d\\d/\\d\\d/\\d\\d)\\s+(.+?)\\s+(\\d\\d/\\d\\d/\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)$")
     private val REF = Regex("\\s+(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{8,}$")
     private val SUMMARY = Regex("(?m)^\\s*(-?[\\d,]+\\.\\d\\d)\\s+(\\d+)\\s+(\\d+)\\s+([\\d,]+\\.\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)\\s*$")
-    private val DATE = DateTimeFormatter.ofPattern("dd/MM/uu", Locale.UK)
+    private val DATE = DateTimeFormatter.ofPattern("dd/MM/uu", Locale.UK).withResolverStyle(java.time.format.ResolverStyle.STRICT)
 
     fun matches(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)
@@ -127,7 +127,7 @@ object HdfcYearly {
     private val HEADINGS = Regex("Chq\\.\\s*/\\s*Ref\\.?\\s*No\\.")
     private val REF = Regex("\\s+(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{8,}$")
     private const val WIDTH = 40
-    private val DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK)
+    private val DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK).withResolverStyle(java.time.format.ResolverStyle.STRICT)
 
     private class Line(val date: LocalDate, val text: StringBuilder, val out: Long, val inn: Long, val balance: Long) {
         fun add(more: String) { val joined = join(text.toString(), more); text.setLength(0); text.append(joined) }
@@ -210,7 +210,7 @@ object Cub {
     private val ROW = Regex("^(\\d\\d/\\d\\d/\\d{4})\\s+(.+?)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)$")
     private val TOTAL = Regex("(?m)^\\s*TOTAL\\s+([\\d,]+\\.\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)\\s*$")
     private val CODE = Regex(":+\\d{3,6}$")
-    private val DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK)
+    private val DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK).withResolverStyle(java.time.format.ResolverStyle.STRICT)
 
     fun matches(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)

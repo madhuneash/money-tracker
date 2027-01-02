@@ -1874,6 +1874,9 @@ public final class SpendTest {
         Path linkDir = Files.createTempDirectory("link");
         Map<Country, Store> linkStores = App.openAll(linkDir.resolve("link.db"));
         PhoneLink link = new PhoneLink(linkDir, linkStores);
+        String print = link.fingerprint();
+        eq(print, new PhoneLink(linkDir, linkStores).fingerprint(), "the same key after a restart, so paired phones still trust it");
+        eq(false, Files.readString(linkDir.resolve("phone-link.secret")).strip().isEmpty(), "its password is kept");
         PhoneLink.model = prompt -> "{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"categories\":[\"Groceries\"],\"direction\":\"spent\"}";
         var linkServer = link.start(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
         try {

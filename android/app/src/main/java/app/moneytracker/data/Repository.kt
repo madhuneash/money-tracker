@@ -412,7 +412,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             if (id in repeats) continue
             // Also for one already held, so importing an old statement again fills these in.
             r.foreign?.let { putForeign(id, it) }
-            val description = mask(r.description)
+            val description = mask(r.description).take(300)
             val values = ContentValues().apply {
                 put("id", id); put("date", r.date.toString()); put("account", account); put("description", description)
                 put("pence", r.pence); put("category", Categories.OTHER); put("source", kind); put("import_id", importId)
@@ -431,7 +431,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             val id = sha("manual|${System.nanoTime()}|$description|$pence")
             val values = ContentValues().apply {
                 put("id", id); put("date", date.toString()); put("account", account.ifBlank { "Cash" })
-                put("description", mask(description.ifBlank { category })); put("pence", pence); put("category", category)
+                put("description", mask(description.ifBlank { category }).take(300)); put("pence", pence); put("category", category)
                 put("note", mask(note)); put("manual", 1); put("source", "manual")
             }
             db.insertOrThrow("transactions", null, values)

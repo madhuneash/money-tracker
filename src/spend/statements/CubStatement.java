@@ -22,7 +22,7 @@ public final class CubStatement {
             "(?m)^\\s*TOTAL\\s+([\\d,]+\\.\\d\\d)\\s+([\\d,]+\\.\\d\\d)\\s+(-?[\\d,]+\\.\\d\\d)\\s*$");
     /** The code the bank puts at the end of each description (":12345"). */
     private static final Pattern CODE = Pattern.compile(":+\\d{3,6}$");
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.UK).withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     private CubStatement() { }
 
