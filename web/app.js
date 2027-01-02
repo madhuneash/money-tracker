@@ -2118,8 +2118,7 @@ $('ask').onsubmit = async event => {
   try {
     const a = await post('/api/ask', { question: $('question').value });
     if (a.text) { // a cloud model's answer, in words
-      answer.replaceChildren(el('p', a.text), el('p', 'By ' + a.by + (a.changed.length ? '. A budget was changed.' : '. Nothing was changed.'), 'muted'));
-      if (a.changed.length) await load();
+      answer.replaceChildren(el('p', a.text), el('p', 'By ' + a.by + '. It can only look things up, so nothing was changed.', 'muted'));
       button.disabled = false;
       return;
     }

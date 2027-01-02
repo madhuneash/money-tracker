@@ -3331,9 +3331,12 @@ public final class Store {
         return ids;
     }
 
-    /** Card and account numbers are never stored. */
+    /** Characters nobody can see: text direction marks that disguise a name, and tags that can hide words in it for a model. Joiners stay, as Indian scripts need them. */
+    private static final Pattern HIDDEN = Pattern.compile("[\\p{Cf}\\p{Cc}&&[^\\s\u200C\u200D]]");
+
+    /** Card and account numbers are never stored, nor characters that cannot be seen. */
     public static String mask(String s) {
-        return s.replaceAll("\\d(?:[ -]?\\d){5,}", "[number]").replaceAll("\\s+", " ").trim();
+        return HIDDEN.matcher(s).replaceAll("").replaceAll("\\d(?:[ -]?\\d){5,}", "[number]").replaceAll("\\s+", " ").trim();
     }
 
     private static final Pattern NUMBER = Pattern.compile("\\d(?:[ -]?\\d){5,}");
