@@ -377,7 +377,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     fun setSavingsStart(pence: Long) = putSavingsStart(pence, java.time.Instant.now().toString())
 
     private fun putSavingsStart(pence: Long, changed: String) {
-        require(pence in 0..100_000_000_000L) { "Enter an amount of zero or more." }
+        require(pence >= 0) { "Enter an amount of zero or more." }
+        require(pence <= 100_000_000_000L) { "That amount is too large." }
         if (changed > (savingsStartParts()?.second ?: "")) setSetting(SAVINGS_START, "$pence $changed")
     }
 
@@ -952,7 +953,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         require(name.length in 1..40) { "Give the trip a name of up to 40 letters." }
         require(t.last >= t.first) { "The last day is before the first." }
         require(t.last <= t.first.plusYears(1)) { "A trip can be up to a year long." }
-        require(t.budget in 0..100_000_000_00L && Trips.fits(t.limits)) { "Enter a budget of zero or more." }
+        require(t.budget <= 100_000_000_00L) { "That budget is too large." }
+        require(t.budget >= 0 && Trips.fits(t.limits)) { "Enter a budget of zero or more." }
         require(trips().none { it.id != t.id && it.name.equals(name, ignoreCase = true) }) { "You already have a trip called $name." }
         val id = t.id.ifEmpty { sha("trip|$name|${System.nanoTime()}") }
         putTrip(id, name, t.first.toString(), t.last.toString(), t.budget, t.limits, false, now())

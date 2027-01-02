@@ -2846,7 +2846,8 @@ public final class Store {
     }
 
     private void putSavingsStart(long pence, String changed) throws IOException {
-        if (pence < 0 || pence > LARGEST) throw new IllegalArgumentException("Enter an amount of zero or more.");
+        if (pence < 0) throw new IllegalArgumentException("Enter an amount of zero or more.");
+        if (pence > LARGEST) throw new IllegalArgumentException("That amount is too large.");
         change(() -> db.run("INSERT INTO savings_start (id, pence, changed) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET "
                 + "pence = excluded.pence, changed = excluded.changed WHERE excluded.changed > savings_start.changed", pence, changed));
     }

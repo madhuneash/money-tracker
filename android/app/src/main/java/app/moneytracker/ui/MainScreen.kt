@@ -79,6 +79,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    Messages.From(snackbar)
     val toast: (String) -> Unit = { m -> scope.launch { snackbar.say(m) } }
     // Each unlock: sync with the laptop if it can be reached; nothing is said when it cannot.
     LaunchedEffect(Unit) { autoSync()?.let { m -> toast(m); Notices.post(Icons.Rounded.Sync, "Laptop sync", m) } }
@@ -431,12 +432,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 )
             }
         },
-        snackbarHost = {
-            SnackbarHost(snackbar) { d ->
-                Snackbar(d, shape = MaterialTheme.shapes.medium, containerColor = Palette.Platinum,
-                    contentColor = Palette.OnPlatinum, actionColor = Palette.OnPlatinum)
-            }
-        },
+        snackbarHost = { if (Messages.sheets == 0) Messages.Bar(snackbar) },
         bottomBar = {
             if (!short) BoxWithConstraints {
             val words = listOf(Tab.entries.map { it.label.uppercase() }, Tab.entries.map { it.short.uppercase() })

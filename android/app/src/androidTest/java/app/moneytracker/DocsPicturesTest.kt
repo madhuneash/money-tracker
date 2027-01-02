@@ -197,7 +197,7 @@ class DocsPicturesTest {
             tab("Ask"); see("Looked at: budgets"); shot("phone-ask")
             tab("Settings")
             shot("phone-settings")
-            compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); shot("phone-cloud")
+            compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("A statement itself is never sent", substring = true)); shot("phone-cloud")
         } finally {
             scenario.close()
             reset()

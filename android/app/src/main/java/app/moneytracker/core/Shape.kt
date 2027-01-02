@@ -9,7 +9,8 @@ import java.util.Locale
 /**
  * How to read a kind of statement that [AnyStatement] cannot make out alone: where the date stands and how it is
  * written, how amounts are written, and what the bank calls its opening and closing balance. The same as the laptop's
- * Shape.java, whose samples it is tested with. A model works it out from a copy with every letter an x and every digit
+ * Shape.java, whose samples it is tested with. The app first tries what the page itself suggests. What that leaves
+ * unclear, a model works out from a copy with every letter an x and every digit
  * a 9, and only fills in a form. The shape rewrites the page into words AnyStatement knows, whose proof then decides; a
  * wrong one imports nothing. It is kept, so the next statement like it needs no model.
  */
@@ -138,13 +139,14 @@ Use an empty list where there is none. Most statements state both balances above
         }
 
         /** The shape a model sees in a page. Its line numbers become the words printed there, which the next statement will have too. */
-        private fun from(reply: Any?, page: List<Line>): Shape {
+        private fun from(reply: Any?, page: List<Line>, where: Int, written: String): Shape {
             val m = reply as? Map<*, *>
             val at = (m?.get("date_word") as? Number)?.toInt()
             val order = m?.get("date_order")?.toString()
             val amounts = m?.get("amounts")?.toString()
             require(m != null && at != null && at in 0..4 && order in ORDERS && amounts in AMOUNTS) { "The model's answer could not be read." }
-            val s = Shape(at, order!!, amounts!!, emptyList(), emptyList(), emptyList())
+            // Where the date stands and how amounts are written can be tried out here, so the model's word on them is not needed.
+            val s = Shape(where, order!!, written, emptyList(), emptyList(), emptyList())
             val rows = s.apply(page)
             return s.copy(opening = labels(m["opening_lines"], rows, true, 3), closing = labels(m["closing_lines"], rows, false, 3), skip = labels(m["not_payment_lines"], rows, true, MOST_LABELS))
         }
@@ -184,7 +186,7 @@ Use an empty list where there is none. Most statements state both balances above
         }
 
         private const val UNKNOWN = "That kind of statement is not known."
-        private val WHOLE = Regex("([-+−(]?)([£€$₹]?)(\\d{1,3}(?:[,.']\\d{2,3})+|\\d{1,8})(\\)?)(-|cr|dr)?", RegexOption.IGNORE_CASE)
+        private val WHOLE = Regex("([-+−(]?)([£€$₹]?)(\\d{1,3}(?:[,.']\\d{2,3})*[,.']\\d{3}|\\d{1,8})(\\)?)(-|cr|dr)?", RegexOption.IGNORE_CASE)
         private val PARTS = Regex("(\\d{1,4})[/.-](\\d{1,2})(?:[/.-](\\d{2,4}))?[.,]?")
         private val TOGETHER = Regex("(\\d{2})(\\d{2})(\\d{2})(\\d{2})?")
         private const val MONTHS = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
@@ -251,18 +253,82 @@ Use an empty list where there is none. Most statements state both balances above
         fun read(page: List<Line>, typed: Pair<Long, Long>?, today: LocalDate, kept: List<String>, helper: ((String) -> Any?)?): AnyStatement.Found? {
             if (!likely(page)) return null
             for (json in kept) try { return parse(json).found(page, typed, today) } catch (notThisOne: IllegalArgumentException) { } catch (notThisOne: ArithmeticException) { }
-            if (helper == null) return null
             val joined = page.map { Line(it.page, it.y, PdfWords.joined(it.words)) }
-            val s = from(helper(masked(joined)), joined)
-            // Sums say nothing about dates, so the order is not left to the model: the one that keeps the payments closest
-            // together comes first, and its own choice only settles a tie.
-            var ends: AnyStatement.NeedsBalances? = null
-            for (order in (listOf(s.order) + ORDERS).distinct().sortedBy { span(joined, s.dateWord, it) }) try {
-                return s.copy(order = order).found(page, typed, today)
-            } catch (e: AnyStatement.NeedsBalances) { if (ends == null) ends = e
-            } catch (notProved: IllegalArgumentException) { } catch (notProved: ArithmeticException) { }
-            if (ends != null && typed == null) throw ends
+            val tries = Tries(joined, typed, today)
+            tries.alone(emptyList())?.let { return it }
+            if (helper != null) try {
+                tries.helped(helper(masked(joined)))?.let { return it }
+            } catch (off: IllegalArgumentException) {
+                if (tries.ends == null) throw off // typing two balances is more use than hearing about the model
+            }
+            tries.ends?.let { if (typed == null) throw it }
             return null
+        }
+
+        private class Tries(val page: List<Line>, val typed: Pair<Long, Long>?, val today: LocalDate) {
+            var ends: AnyStatement.NeedsBalances? = null
+            /** Where most dated lines have their date. */
+            val at = IntArray(5).also { seen -> for (r in page) dated(r).let { if (it >= 0) seen[it]++ } }.let { seen -> seen.indices.maxByOrNull { seen[it] } ?: 0 }
+
+            private fun tried(s: Shape): AnyStatement.Found? = try { s.found(page, typed, today) }
+                catch (e: AnyStatement.NeedsBalances) { if (ends == null) ends = e; null }
+                catch (notProved: IllegalArgumentException) { null } catch (notProved: ArithmeticException) { null }
+
+            fun helped(reply: Any?): AnyStatement.Found? {
+                var skip = emptyList<String>()
+                // Sums say nothing about dates, so the order is not left to the model: the one that keeps the payments closest
+                // together comes first, and its own choice only settles a tie.
+                for (amounts in AMOUNTS) {
+                    val s = from(reply, page, at, amounts)
+                    if (skip.isEmpty()) skip = s.skip
+                    for (order in (listOf(s.order) + ORDERS).distinct().sortedBy { span(page, at, it) }) tried(s.copy(order = order))?.let { return it }
+                }
+                return if (skip.isEmpty()) null else alone(skip)
+            }
+
+            private fun agree(all: List<AnyStatement.Found>) = all.all { it.rows == all[0].rows && it.opening == all[0].opening && it.closing == all[0].closing }
+
+            /** Whether every payment has the plus or minus it is printed with. A card's may mean the opposite, so they settle nothing there. */
+            private fun asPrinted(f: AnyStatement.Found): Boolean {
+                val printed = parse(f.shape).apply(page).filter(::isoDated).mapNotNull { r -> r.words.firstNotNullOfOrNull { PdfWords.money(it) } }
+                return !f.card && f.rows.all { r -> printed.any { kotlin.math.abs(it.pence) == kotlin.math.abs(r.pence) && it.sign != 0 && it.sign == java.lang.Long.signum(r.pence) } }
+            }
+
+            /**
+             * What the page itself suggests: every way its dates and amounts could be written, with the figures named near the
+             * payments as its balances. Many are tried, so one is taken only when all that are proved say the same.
+             */
+            fun alone(skip: List<String>): AnyStatement.Found? {
+                for ((span, orders) in ORDERS.groupBy { span(page, at, it) }.toSortedMap()) {
+                    if (span == Long.MAX_VALUE) continue
+                    val proved = mutableListOf<AnyStatement.Found>()
+                    for (order in orders) {
+                        var plain: List<Line>? = null
+                        for (amounts in AMOUNTS) {
+                            val rows = Shape(at, order, amounts, emptyList(), emptyList(), emptyList()).apply(page)
+                            if (plain == null) plain = rows else if (rows == plain) continue
+                            val names = if (typed == null) near(rows) else emptyList()
+                            val pairs = listOf(emptyList<String>() to emptyList<String>()) + names.flatMap { o -> names.filter { it != o }.map { listOf(o) to listOf(it) } }
+                            for ((o, c) in pairs) tried(Shape(at, order, amounts, o, c, skip))?.let { proved += it }
+                        }
+                    }
+                    if (proved.isEmpty()) continue
+                    if (agree(proved)) return proved.first()
+                    // Opening and closing balance swapped add up too, with money in and out swapped: then the printed signs decide.
+                    return proved.filter(::asPrinted).takeIf { it.isNotEmpty() && agree(it) }?.first()
+                }
+                return null
+            }
+        }
+
+        private fun isoDated(r: Line) = r.words.isNotEmpty() && Regex("\\d{4}-\\d\\d-\\d\\d|\\d\\d/\\d\\d").matches(r.words.first().text)
+
+        /** The names of figures on lines without a date, those nearest the payments first. */
+        private fun near(rows: List<Line>): List<String> {
+            val table = rows.indices.filter { isoDated(rows[it]) }
+            return rows.indices.filter { i -> !isoDated(rows[i]) && rows[i].words.any { PdfWords.money(it) != null } }
+                .sortedBy { i -> table.minOfOrNull { kotlin.math.abs(it - i) } ?: 0 }
+                .flatMap { listOf(label(rows[it].words, true), label(rows[it].words, false)) }.filter { it.isNotEmpty() }.distinct().take(6)
         }
     }
 }

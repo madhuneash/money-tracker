@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import app.moneytracker.core.Categories
 import app.moneytracker.core.Entry
@@ -38,6 +39,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val PICKED = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)", Locale.UK)
+
+/** This form lies over a page that is still there: a touch between its keys must not scroll or press what is behind it. */
+private fun Modifier.keepTouches() = pointerInput(Unit) {}
 
 /** Adding a payment by hand, such as cash, with the calculator pad from the design. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -145,10 +149,10 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
             })
     }
     // While the phone's keyboard is open the form takes the room above it, and the keypad waits.
-    if (short) Row(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding().imePadding(), verticalAlignment = Alignment.CenterVertically) {
+    if (short) Row(Modifier.fillMaxSize().keepTouches().background(Palette.Deep).systemBarsPadding().imePadding(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).fillMaxHeight()) { form() }
         if (!WindowInsets.isImeVisible) keys(Modifier.weight(0.8f))
-    } else Column(Modifier.fillMaxSize().background(Palette.Deep).systemBarsPadding().imePadding()) {
+    } else Column(Modifier.fillMaxSize().keepTouches().background(Palette.Deep).systemBarsPadding().imePadding()) {
         form()
         if (!WindowInsets.isImeVisible) keys(Modifier)
     }

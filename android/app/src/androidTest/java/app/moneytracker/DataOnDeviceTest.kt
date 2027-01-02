@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.moneytracker.core.Backup
 import app.moneytracker.core.BillDraft
 import app.moneytracker.core.BillItem
+import app.moneytracker.core.Shape
 import app.moneytracker.core.Country
 import app.moneytracker.core.Csv
 import app.moneytracker.core.Foreign
@@ -183,11 +184,25 @@ class DataOnDeviceTest {
         open().add("Monzo", Csv.parse(statement), "statement")
         raw { db -> for (t in listOf("rule_changes", "trips", "trip_payments", "foreign_amounts", "payment_shops", "chats")) db.execSQL("DROP TABLE $t")
             for (c in listOf("read_by", "unsure")) db.execSQL("ALTER TABLE bills DROP COLUMN $c")
+            db.execSQL("ALTER TABLE layouts DROP COLUMN shape")
+            db.execSQL("INSERT INTO layouts (key, account, auto, changed) VALUES ('madeupbank|date', 'Made-up savings', 1, '2026-10-01T00:00:00.000Z')")
             db.execSQL("INSERT INTO bills (id, shop, date, total, tender, items, note) VALUES ('old', 'Tea Room', '', 450, 'card', '[]', 'No date')")
             db.version = 10 }
         val r = open()
         assertEquals("nothing lost", 6, r.entries().size)
         assertEquals("a bill already waiting still waits", "Tea Room 450 ", r.pendingBills().single().draft.let { "${it.shop} ${it.total} ${it.unsure}" })
+        // A bank learned before is still known, and how to read a new kind can now be kept and shared; a damaged one cannot.
+        assertEquals("Made-up savings true", r.layout("madeupbank|date")!!.let { "${it.account} ${it.auto}" })
+        assertEquals(emptyList<String>(), r.shapes())
+        val shape = Shape(1, "day_month_year", "plain", listOf("anfangssaldo"), listOf("endsaldo"), emptyList()).json()
+        r.saveLayout("otherbank|shape|1", "Other", true, shape)
+        fun layout(key: String, shape: String) = JSONObject().put("key", key).put("account", "Synced").put("auto", 1).put("changed", "2099-01-01T00:00:00.000Z").put("shape", shape)
+        val sentShapes = r.syncPayload().getJSONArray("layouts").let { l -> (0 until l.length()).map { l.getJSONObject(it).getString("shape") } }
+        assertEquals(listOf("", shape), sentShapes.sorted())
+        r.mergeFromLaptop(JSONObject().put("transactions", JSONArray()).put("layouts", JSONArray().put(layout("b|shape|2", "{\"dateWord\":99}")).put(layout("madeupbank|date", ""))))
+        assertEquals("a damaged one is dropped", listOf(shape), r.shapes())
+        r.forgetLayout("otherbank|shape|1")
+        assertEquals("forgotten with its bank", emptyList<String>(), r.shapes())
         assertEquals("changes since the last sync can be read", 0, r.syncPayload().getJSONArray("ruleChanges").length())
         val e = r.entries().first { it.description == "TESCO STORES 1234" }
         r.setCategory(e.id, "Shopping", similar = true)
@@ -244,7 +259,7 @@ class DataOnDeviceTest {
             column("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'android_metadata' ORDER BY name", 0)
                 .joinToString(" ") { it + ":" + column("PRAGMA table_info($it)", 1).size }
         }
-        assertEquals("15 bill_orders:5 bills:10 budgets:6 categories:2 chats:4 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:4 openings:3 payment_dates:3 payment_shops:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
+        assertEquals("16 bill_orders:5 bills:10 budgets:6 categories:2 chats:4 deleted:1 foreign_amounts:3 imports:6 items:6 layouts:5 openings:3 payment_dates:3 payment_shops:3 rule_changes:2 rules:2 settings:2 transactions:11 trip_payments:4 trips:8",
             "${Repository.version} $tables")
     }
 

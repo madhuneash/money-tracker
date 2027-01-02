@@ -117,6 +117,7 @@ class CloudOnDeviceTest {
             Nr   Buchung      Text                         Betrag       Saldo
             1    03.11.2026   SUPERMARKT HAUPTSTRASSE      -45,50       954,50
             2    09.11.2026   GEHALT MUSTER GMBH           +2.000,00    2.954,50
+            2    09.11.2026   PROVISIONAL                       9,99
             3    17.11.2026   MIETE                        -800,00      2.154,50
             Endsaldo                                                    2.154,50""".trimIndent()
         val paint = android.graphics.Paint().apply { typeface = android.graphics.Typeface.MONOSPACE; textSize = 10f }
@@ -130,10 +131,10 @@ class CloudOnDeviceTest {
             val importer = Importer(context)
             fun read(answer: Importer.Answer? = null) = importer.import(session, android.net.Uri.fromFile(file), null, answer = answer)
             ui { session.cloud.save(choice(bills = true, questions = true)) }
-            assertNotNull("refused while this use is off", read().error)
+            assertTrue("not read while this use is off", read().let { it.learn == null && it.added == 0 && it.error != null })
             assertTrue(sent.isEmpty())
             ui { session.cloud.save(session.cloud.choice!!.copy(layouts = true)) }
-            replies += words(Json.write(mapOf("date_word" to 1, "date_order" to "day_month_year", "amounts" to "plain", "opening_lines" to listOf(3), "closing_lines" to listOf(8), "not_payment_lines" to emptyList<Int>())))
+            replies += words(Json.write(mapOf("date_word" to 1, "date_order" to "day_month_year", "amounts" to "plain", "opening_lines" to listOf(3), "closing_lines" to listOf(9), "not_payment_lines" to listOf(7))))
             val shown = read()
             assertEquals("3 true null", "${shown.learn?.rows?.size} ${shown.learn?.remember} ${shown.error}")
             for (word in listOf("ERIKA", "12345678", "SUPERMARKT", "954,50", "usterbank")) assertFalse(word, word in sent.single())
@@ -166,7 +167,8 @@ class CloudOnDeviceTest {
             compose.onNodeWithText("claude-last").assertIsDisplayed().performClick()
             compose.onNodeWithText("Save").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("Read unclear bills")
             compose.onNodeWithContentDescription("Key added. Change the model").assertExists() // now green
-            // Another model, without the key again.
+            // Another model, without the key again. The message that the key was saved covers that button at first.
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Key saved", substring = true).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("Change model").performScrollTo().performClick(); see("Find a model"); Thread.sleep(600)
             compose.onNodeWithTag("cloud key").assertDoesNotExist()
             compose.onAllNodesWithText("claude-last").onLast().assertIsDisplayed() // opened at the one in use, and dragged back from there

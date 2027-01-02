@@ -144,7 +144,8 @@ public final class Trips {
         LocalDate from = LocalDate.parse(first), to = LocalDate.parse(last);
         if (to.isBefore(from)) throw new IllegalArgumentException("The last day is before the first.");
         if (from.plusYears(1).isBefore(to)) throw new IllegalArgumentException("A trip can be up to a year long.");
-        if (budget < 0 || budget > LARGEST) throw new IllegalArgumentException("A budget cannot be negative.");
+        if (budget < 0) throw new IllegalArgumentException("A budget cannot be negative.");
+        if (budget > LARGEST) throw new IllegalArgumentException("That budget is too large.");
         if (!limits.isEmpty() && !limits.contains(":")) throw new IllegalArgumentException("Enter an amount for each limit.");
         for (var t : live())
             if (!t.get("id").equals(id) && ((String) t.get("name")).equalsIgnoreCase(clean)) throw new IllegalArgumentException("You already have a trip called " + clean + ".");

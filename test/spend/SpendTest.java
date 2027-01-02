@@ -131,6 +131,7 @@ public final class SpendTest {
         eq(true, String.valueOf(s.tripAnswer("Rome", "").get("note")).startsWith("No trip has that name"), "an unknown one too");
         eq(2, ((List<?>) s.tripAnswer("", "").get("trips")).size(), "all of them");
 
+        eq("That budget is too large.", refusal(() -> s.saveTrip("", "Moon 2026", "2026-07-01", "2026-07-02", Long.MAX_VALUE, "")), "a budget too large says so");
         eq("You already have a trip called tyrol 2026.", refusal(() -> s.saveTrip("", "tyrol 2026", "2026-07-01", "2026-07-02", 0, "")), "one name, one trip");
         eq("The last day is before the first.", refusal(() -> s.saveTrip("", "X", "2026-07-02", "2026-07-01", 0, "")), "dates in order");
         eq("Unknown trip.", refusal(() -> { s.setTripPayments(List.of(flight), "abc", ""); return 0; }), "an unknown trip");

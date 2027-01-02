@@ -42,11 +42,19 @@ private val DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
 private val SHORT = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
 private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.UK)
 
+/** A figure on its way from one amount to another. Only the share of the way is a Float: one cannot hold every penny above 167,772.16. */
+internal fun moneyBetween(from: Long, to: Long, part: Float): Long = if (part >= 1f) to else from + ((to - from) * part.toDouble()).toLong()
+
 /** Counts up or down to a new figure, so changes are easy to follow. */
 @Composable
 fun AnimatedMoney(pence: Long, color: Color, size: Float = 16f, sign: Boolean = false, modifier: Modifier = Modifier) {
-    val shown by animateFloatAsState(pence.toFloat(), tween(550, easing = FastOutSlowInEasing), label = "money")
-    Text(Money.format(shown.toLong(), sign), color = color, fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Bold,
+    var shown by remember { mutableLongStateOf(pence) }
+    LaunchedEffect(pence) {
+        val from = shown
+        if (from != pence) animate(0f, 1f, animationSpec = tween(550, easing = FastOutSlowInEasing)) { part, _ -> shown = moneyBetween(from, pence, part) }
+        shown = pence
+    }
+    Text(Money.format(shown, sign), color = color, fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Bold,
         maxLines = 1, softWrap = false, modifier = modifier)
 }
 
@@ -299,6 +307,7 @@ private fun SheetBody(onDismiss: () -> Unit, content: @Composable () -> Unit) {
                 }
             }
         }
+        Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().clickable(nobody, null, onClick = onDismiss).imePadding(), contentAlignment = Alignment.BottomCenter) {
             androidx.compose.material3.Surface(color = Palette.Surface,
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -318,6 +327,9 @@ private fun SheetBody(onDismiss: () -> Unit, content: @Composable () -> Unit) {
                     content()
                 }
             }
+        }
+        // At the top, clear of the sheet's own buttons. Beside what closes the sheet, not in it: all in there is read out as one.
+        Messages.InSheet(Modifier.align(Alignment.TopCenter).statusBarsPadding())
         }
     }
 }

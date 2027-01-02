@@ -1,7 +1,7 @@
-== Musterbank Beispielstadt
-{"date_word":1,"date_order":"day_month_year","amounts":"plain","opening_lines":[3],"closing_lines":[8],"not_payment_lines":[]}
+== Musterbank Beispielstadt alone
+null
 musterbank|shape|b40beaec | 2026-11-03 SUPERMARKT HAUPTSTRASSE -4550; 2026-11-09 GEHALT MUSTER GMBH 200000; 2026-11-17 MIETE -80000 | 100000 to 215450
-e31bc415
+-
 Musterbank Beispielstadt                       www.musterbank.com
 Kontoinhaber ERIKA BEISPIEL                    Konto 12345678
 Anfangssaldo                                                1.000,00
@@ -10,10 +10,10 @@ Nr   Buchung      Text                         Betrag       Saldo
 2    09.11.2026   GEHALT MUSTER GMBH           +2.000,00    2.954,50
 3    17.11.2026   MIETE                        -800,00      2.154,50
 Endsaldo                                                    2.154,50
-== Pretend Valley Bank
-{"date_word":0,"date_order":"month_day_year","amounts":"plain","opening_lines":[2],"closing_lines":[3],"not_payment_lines":[]}
+== Pretend Valley Bank alone
+null
 pretendvalley|shape|436d5e25 | 2026-11-03 CORNER STORE -1875; 2026-11-16 BOOKS -7500; 2026-11-30 FROM A FRIEND 2500 | 50000 to 43125
-e8690156
+-
 Pretend Valley Bank                          www.pretendvalley.com
 Funds held at start           500.00
 Funds held at finish          431.25
@@ -21,10 +21,10 @@ Posted on    What                        Sum
 11/03/2026   CORNER STORE                -18.75
 11/16/2026   BOOKS                       -75.00
 11/30/2026   FROM A FRIEND               +25.00
-== Invented Savings House
-{"date_word":0,"date_order":"year_month_day","amounts":"whole","opening_lines":[2],"closing_lines":[7],"not_payment_lines":[]}
+== Invented Savings House alone
+null
 inventedsavings|shape|4300f7ce | 2026-11-03 GROCER 24 -150000; 2026-11-09 WAGES 3000000; 2026-11-20 SHOES -250000 | 5000000 to 7600000
-d977d0eb
+-
 Invented Savings House                       www.inventedsavings.com
 Funds held at start           50,000
 Day          What                        Sum         Left
@@ -32,14 +32,63 @@ Day          What                        Sum         Left
 20261109     WAGES                       +30,000     78,500
 20261120     SHOES                       -2,500      76,000
 Funds held at finish          76,000
-== Banque Inventee
-{"date_word":0,"date_order":"year_month_day","amounts":"spaces","opening_lines":[2],"closing_lines":[7],"not_payment_lines":[]}
+== Banque Inventee alone
+null
 banqueinventee|shape|69d20668 | 2026-11-03 BOULANGERIE -1240; 2026-11-12 VIREMENT 150000; 2026-11-25 LOYER -95000 | 200000 to 253760
-75855e9d
+-
 Banque Inventee                              www.banqueinventee.com
 Ancien solde                                                 2 000,00
 Jour         Libelle                     Montant     Solde
 2026/11/03   BOULANGERIE                 -12,40      1 987,60
 2026/11/12   VIREMENT                    +1 500,00   3 487,60
+2026/11/25   LOYER                       -950,00     2 537,60
+Nouveau solde                                                2 537,60
+== Musterbank Beispielstadt
+{"date_word":1,"date_order":"day_month_year","amounts":"plain","opening_lines":[3],"closing_lines":[9],"not_payment_lines":[7]}
+musterbank|shape|f4e30d54 | 2026-11-03 SUPERMARKT HAUPTSTRASSE -4550; 2026-11-09 GEHALT MUSTER GMBH 200000; 2026-11-17 MIETE -80000 | 100000 to 215450
+cb0b39a2
+Musterbank Beispielstadt                       www.musterbank.com
+Kontoinhaber ERIKA BEISPIEL                    Konto 12345678
+Anfangssaldo                                                1.000,00
+Nr   Buchung      Text                         Betrag       Saldo
+1    03.11.2026   SUPERMARKT HAUPTSTRASSE      -45,50       954,50
+2    09.11.2026   GEHALT MUSTER GMBH           +2.000,00    2.954,50
+2    09.11.2026   PROVISIONAL                       9,99
+3    17.11.2026   MIETE                        -800,00      2.154,50
+Endsaldo                                                    2.154,50
+== Pretend Valley Bank
+{"date_word":0,"date_order":"month_day_year","amounts":"plain","opening_lines":[2],"closing_lines":[3],"not_payment_lines":[7]}
+pretendvalley|shape|32b98c7b | 2026-11-03 CORNER STORE -1875; 2026-11-16 BOOKS -7500; 2026-11-30 FROM A FRIEND 2500 | 50000 to 43125
+30895d79
+Pretend Valley Bank                          www.pretendvalley.com
+Funds held at start           500.00
+Funds held at finish          431.25
+Posted on    What                        Sum
+11/03/2026   CORNER STORE                -18.75
+11/16/2026   BOOKS                       -75.00
+11/16/2026   PROVISIONAL                   9.99
+11/30/2026   FROM A FRIEND               +25.00
+== Invented Savings House
+{"date_word":0,"date_order":"year_month_day","amounts":"whole","opening_lines":[2],"closing_lines":[8],"not_payment_lines":[6]}
+inventedsavings|shape|9627f32 | 2026-11-03 GROCER 24 -150000; 2026-11-09 WAGES 3000000; 2026-11-20 SHOES -250000 | 5000000 to 7600000
+92317870
+Invented Savings House                       www.inventedsavings.com
+Funds held at start           50,000
+Day          What                        Sum         Left
+20261103     GROCER 24                   -1,500      48,500
+20261109     WAGES                       +30,000     78,500
+20261109     PROVISIONAL                     999
+20261120     SHOES                       -2,500      76,000
+Funds held at finish          76,000
+== Banque Inventee
+{"date_word":0,"date_order":"year_month_day","amounts":"spaces","opening_lines":[2],"closing_lines":[8],"not_payment_lines":[6]}
+banqueinventee|shape|7dda2c58 | 2026-11-03 BOULANGERIE -1240; 2026-11-12 VIREMENT 150000; 2026-11-25 LOYER -95000 | 200000 to 253760
+27d50c66
+Banque Inventee                              www.banqueinventee.com
+Ancien solde                                                 2 000,00
+Jour         Libelle                     Montant     Solde
+2026/11/03   BOULANGERIE                 -12,40      1 987,60
+2026/11/12   VIREMENT                    +1 500,00   3 487,60
+2026/11/12   PROVISIONAL                      9,99
 2026/11/25   LOYER                       -950,00     2 537,60
 Nouveau solde                                                2 537,60

@@ -13,14 +13,17 @@ class ShapeTest {
     private val samples = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "test/fixtures/new-statements.txt") }.first { it.exists() }
         .readText().split(Regex("(?m)^== ")).filter { it.isNotBlank() }.map { it.split(Regex("\\r?\\n"), 5) }.map { Sample(it[0], Json.parse(it[1]), it[2], it[3], PdfWords.laidOut(it[4])) }
 
+    private val hard = samples.filter { it.form != null }
+
     private fun answer(f: AnyStatement.Found) = "${f.key} | " + f.rows.joinToString("; ") { "${it.date} ${it.description} ${it.pence}" } + " | ${f.opening} to ${f.closing}"
     private fun open(s: Sample, kept: List<String> = emptyList(), helper: ((String) -> Any?)?) = Opened.open(s.page.joinToString("\n") { it.text }, { "" }, { s.page }, null, today, kept, helper).found!!
     private fun fails(use: () -> Unit) = try { use(); false } catch (e: IllegalArgumentException) { true }
 
     @Test fun workedOutAsOnTheLaptop() {
-        assertEquals(4, samples.size)
+        assertEquals(8, samples.size)
         val kept = mutableListOf<String>()
         for (s in samples) {
+            if (s.form == null) { assertEquals(s.name, s.expected, answer(open(s) { throw AssertionError("asked about ${s.name}") })); continue }
             assertTrue(s.name, fails { open(s, helper = null) })
             val f = open(s) { page ->
                 assertEquals("shown the same as on the laptop", s.seen, Integer.toHexString(page.hashCode()))
@@ -32,13 +35,15 @@ class ShapeTest {
             assertTrue(f.known)
             kept += f.shape
         }
-        for (s in samples) assertEquals(s.expected, answer(open(s, kept) { throw AssertionError("asked again") }))
+        for (s in hard) assertEquals(s.expected, answer(open(s, kept) { throw AssertionError("asked again") }))
     }
 
     @Test fun aWrongAnswerImportsNothing() {
-        val s = samples.first()
-        for (bad in listOf(null, "text", emptyMap<String, Any>(), mapOf("date_word" to 99L), (s.form as Map<*, *>) + ("date_order" to "x"), s.form + ("opening_lines" to listOf(1L)) + ("date_word" to 2L)))
+        val s = hard.first()
+        for (bad in listOf(null, "text", emptyMap<String, Any>(), mapOf("date_word" to 99L), (s.form as Map<*, *>) + ("date_order" to "x"), s.form + ("not_payment_lines" to listOf(1L)), s.form + ("not_payment_lines" to listOf(5L))))
             assertTrue("$bad", fails { open(s) { bad } })
+        // Wrong about what the page itself shows, but right about the line that is no payment: put right, not taken over.
+        assertEquals(s.expected, answer(open(s) { s.form + ("opening_lines" to listOf(1L)) + ("date_word" to 2L) }).let { it.replace(Regex("shape\\|[0-9a-f]+"), "shape|" + Regex("shape\\|([0-9a-f]+)").find(s.expected)!!.groupValues[1]) })
         val changed = Sample(s.name, s.form, "", "", s.page.map { r -> r.copy(words = r.words.map { it.copy(text = it.text.replace("2.954,50", "2.954,51")) }) })
         assertTrue(fails { open(changed) { s.form } })
         assertTrue(fails { Shape.parse("{\"dateWord\":0,\"order\":\"day_month_year\",\"amounts\":\"plain\",\"opening\":[\"<b>1\"],\"closing\":[],\"skip\":[]}") })
@@ -49,7 +54,7 @@ class ShapeTest {
 
     /** Each service is sent the outline as it is asked to fill in a form, and nothing else. */
     @Test fun eachServiceSeesOnlyTheOutline() {
-        val s = samples.first()
+        val s = hard.first()
         for (p in Provider.entries) {
             val sent = mutableListOf<String>()
             val said = Json.write(s.form)

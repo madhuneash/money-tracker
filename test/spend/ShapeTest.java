@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.IntStream;
 
 /**
  * Statements the app cannot make out alone, worked out by a pretend model on this computer: what it is shown, that only
@@ -59,16 +60,31 @@ public class ShapeTest {
             Nouveau solde                                                2 537,60
             """;
 
-    static Map<String, Object> form(int word, String order, String amounts, List<Long> opening, List<Long> closing) {
-        return Store.map("date_word", (long) word, "date_order", order, "amounts", amounts, "opening_lines", opening, "closing_lines", closing, "not_payment_lines", List.of());
+    static Map<String, Object> form(int word, String order, String amounts, List<Long> opening, List<Long> closing, Long... skip) {
+        return Store.map("date_word", (long) word, "date_order", order, "amounts", amounts, "opening_lines", opening, "closing_lines", closing, "not_payment_lines", List.of(skip));
     }
 
+    /** The same with a dated line among the payments that is none, which no sum explains: only a model can say so. */
+    static String hard(String text) {
+        List<String> lines = new ArrayList<>(text.lines().toList());
+        int second = IntStream.range(0, lines.size()).filter(i -> lines.get(i).matches("(\\d +)?(\\d{8}|\\d+[./]\\d+[./]\\d+) .*")).skip(1).findFirst().orElseThrow();
+        String line = lines.get(second), date = line.replaceAll("^((?:\\d +)?\\S+ +).*", "$1");
+        // Under the payments' own column, where it looks like one more of them.
+        var amount = java.util.regex.Pattern.compile(" [-+][\\d., ]*\\d").matcher(line);
+        if (!amount.find()) throw new IllegalArgumentException(line);
+        String figure = text.equals(WHOLE) ? "999" : text.equals(MONTH_FIRST) ? "9.99" : "9,99";
+        int end = text.equals(SPACES) ? line.indexOf(",00") + 3 : line.indexOf(' ', amount.start() + 1) < 0 ? line.length() : line.indexOf(' ', amount.start() + 1);
+        lines.add(second + 1, date + "PROVISIONAL" + " ".repeat(end - date.length() - 11 - figure.length()) + figure);
+        return String.join("\n", lines) + "\n";
+    }
+
+    static final List<String> EASY = List.of(NUMBERED, MONTH_FIRST, WHOLE, SPACES);
     static final Map<String, Map<String, Object>> FORMS = new LinkedHashMap<>();
     static {
-        FORMS.put(NUMBERED, form(1, "day_month_year", "plain", List.of(3L), List.of(8L)));
-        FORMS.put(MONTH_FIRST, form(0, "month_day_year", "plain", List.of(2L), List.of(3L)));
-        FORMS.put(WHOLE, form(0, "year_month_day", "whole", List.of(2L), List.of(7L)));
-        FORMS.put(SPACES, form(0, "year_month_day", "spaces", List.of(2L), List.of(7L)));
+        FORMS.put(hard(NUMBERED), form(1, "day_month_year", "plain", List.of(3L), List.of(9L), 7L));
+        FORMS.put(hard(MONTH_FIRST), form(0, "month_day_year", "plain", List.of(2L), List.of(3L), 7L));
+        FORMS.put(hard(WHOLE), form(0, "year_month_day", "whole", List.of(2L), List.of(8L), 6L));
+        FORMS.put(hard(SPACES), form(0, "year_month_day", "spaces", List.of(2L), List.of(8L), 6L));
     }
 
     public static void main(String[] args) throws Exception {
@@ -92,13 +108,18 @@ public class ShapeTest {
     static void model() throws Exception {
         Models models = new Models(TestKit.tempDir("shape"));
         int read = 0;
+        // TestKit keeps every test away from real models; this one is asked for by hand, and the cloud stays out of reach.
+        Models.sendTo(Map.of(Models.Provider.LOCAL, java.net.URI.create("http://127.0.0.1:8000/v1/"), Models.Provider.ANTHROPIC, java.net.URI.create("http://127.0.0.1:9/v1/"),
+                Models.Provider.OPENAI, java.net.URI.create("http://127.0.0.1:9/v1/"), Models.Provider.GEMINI, java.net.URI.create("http://127.0.0.1:9/v1/")));
         for (var e : FORMS.entrySet()) {
             long t0 = System.nanoTime();
             Object[] said = {null};
             String answer = why(e.getKey(), List.of(), (a, b, c) -> said[0] = models.layout(a, b, c));
-            if (answer.startsWith("read")) read++;
-            System.out.println((answer.startsWith("read") ? "ok     " : "FAILED ") + (System.nanoTime() - t0) / 1_000_000 + " ms  " + e.getKey().lines().findFirst().orElse("").split(" {2,}")[0]
-                    + "\n       " + said[0] + (answer.startsWith("read") ? "" : "\n       " + answer));
+            // Every date, name and amount must be right, not only the sums.
+            boolean right = answer.equals(why(e.getKey(), List.of(), (a, b, c) -> e.getValue()));
+            if (right) read++;
+            System.out.println((right ? "ok     " : "FAILED ") + (System.nanoTime() - t0) / 1_000_000 + " ms  " + e.getKey().lines().findFirst().orElse("").split(" {2,}")[0]
+                    + "\n       " + said[0] + (right ? "" : "\n       " + answer));
         }
         System.out.println(read + " of " + FORMS.size() + " kinds of statement worked out");
     }
@@ -121,13 +142,24 @@ public class ShapeTest {
     }
 
     static void reading(TestKit t) throws Exception {
-        Map<String, String> expected = Map.of(
+        Map<String, String> easy = Map.of(
                 NUMBERED, "2026-11-03 SUPERMARKT HAUPTSTRASSE -4550; 2026-11-09 GEHALT MUSTER GMBH 200000; 2026-11-17 MIETE -80000 | 100000 to 215450",
                 MONTH_FIRST, "2026-11-03 CORNER STORE -1875; 2026-11-16 BOOKS -7500; 2026-11-30 FROM A FRIEND 2500 | 50000 to 43125",
                 WHOLE, "2026-11-03 GROCER 24 -150000; 2026-11-09 WAGES 3000000; 2026-11-20 SHOES -250000 | 5000000 to 7600000",
                 SPACES, "2026-11-03 BOULANGERIE -1240; 2026-11-12 VIREMENT 150000; 2026-11-25 LOYER -95000 | 200000 to 253760");
+        Map<String, String> expected = new HashMap<>();
+        easy.forEach((text, rows) -> expected.put(hard(text), rows));
         List<String> kept = new ArrayList<>();
         StringBuilder fixture = new StringBuilder();
+        // What the page itself gives away needs no model.
+        for (String text : EASY) {
+            long t0 = System.nanoTime();
+            var f = open(text, List.of(), (a, b, c) -> { throw new AssertionError("asked about " + text); });
+            t.eq(easy.get(text), rows(f), "read by the app alone");
+            t.yes(f.known(), "and remembered for its bank");
+            t.yes((System.nanoTime() - t0) / 1_000_000 < 3000, "in good time");
+            fixture.append("== ").append(text.lines().findFirst().orElse("").split(" {2,}")[0]).append(" alone\nnull\n").append(f.key()).append(" | ").append(rows(f)).append("\n-\n").append(text);
+        }
         for (var e : FORMS.entrySet()) {
             String name = e.getKey().lines().findFirst().orElse("").split(" {2,}")[0];
             t.yes(!why(e.getKey(), List.of(), null).startsWith("read"), name + ": not read by the app alone");
@@ -156,9 +188,9 @@ public class ShapeTest {
             t.eq(open(text, List.of(), (a, b, c) -> FORMS.get(text)).key(), again.key(), "and known as the same kind");
         }
         // A model that has the order of day and month wrong is put right by the dates themselves.
-        t.eq(expected.get(MONTH_FIRST), rows(open(MONTH_FIRST, List.of(), (a, b, c) -> form(0, "day_month_year", "plain", List.of(2L), List.of(3L)))), "month first after all");
+        t.eq(easy.get(MONTH_FIRST), rows(open(MONTH_FIRST, List.of(), (a, b, c) -> form(0, "day_month_year", "plain", List.of(2L), List.of(3L)))), "month first after all");
         String early = MONTH_FIRST.replace("11/16", "11/08").replace("11/30", "11/12"); // every day could be a month
-        t.eq(expected.get(MONTH_FIRST).replace("11-16", "11-08").replace("11-30", "11-12"),
+        t.eq(easy.get(MONTH_FIRST).replace("11-16", "11-08").replace("11-30", "11-12"),
                 rows(open(early, List.of(), (a, b, c) -> form(0, "day_month_year", "plain", List.of(2L), List.of(3L)))), "even when no day gives it away");
     }
 
@@ -166,15 +198,24 @@ public class ShapeTest {
         List<String> asked = new ArrayList<>();
         Shape.Helper counting = (a, b, c) -> { asked.add(b); return form(0, "day_month_year", "plain", List.of(), List.of()); };
         t.yes(!why("Dear reader\nThis is a letter of 12.50 about nothing\nGoodbye", List.of(), counting).startsWith("read"), "a letter is refused");
+        t.yes(!why(NUMBERED.replace("2.954,50", "2.954,51"), List.of(), null).startsWith("read"), "nor does the app alone take figures that do not follow on");
+        t.yes(!why(MONTH_FIRST.replace("431.25", "431.26"), List.of(), null).startsWith("read"), "or a wrong closing balance");
         t.eq(0, asked.size(), "and no model is asked about it");
-        t.yes(!why(NUMBERED.replace("2.954,50", "2.954,51"), List.of(), (a, b, c) -> FORMS.get(NUMBERED)).startsWith("read"), "figures that do not follow on import nothing");
-        t.yes(!why(MONTH_FIRST.replace("431.25", "431.26"), List.of(), (a, b, c) -> FORMS.get(MONTH_FIRST)).startsWith("read"), "nor a wrong closing balance");
+        t.yes(!why(hard(NUMBERED).replace("2.954,50", "2.954,51"), List.of(), (a, b, c) -> FORMS.get(hard(NUMBERED))).startsWith("read"), "figures that do not follow on import nothing");
+        t.yes(!why(hard(MONTH_FIRST).replace("431.25", "431.26"), List.of(), (a, b, c) -> FORMS.get(hard(MONTH_FIRST))).startsWith("read"), "nor a wrong closing balance");
         for (Object bad : Arrays.asList(null, "text", Map.of(), List.of(), form(99, "day_month_year", "plain", List.of(), List.of()), form(0, "'; DROP TABLE", "plain", List.of(), List.of()),
                 form(0, "day_month_year", "plain", List.of(-5L, 9999L), List.of(0L)), form(2, "year_month_day", "whole", List.of(1L, 2L), List.of(1L, 2L))))
-            t.yes(!why(NUMBERED, List.of(), (a, b, c) -> bad).startsWith("read"), "a useless answer imports nothing: " + bad);
-        t.yes(why(NUMBERED, List.of(), (a, b, c) -> { throw new IllegalArgumentException("The local model did not answer. Check it is running."); }).endsWith("Check it is running."), "says when the model is off");
+            t.yes(!why(hard(NUMBERED), List.of(), (a, b, c) -> bad).startsWith("read"), "a useless answer imports nothing: " + bad);
+        Shape.Helper off = (a, b, c) -> { throw new IllegalArgumentException("The local model did not answer. Check it is running."); };
+        t.yes(why(hard(NUMBERED), List.of(), off).contains("Type them as printed"), "with the model off, the balances can be typed");
+        try {
+            Statements.open(LayoutTest.pdf(hard(NUMBERED), null), "", new long[] {100000, 215450}, List.of(), off);
+            t.eq("refused", "read", "typed balances do not make a wrong line right");
+        } catch (IllegalArgumentException e) {
+            t.yes(e.getMessage().endsWith("Check it is running."), "and then says the model is off: " + e.getMessage());
+        }
         for (String bad : List.of("{}", "nonsense", "{\"dateWord\":0,\"order\":\"day_month_year\",\"amounts\":\"plain\",\"opening\":[\"<b>1</b>\"],\"closing\":[],\"skip\":[]}"))
-            t.yes(!why(NUMBERED, List.of(bad), null).startsWith("read"), "a damaged kept shape is passed over: " + bad);
+            t.yes(!why(hard(NUMBERED), List.of(bad), null).startsWith("read"), "a damaged kept shape is passed over: " + bad);
     }
 
     /** Through the app, with a pretend model on this computer and a cloud model, which must hear nothing until it is allowed, and then only the outline. */
@@ -186,7 +227,7 @@ public class ShapeTest {
             boolean here = x.getRequestURI().getPath().startsWith("/local");
             if (!body.isEmpty()) (here ? local : cloud).add(body);
             byte[] out = Json.write(body.isEmpty() ? Map.of("data", List.of(Map.of("id", "big-one")))
-                    : Map.of("choices", List.of(Map.of("message", Map.of("content", Json.write(FORMS.get(NUMBERED))))), "content", List.of(Map.of("type", "text", "text", Json.write(FORMS.get(NUMBERED)))))).getBytes(StandardCharsets.UTF_8);
+                    : Map.of("choices", List.of(Map.of("message", Map.of("content", Json.write(FORMS.get(hard(NUMBERED)))))), "content", List.of(Map.of("type", "text", "text", Json.write(FORMS.get(hard(NUMBERED))))))).getBytes(StandardCharsets.UTF_8);
             x.sendResponseHeaders(200, out.length);
             x.getResponseBody().write(out);
             x.close();
@@ -205,11 +246,11 @@ public class ShapeTest {
             App.models.choose(Map.of("provider", "openai", "model", "big-one", "bills", true, "questions", true));
             cloud.clear();
             int port = server.getAddress().getPort();
-            Map<String, Object> first = send(port, NUMBERED, Map.of());
+            Map<String, Object> first = send(port, hard(NUMBERED), Map.of());
             t.eq(true, first.get("learn"), "shown before it is imported " + first);
             t.eq(3L, first.get("read"), "three payments found");
             t.eq(0, TestKit.list(store.payments().get("transactions")).size(), "nothing imported yet");
-            Map<String, Object> done = send(port, NUMBERED, Map.of("account", "Musterbank", "country", "uk", "auto", true, "shape", first.get("shape")));
+            Map<String, Object> done = send(port, hard(NUMBERED), Map.of("account", "Musterbank", "country", "uk", "auto", true, "shape", first.get("shape")));
             t.eq(3L, done.get("added"), "imported once agreed " + done);
             t.eq(1, local.size(), "the model was asked once");
             t.eq(1, store.shapes().size(), "and its answer kept");
@@ -232,11 +273,11 @@ public class ShapeTest {
                 App.models.saveKey(provider, "made-up-key-0123456789");
                 App.models.choose(Map.of("provider", provider, "model", "big-one", "bills", false, "questions", false, "layouts", true));
                 cloud.clear();
-                t.eq(3L, send(port, NUMBERED.replace("www.musterbank.com", "www." + provider + "bank.com").replace("-800,00", "-800,01").replace("2.154,50", "2.154,49"), Map.of()).get("read"), provider + ": works it out when allowed");
+                t.eq(3L, send(port, hard(NUMBERED).replace("www.musterbank.com", "www." + provider + "bank.com").replace("-800,00", "-800,01").replace("2.154,50", "2.154,49"), Map.of()).get("read"), provider + ": works it out when allowed");
                 // An outline is the same whatever the figures were, so the first kind is known already and nobody is asked.
                 t.eq(0, cloud.size(), provider + ": not asked about a kind already known");
                 store.forgetLayout((String) store.layouts().getFirst().get("key"));
-                t.eq(3L, send(port, NUMBERED, Map.of()).get("read"), provider + ": asked about one that is not");
+                t.eq(3L, send(port, hard(NUMBERED), Map.of()).get("read"), provider + ": asked about one that is not");
                 t.eq(1, cloud.size(), provider + ": once");
                 String sent = cloud.getFirst();
                 t.yes(!sent.contains("ERIKA") && !sent.contains("12345678") && !sent.contains("954,50") && !sent.contains("SUPERMARKT") && !sent.contains("usterbank")

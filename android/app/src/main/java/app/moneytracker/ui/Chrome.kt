@@ -158,6 +158,7 @@ fun CategorySwapSheet(e: Entry, categories: List<String>, onDismiss: () -> Unit,
 @Composable
 fun SettingsPage(session: Session, laptop: @Composable () -> Unit, toast: (String) -> Unit, onBack: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
+    Messages.From(snackbar)
     val scope = rememberCoroutineScope()
     Scaffold(
         containerColor = Palette.Background,
@@ -166,7 +167,7 @@ fun SettingsPage(session: Session, laptop: @Composable () -> Unit, toast: (Strin
                 navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.Background))
         },
-        snackbarHost = { SnackbarHost(snackbar) { Snackbar(it, containerColor = Palette.Platinum, contentColor = Palette.OnPlatinum) } },
+        snackbarHost = { if (Messages.sheets == 0) Messages.Bar(snackbar) },
     ) { pad ->
         Box(Modifier.padding(pad).consumeWindowInsets(pad)) {
             SettingsScreen(session, laptop) { m -> scope.launch { snackbar.say(m) } }
@@ -209,3 +210,33 @@ fun ImportQueue(queue: List<Staged>) {
     }
 }
 
+/**
+ * Where short messages are shown. A sheet is a window of its own over the page, so while one is open it shows them:
+ * on the page behind, "You already have a trip called Goa" was hidden and Save seemed to do nothing.
+ */
+object Messages {
+    var host by mutableStateOf<SnackbarHostState?>(null)
+        private set
+    var sheets by mutableIntStateOf(0)
+        private set
+
+    /** The page whose messages these are, until it goes. */
+    @Composable
+    fun From(page: SnackbarHostState) = DisposableEffect(page) {
+        val before = host
+        host = page
+        onDispose { if (host === page) host = before }
+    }
+
+    /** In an open sheet. */
+    @Composable
+    fun InSheet(modifier: Modifier) {
+        DisposableEffect(Unit) { sheets++; onDispose { sheets-- } }
+        host?.let { Bar(it, modifier) }
+    }
+
+    @Composable
+    fun Bar(from: SnackbarHostState, modifier: Modifier = Modifier) = SnackbarHost(from, modifier) { d ->
+        Snackbar(d, shape = MaterialTheme.shapes.medium, containerColor = Palette.Platinum, contentColor = Palette.OnPlatinum, actionColor = Palette.OnPlatinum)
+    }
+}
