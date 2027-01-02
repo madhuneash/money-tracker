@@ -77,6 +77,8 @@ public final class Store {
         // When it last changed, so the newer of the phone's and laptop's copies wins. One forgotten stays without an account.
         if (db.rows("PRAGMA table_info(layouts)").stream().noneMatch(c -> "changed".equals(c.get("name"))))
             db.run("ALTER TABLE layouts ADD COLUMN changed TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'");
+        if (db.rows("PRAGMA table_info(layouts)").stream().noneMatch(c -> "shape".equals(c.get("name"))))
+            db.run("ALTER TABLE layouts ADD COLUMN shape TEXT NOT NULL DEFAULT ''");
         // Savings from before the first statement: optional, so usually empty. One taken away stays as 0, so a sync
         // does not bring it back; the newer of the phone's and laptop's changes wins.
         db.run("CREATE TABLE IF NOT EXISTS savings_start (id INTEGER PRIMARY KEY CHECK (id = 1), pence INTEGER NOT NULL, changed TEXT NOT NULL)");
@@ -295,9 +297,19 @@ public final class Store {
                 key, account, auto ? 1 : 0, LocalDate.now().toString(), changed));
     }
 
+    /** How to read a kind the app could not make out alone. Shared with the phone, like the rest of what was learned. */
+    public synchronized void saveShape(String key, String shape) throws IOException {
+        if (!shape.isEmpty()) change(() -> db.run("UPDATE layouts SET shape = ? WHERE key = ?", shape, key));
+    }
+
+    /** The shapes worked out so far and not forgotten, newest first. */
+    public synchronized List<String> shapes() {
+        return db.rows("SELECT DISTINCT shape FROM layouts WHERE shape <> '' AND account <> '' ORDER BY changed DESC LIMIT 100").stream().map(r -> (String) r.get("shape")).toList();
+    }
+
     /** Every kind of statement learned, forgotten ones too, for the phone. */
     public synchronized List<Map<String, Object>> layoutsForPhone() {
-        return db.rows("SELECT key, account, auto, changed FROM layouts");
+        return db.rows("SELECT key, account, auto, changed, shape FROM layouts");
     }
 
     /** Takes the phone's; the newer change to each wins. */
@@ -307,7 +319,14 @@ public final class Store {
             if (o instanceof Map<?, ?> m && m.get("key") instanceof String key && !key.isEmpty() && key.length() <= 400
                     && m.get("account") instanceof String a && a.length() <= 40 && m.get("changed") instanceof String changed
                     && changed.matches("20\\d\\d-[0-9T:.Z-]{6,30}"))
+            {
                 putLayout(key, mask(a), m.get("auto") instanceof Number n && n.intValue() == 1, changed);
+                try {
+                    if (m.get("shape") instanceof String shape && !shape.isEmpty()) saveShape(key, spend.statements.Shape.parse(shape).json());
+                } catch (IllegalArgumentException damaged) {
+                    // the kind is still known by its account
+                }
+            }
     }
 
     public synchronized void forgetLayout(String key) throws IOException {

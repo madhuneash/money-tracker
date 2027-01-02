@@ -50,7 +50,7 @@ fun AskScreen(cloud: Cloud, bottom: Dp, onLeave: () -> Unit, onSetUp: () -> Unit
     if (choice == null || !choice.questions || choice.model.isBlank()) {
         // On a small screen the button is below the fold, so the page scrolls to it.
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Empty(Icons.Rounded.Android, "Ask about your money", "Use your own key for Claude, OpenAI or Gemini. It is off until you turn it on, and never sees statements.",
+            Empty(Icons.Rounded.Android, "Ask about your money", "Use your own key for Claude, OpenAI or Gemini. It is off until you turn it on, and never sees your statements.",
                 "Set it up", onSetUp)
         }
         return

@@ -488,7 +488,7 @@ public class WebTest {
         t.eq(true, page.eval("$('settings').open"), "the gear opens settings");
         t.eq("local,true", page.eval("(async () => { await showModels(); return $('modelProvider').value + ',' + $('cloudBox').hidden; })()"), "the model on this laptop unless you choose otherwise");
         t.eq("false,,password", page.eval("(async () => { $('modelProvider').value = 'openai'; await showProvider(); $('modelKeySave').click(); return $('cloudBox').hidden + ',' + $('modelKey').value + ',' + $('modelKey').type; })()"), "a cloud model shows its warning and key box");
-        t.eq("false,false", page.eval("$('modelBills').checked + ',' + $('modelQuestions').checked"), "and may do nothing until you tick it");
+        t.eq("false,false,false", page.eval("$('modelBills').checked + ',' + $('modelQuestions').checked + ',' + $('modelLayouts').checked"), "and may do nothing until you tick it");
         t.eq("Paste your key first.", page.eval("$('modelResult').textContent"), "an empty key says so");
         t.eq("Save your OpenAI key first.", page.eval("(async () => { $('modelSave').click(); await new Promise(r => setTimeout(r, 400)); return $('modelResult').textContent; })()"), "no cloud model without a key");
         page.eval("$('settingsClose').click()");

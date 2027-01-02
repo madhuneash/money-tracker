@@ -19,7 +19,7 @@ import java.util.*;
  * only when you turn it on and give your own key, one of three cloud services. The services' addresses are fixed
  * here, so a changed setting can never send anything elsewhere, and a redirect is not followed.
  *
- * <p>Statements never come here. Callers pass bills through {@link spend.statements.StatementGuard} first, and what
+ * <p>Statements never come here, only the outline of one the app cannot make out, with every letter and digit hidden. Callers pass bills through {@link spend.statements.StatementGuard} first, and what
  * a cloud model may look up is decided by {@link AgentPolicy.Role#CLOUD}.
  */
 public final class Models {
@@ -47,9 +47,9 @@ public final class Models {
         }
     }
 
-    /** [bills]: may read a misread bill. [questions]: may look things up to answer you, and change budgets when asked. */
-    public record Choice(Provider provider, String model, boolean bills, boolean questions) {
-        public static final Choice LOCAL = new Choice(Provider.LOCAL, "", true, true);
+    /** [bills]: may read a misread bill. [questions]: may look things up to answer you, and change budgets when asked. [layouts]: may see the hidden outline of a new kind of statement. */
+    public record Choice(Provider provider, String model, boolean bills, boolean questions, boolean layouts) {
+        public static final Choice LOCAL = new Choice(Provider.LOCAL, "", true, true, true);
 
         public boolean cloud() {
             return provider != Provider.LOCAL;
@@ -100,9 +100,9 @@ public final class Models {
         try {
             if (Files.exists(choiceFile()) && Json.parse(Files.readString(choiceFile())) instanceof Map<?, ?> m) {
                 Provider p = Provider.of(m.get("provider"));
-                if (p == Provider.LOCAL) return new Choice(p, "", !Boolean.FALSE.equals(m.get("bills")), true);
+                if (p == Provider.LOCAL) return new Choice(p, "", !Boolean.FALSE.equals(m.get("bills")), true, true);
                 if (Files.exists(keyFile(p)) && m.get("model") instanceof String model && !model.isBlank())
-                    return new Choice(p, model, Boolean.TRUE.equals(m.get("bills")), Boolean.TRUE.equals(m.get("questions")));
+                    return new Choice(p, model, Boolean.TRUE.equals(m.get("bills")), Boolean.TRUE.equals(m.get("questions")), Boolean.TRUE.equals(m.get("layouts")));
             }
         } catch (IOException | RuntimeException e) {
             // An unreadable choice must never turn a cloud model on.
@@ -113,7 +113,7 @@ public final class Models {
     /** What the settings box shows. The key itself is never given back, only whether there is one. */
     public Map<String, Object> view() {
         Choice c = choice();
-        return Store.map("use", used(java.time.YearMonth.now()), "provider", c.provider().code(), "model", c.model(), "bills", c.bills(), "questions", c.questions(),
+        return Store.map("use", used(java.time.YearMonth.now()), "provider", c.provider().code(), "model", c.model(), "bills", c.bills(), "questions", c.questions(), "layouts", c.layouts(),
                 "providers", Arrays.stream(Provider.values()).map(p -> Store.map("code", p.code(), "label", p.label,
                         "hasKey", p != Provider.LOCAL && Files.exists(keyFile(p)))).toList());
     }
@@ -126,7 +126,7 @@ public final class Models {
             if (!model.matches("[A-Za-z0-9][A-Za-z0-9._:/-]{1,99}")) throw new IllegalArgumentException("Choose a model.");
         }
         write(choiceFile(), Json.write(Store.map("provider", p.code(), "model", model,
-                "bills", Boolean.TRUE.equals(m.get("bills")), "questions", Boolean.TRUE.equals(m.get("questions")))));
+                "bills", Boolean.TRUE.equals(m.get("bills")), "questions", Boolean.TRUE.equals(m.get("questions")), "layouts", Boolean.TRUE.equals(m.get("layouts")))));
     }
 
     /** Keeps a key after the service has accepted it, and returns the models it may use. */
@@ -205,7 +205,22 @@ public final class Models {
         Map<String, Object> body = body(c, system, List.of(Map.of("role", "user", "content", parts)), 6000);
         if (c.provider() == Provider.ANTHROPIC) body.put("output_config", Map.of("format", Map.of("type", "json_schema", "schema", form)));
         else body.put("response_format", Map.of("type", "json_schema", "json_schema", Map.of("name", "form", "strict", true, "schema", form)));
-        Turn t = measured(c, "bill", body, 180);
+        return form(measured(c, "bill", body, 180));
+    }
+
+    /**
+     * A statement's layout, from a copy with every letter and digit hidden: the cloud model you chose if you let it do
+     * this, or else the model on this computer. {@link spend.statements.Shape} makes the copy; nothing else may call this.
+     */
+    public Object layout(String system, String page, Map<String, Object> form) throws IOException {
+        Choice chosen = choice(), c = chosen.cloud() && chosen.layouts() ? chosen : Choice.LOCAL;
+        Map<String, Object> body = body(c, system, List.of(Map.of("role", "user", "content", page)), 1500);
+        if (c.provider() == Provider.ANTHROPIC) body.put("output_config", Map.of("format", Map.of("type", "json_schema", "schema", form)));
+        else body.put("response_format", Map.of("type", "json_schema", "json_schema", Map.of("name", "form", "strict", true, "schema", form)));
+        return form(measured(c, "statement", body, 120));
+    }
+
+    private static Object form(Turn t) {
         try {
             return Json.parse(t.text().strip().replaceAll("^```(?:json)?|```$", ""));
         } catch (RuntimeException e) {

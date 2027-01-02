@@ -125,7 +125,7 @@ fun AccountsScreen(
     val importCard: @Composable () -> Unit = {
         SectionCard {
             Text("Import", style = MaterialTheme.typography.titleMedium)
-            Text("Read on this phone and then forgotten. Statements never leave it.",
+            Text("Read on this phone and then forgotten. The file never leaves it.",
                 color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PopButton(onClick = onPickStatements, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {

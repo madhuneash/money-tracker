@@ -29,7 +29,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         private const val ITEMS_EDITED = "items.edited" // payments whose items were corrected here since the last sync (JSON)
         private const val SAVINGS_START = "savings.start" // savings from before the first statement: "pence changed"; optional
         // Raise it with every new table or column: without that, only new installs get them.
-        private const val VERSION = 15 // 15: chats; 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
+        private const val VERSION = 16 // 16: shapes of statements; 15: chats; 2: deleted (for sync); 3: bills and money off per item; 4: budget months; 5: openings; 6: subcategories; 7: part gift card; 8: layouts; 9: order dates; 10: corrected dates; 11: rule changes (for sync); 12: trips
 
         fun open(context: Context, key: ByteArray, country: Country = Country.UK): Repository {
             System.loadLibrary("sqlcipher")
@@ -126,6 +126,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             // 8: kinds of statement learned: whose account each is, and nothing about its contents. One forgotten
             // stays without an account, so a sync does not bring it back; the newer change wins.
             db.execSQL("CREATE TABLE IF NOT EXISTS layouts (key TEXT PRIMARY KEY, account TEXT NOT NULL, auto INTEGER NOT NULL, changed TEXT NOT NULL)")
+            // 16: how to read a kind the app cannot make out alone (core/Shape.kt).
+            if (db.rawQuery("PRAGMA table_info(layouts)", emptyArray<String>()).use { c -> generateSequence { if (c.moveToNext()) c.getString(1) else null }.none { it == "shape" } })
+                db.execSQL("ALTER TABLE layouts ADD COLUMN shape TEXT NOT NULL DEFAULT ''")
             // 9: when the bills on a payment were ordered, if not on the bank's date, how many bills it paid, and
             // the gift card payment ("part") that paid the rest of the bill.
             db.execSQL("CREATE TABLE IF NOT EXISTS bill_orders (transaction_id TEXT PRIMARY KEY, dates TEXT NOT NULL, bills INTEGER NOT NULL, part TEXT NOT NULL, changed TEXT NOT NULL)")
@@ -315,23 +318,28 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
 
     fun layout(key: String): Layout? = if (key.isEmpty()) null else layouts().firstOrNull { it.key == key }
 
-    fun saveLayout(key: String, account: String, auto: Boolean) {
-        if (key.isNotEmpty()) putLayout(key, accountName(account), auto, java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString())
+    /** The shapes worked out so far and not forgotten, newest first. */
+    fun shapes(): List<String> = db.rawQuery("SELECT DISTINCT shape FROM layouts WHERE shape <> '' AND account <> '' ORDER BY changed DESC LIMIT 100", emptyArray<String>())
+        .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
+    fun saveLayout(key: String, account: String, auto: Boolean, shape: String = "") {
+        if (key.isNotEmpty()) putLayout(key, accountName(account), auto, java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString(), shape)
     }
 
     private fun accountName(name: String): String = mask(name).also { require(it.length in 1..40) { "Give the account a name of up to 40 characters." } }
 
     fun forgetLayout(key: String) = putLayout(key, "", false, java.time.Instant.now().truncatedTo(ChronoUnit.MILLIS).toString())
 
-    private fun putLayout(key: String, account: String, auto: Boolean, changed: String) =
-        db.execSQL("INSERT INTO layouts (key, account, auto, changed) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET " +
-            "account = excluded.account, auto = excluded.auto, changed = excluded.changed WHERE excluded.changed > layouts.changed",
-            arrayOf<Any>(key, account, if (auto) 1 else 0, changed))
+    private fun putLayout(key: String, account: String, auto: Boolean, changed: String, shape: String = "") =
+        db.execSQL("INSERT INTO layouts (key, account, auto, changed, shape) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET " +
+            "account = excluded.account, auto = excluded.auto, changed = excluded.changed, " +
+            "shape = CASE WHEN excluded.shape = '' THEN layouts.shape ELSE excluded.shape END WHERE excluded.changed > layouts.changed",
+            arrayOf<Any>(key, account, if (auto) 1 else 0, changed, shape))
 
     private fun layoutsJson() = org.json.JSONArray().also { list ->
-        db.rawQuery("SELECT key, account, auto, changed FROM layouts", emptyArray<String>()).use { c ->
+        db.rawQuery("SELECT key, account, auto, changed, shape FROM layouts", emptyArray<String>()).use { c ->
             while (c.moveToNext()) list.put(org.json.JSONObject().put("key", c.getString(0)).put("account", c.getString(1))
-                .put("auto", c.getInt(2)).put("changed", c.getString(3)))
+                .put("auto", c.getInt(2)).put("changed", c.getString(3)).put("shape", c.getString(4)))
         }
     }
 
@@ -1243,7 +1251,8 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             for (i in 0 until list.length()) list.optJSONObject(i)?.let {
                 val key = it.optString("key")
                 val changedAt = it.optString("changed")
-                if (key.length in 1..400 && Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt)) putLayout(key, it.optString("account").take(40), it.optInt("auto") == 1, changedAt)
+                if (key.length in 1..400 && Regex("20\\d\\d-[0-9T:.Z-]{6,30}").matches(changedAt)) putLayout(key, it.optString("account").take(40), it.optInt("auto") == 1, changedAt,
+                    it.optString("shape").let { s -> runCatching { app.moneytracker.core.Shape.parse(s).json() }.getOrDefault("") })
             }
         }
         // When bills were ordered, and which were paid together: before waiting bills are tried again below.

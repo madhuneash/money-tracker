@@ -86,8 +86,11 @@ object Money {
     }
 }
 
-/** Card and account numbers are never stored: runs of six or more digits are replaced. */
-fun mask(s: String): String = s.replace(Regex("\\d(?:[ -]?\\d){5,}"), "[number]").replace(Regex("\\s+"), " ").trim()
+/** Characters nobody can see, which can disguise a name or hide words in it for a model. Joiners stay for Indian scripts. The laptop drops the same ones. */
+private val HIDDEN = Regex("(?![\\s\u200C\u200D])[\\p{Cf}\\p{Cc}]")
+
+/** Card and account numbers are never stored: runs of six or more digits are replaced. Nor are characters that cannot be seen. */
+fun mask(s: String): String = s.replace(HIDDEN, "").replace(Regex("\\d(?:[ -]?\\d){5,}"), "[number]").replace(Regex("\\s+"), " ").trim()
 
 /** A file's name without account numbers; a date such as 2026-10 or 2026-10-31 stays. */
 fun maskFile(name: String): String = name.replace(Regex("\\d(?:[ -]?\\d){5,}")) {

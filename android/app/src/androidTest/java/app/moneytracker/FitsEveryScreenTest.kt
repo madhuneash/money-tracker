@@ -278,7 +278,7 @@ class FitsEveryScreenTest {
             compose.onNodeWithTag("ask list").performScrollToNode(hasText("You spent", substring = true)); compose.onAllNodesWithText("Report this answer").onLast().performScrollTo().performSemanticsAction(SemanticsActions.OnClick); see("Offensive or harmful"); Thread.sleep(500); at("ask report"); compose.onAllNodesWithText("Cancel").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Offensive or harmful") }
             press("Past chats"); see("Close"); Thread.sleep(500); at("past chats"); tap("Close"); compose.waitUntil(5_000) { !has("Close") }
             press("Settings"); at("settings")
-            compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); compose.waitForIdle(); at("cloud settings")
+            compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("A statement itself is never sent", substring = true)); compose.waitForIdle(); at("cloud settings")
             link("Change key"); see("Your API key"); Thread.sleep(500); at("cloud key")
             compose.onNodeWithText("Check key").performSemanticsAction(SemanticsActions.OnClick); see("Choose a model"); Thread.sleep(500); at("cloud models")
             drag("model list"); at("cloud models lower")
@@ -287,6 +287,7 @@ class FitsEveryScreenTest {
             compose.onAllNodesWithText("Cancel").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Choose a model") }
             for (use in listOf("Answer questions", "Answer questions")) compose.onNodeWithContentDescription(use).performScrollTo().performSemanticsAction(SemanticsActions.OnClick).also { compose.waitForIdle() }
             see("I agree"); Thread.sleep(500); at("cloud agree"); compose.onAllNodesWithText("Not now").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("I agree") }
+            compose.onNodeWithContentDescription("Work out new statements").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); see("I agree"); Thread.sleep(500); at("cloud agree statements"); compose.onAllNodesWithText("Not now").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("I agree") }
             link("Forget key"); see("Forget this key?"); Thread.sleep(400); at("cloud forget")
             compose.onAllNodesWithText("Yes, forget it").onLast().performSemanticsAction(SemanticsActions.OnClick); see("No key yet"); at("cloud off")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(0)

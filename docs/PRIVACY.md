@@ -26,7 +26,8 @@ statement files are used once and never stored.
 | **A backup file**, encrypted with a password you choose | Where you save it, such as Google Drive | Only when you make one |
 | **A report about an AI answer:** your reason, the model's name and the app version | Us, by email or on the project's public page | Only when you report an answer and send it yourself |
 
-Bank statements are **never** sent to an AI service. Everything sent to an AI service or to your own computer is encrypted on
+Bank statements are **never** sent to an AI service. If you turn on *Work out new statements*, the outline of one the app
+cannot read is: every letter becomes x and every digit 9, so no name, number or amount can be read from it. Everything sent to an AI service or to your own computer is encrypted on
 the way.
 
 The AI service handles what it receives under its own terms and your agreement with it, including how long it keeps it:

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.moneytracker.data.Importer
 import app.moneytracker.data.Https
 import app.moneytracker.core.*
 import app.moneytracker.data.Repository
@@ -107,6 +108,44 @@ class CloudOnDeviceTest {
         assertEquals(1L, c.used().bills); assertEquals(1234L, c.used().tokens)
     }
 
+    /** A bank's statement the app cannot make out: only its hidden outline goes, once, and only with that switch on. */
+    @Test fun aNewKindOfStatementIsWorkedOutOnce() {
+        val page = """
+            Musterbank Beispielstadt                       www.musterbank.com
+            Kontoinhaber ERIKA BEISPIEL                    Konto 12345678
+            Anfangssaldo                                                1.000,00
+            Nr   Buchung      Text                         Betrag       Saldo
+            1    03.11.2026   SUPERMARKT HAUPTSTRASSE      -45,50       954,50
+            2    09.11.2026   GEHALT MUSTER GMBH           +2.000,00    2.954,50
+            3    17.11.2026   MIETE                        -800,00      2.154,50
+            Endsaldo                                                    2.154,50""".trimIndent()
+        val paint = android.graphics.Paint().apply { typeface = android.graphics.Typeface.MONOSPACE; textSize = 10f }
+        val document = android.graphics.pdf.PdfDocument()
+        val sheet = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(700, 400, 1).create())
+        page.lines().forEachIndexed { n, line -> sheet.canvas.drawText(line, 24f, 40f + n * 14f, paint) }
+        document.finishPage(sheet)
+        val file = java.io.File(context.cacheDir, "new-kind-test.pdf").also { f -> f.outputStream().use(document::writeTo) }
+        document.close()
+        try {
+            val importer = Importer(context)
+            fun read(answer: Importer.Answer? = null) = importer.import(session, android.net.Uri.fromFile(file), null, answer = answer)
+            ui { session.cloud.save(choice(bills = true, questions = true)) }
+            assertNotNull("refused while this use is off", read().error)
+            assertTrue(sent.isEmpty())
+            ui { session.cloud.save(session.cloud.choice!!.copy(layouts = true)) }
+            replies += words(Json.write(mapOf("date_word" to 1, "date_order" to "day_month_year", "amounts" to "plain", "opening_lines" to listOf(3), "closing_lines" to listOf(8), "not_payment_lines" to emptyList<Int>())))
+            val shown = read()
+            assertEquals("3 true null", "${shown.learn?.rows?.size} ${shown.learn?.remember} ${shown.error}")
+            for (word in listOf("ERIKA", "12345678", "SUPERMARKT", "954,50", "usterbank")) assertFalse(word, word in sent.single())
+            assertEquals(3, read(Importer.Answer("German bank", Country.UK, true)).added)
+            // The next one, and after the switch is off again: no model is asked.
+            ui { session.cloud.save(session.cloud.choice!!.copy(layouts = false)) }
+            Importer(context).import(session, android.net.Uri.fromFile(file), null).let { assertEquals("German bank 3 0 null", "${it.account} ${it.read} ${it.added} ${it.error}") }
+            assertEquals(1, sent.size)
+            assertEquals(100000L, session.repo!!.openings().single { it.account == "German bank" }.pence)
+        } finally { file.delete() }
+    }
+
     @Test fun fromAKeyToAnAnswer() {
         val before = session.entries
         val scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -115,7 +154,7 @@ class CloudOnDeviceTest {
             compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Ask").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Ask").performClick(); see("Ask about your money")
             compose.onNodeWithText("Set it up").performClick(); see("Change PIN")
-            compose.onAllNodes(hasScrollToIndexAction()).onLast().performScrollToNode(hasText("Statements are never sent", substring = true))
+            compose.onAllNodes(hasScrollToIndexAction()).onLast().performScrollToNode(hasText("A statement itself is never sent", substring = true))
             compose.onNodeWithContentDescription("No key added. Add one").performScrollTo().performClick(); see("Your API key") // the red light
             compose.onNodeWithTag("cloud key").performTextInput(key)
             compose.onNodeWithText("Check key").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("Choose a model"); Thread.sleep(600)
@@ -139,7 +178,7 @@ class CloudOnDeviceTest {
             compose.waitUntil(5_000) { session.cloud.choice!!.model == "claude-number-2" }
             assertEquals(key, session.cloud.choice!!.key)
             ui { session.cloud.save(session.cloud.choice!!.copy(model = "claude-last")) }
-            session.cloud.choice!!.let { assertTrue("both start off", it.model == "claude-last" && !it.bills && !it.questions) }
+            session.cloud.choice!!.let { assertTrue("both start off", it.model == "claude-last" && !it.bills && !it.questions && !it.layouts) }
             compose.onNodeWithContentDescription("Answer questions").performScrollTo().performClick(); see("Send to Anthropic (Claude)?")
             assertFalse("not before you agree", session.cloud.choice!!.questions)
             compose.onNodeWithText("Not now").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitForIdle(); Thread.sleep(500)

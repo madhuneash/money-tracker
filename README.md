@@ -5,7 +5,7 @@
 A private, **read-only** spend tracker for UK and Indian bank accounts that runs on your own computer, with an
 Android app that works with it or on its own. You import your bank statements and bills; it categorises every payment,
 tracks budgets, savings, trips, refunds and gift cards, and answers questions with a language model running on
-your own machine. Nothing goes to the cloud unless you turn on a cloud model with your own key ([what that sends](docs/DATA-HANDLING.md#if-you-turn-on-a-cloud-model)); statements never do. It cannot pay, move or change money anywhere.
+your own machine. Nothing goes to the cloud unless you turn on a cloud model with your own key ([what that sends](docs/DATA-HANDLING.md#if-you-turn-on-a-cloud-model)); a statement itself never does. It cannot pay, move or change money anywhere.
 
 | | |
 |---|---|
@@ -17,7 +17,7 @@ your own machine. Nothing goes to the cloud unless you turn on a cloud model wit
 
 | | |
 |---|---|
-| **Statements** | PDFs from any bank: a new layout is worked out from its headings and accepted only when the sums add up. CSV too. Read by the app's own code, never by a language model |
+| **Statements** | PDFs from any bank: a new layout is worked out from its headings and accepted only when the sums add up. CSV too. Read by the app's own code. For a layout it can't make out, a model may be shown the outline only, every letter as x and every digit as 9 |
 | **Bills** | Take a photo, choose photos or PDFs, or share a file to the phone app from another app. Shop, date, items and total are read and matched to the bank payment. An unclear bill can go to a model on your computer, and waits for you if its sums don't work out |
 | **Gift cards** | What each card cost and what it is worth, groceries and shopping kept apart, and money friends paid you back. A bill paid partly by gift card stays one payment at its full value |
 | **Refunds** | Money a shop gives back counts neither as spending nor as income. Part refunds too |
@@ -124,7 +124,7 @@ lists what is **not** protected, such as the laptop database not being encrypted
 Statements, bill photos and screenshots are read and then thrown away; only the extracted
 payments and items are kept. Card and account numbers are masked on import. By default the only thing that
 leaves your computer is an unfamiliar grocery product name sent to Open Food Facts, and you can
-switch that off. A cloud model, if you turn one on, is sent what you allow it, never statements.
+switch that off. A cloud model, if you turn one on, is sent what you allow it, never a statement itself.
 
 ### 6. [Phone app](docs/PHONE-APP.md)
 Building, signing and installing the Android app, the PIN and fingerprint lock, bills, the **Ask** tab and

@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 
 private const val BILLS = "bills"
 private const val QUESTIONS = "questions"
+private const val LAYOUTS = "layouts"
 
 /** "Reading and answers" in Settings: your own key for a cloud model, and what it may do. Everything starts off. */
 @Composable
@@ -58,6 +59,9 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
             Choice(Icons.Rounded.Android, "Answer questions", "Sends your question and what it looks up through the app's MCP server. It can only read, never change anything", c.questions) {
                 if (it) agreeing = QUESTIONS else if (save(c.copy(questions = false))) cloud.stop()
             }
+            Choice(Icons.Rounded.Description, "Work out new statements", "Sends the outline of a statement this phone can't read, with every letter as x and every digit as 9", c.layouts) {
+                if (it) agreeing = LAYOUTS else save(c.copy(layouts = false))
+            }
             val used = remember(c, cloud.talk.size) { cloud.used() }
             Text("This month: ${used.questions} ${if (used.questions == 1L) "question" else "questions"}, ${used.bills} ${if (used.bills == 1L) "bill" else "bills"}, " +
                 String.format(java.util.Locale.UK, "%,d", used.tokens) + " tokens. The service may charge you.",
@@ -68,7 +72,7 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
                 TextLink("Forget key", { forgetting = true }, color = Palette.Red)
             }
         }
-        Text("Statements are never sent. The key is locked on this phone, and is in no backup or sync.",
+        Text("A statement itself is never sent. The key is locked on this phone, and is in no backup or sync.",
             Modifier.padding(top = 8.dp), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
     }
     if (adding || picking) KeySheet(cloud, picking, onDismiss = { adding = false; picking = false }) { chosen ->
@@ -77,12 +81,13 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
     // Nothing goes to a service before you have read what does, and agreed.
     if (agreeing.isNotEmpty() && c != null) FormSheet(onDismissRequest = { agreeing = "" }, title = { Text("Send to ${c.provider.label}?") },
         text = { Text((if (agreeing == BILLS) "When this phone can't finish reading a bill, Money tracker sends a picture of it to ${c.provider.label} to read. Anything printed on the bill can be seen, such as your name or address."
+            else if (agreeing == LAYOUTS) "When this phone can't read a bank's statement, Money tracker sends ${c.provider.label} its outline: every letter becomes x and every digit becomes 9, except common words such as balance and date. No name, number or amount can be read from it."
             else "When you ask a question, Money tracker sends it to ${c.provider.label}, with the last few messages of the chat and what it looks up to answer: dates, shops and people paid, amounts, accounts, bill items, budgets and trips.") +
-            " It uses your own key, and their terms decide how long they keep it. Statements are never sent. You can turn this off at any time.") },
-        confirmButton = { PopButton({ save(if (agreeing == BILLS) c.copy(bills = true) else c.copy(questions = true)); agreeing = "" }) { ButtonText("I agree") } },
+            " It uses your own key, and their terms decide how long they keep it. A statement itself is never sent. You can turn this off at any time.") },
+        confirmButton = { PopButton({ save(when (agreeing) { BILLS -> c.copy(bills = true); LAYOUTS -> c.copy(layouts = true); else -> c.copy(questions = true) }); agreeing = "" }) { ButtonText("I agree") } },
         dismissButton = { TextButton({ agreeing = "" }) { Text("Not now") } })
     if (forgetting) FormSheet(onDismissRequest = { forgetting = false }, title = { Text("Forget this key?") },
-        text = { Text("Bills and questions stop going to ${c?.provider?.label}. The key still works elsewhere until you delete it on their website.") },
+        text = { Text("Nothing more goes to ${c?.provider?.label}. The key still works elsewhere until you delete it on their website.") },
         confirmButton = { TextButton({ forgetting = false; if (save(null)) { cloud.stop(); toast("Key forgotten.") } }) { Text("Yes, forget it", color = Palette.Red) } },
         dismissButton = { TextButton({ forgetting = false }) { Text("Cancel") } })
 }

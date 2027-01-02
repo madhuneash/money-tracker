@@ -37,6 +37,9 @@ class Importer(private val context: Context) {
                       /** What was added can be taken out again with this import's number. */
                       val importId: Long? = null)
 
+    /** The last Shape worked out, so the model is not asked again once you have named the account. */
+    private var worked: String? = null
+
     /** What a statement of a new kind was read as. [remember]: its layout can be known again. */
     data class Learn(val account: String, val country: Country, val card: Boolean, val rows: List<Row>, val remember: Boolean)
 
@@ -57,7 +60,9 @@ class Importer(private val context: Context) {
                 val pdf = bytes
                 val text = text(pdf, markPaidIn = false, password)
                 if (text.isBlank()) throw Unreadable("No text found. This PDF may be a scanned image.")
-                val opened = Opened.open(text, { text(pdf, markPaidIn = true, password) }, { PdfRows.read(context, pdf, password) }, typed)
+                val opened = Opened.open(text, { text(pdf, markPaidIn = true, password) }, { PdfRows.read(context, pdf, password) }, typed,
+                    shapes = listOfNotNull(worked) + session.countriesInUse().flatMap { c -> session.withRepo(c) { it.shapes() } }, helper = session.cloud.layouts())
+                opened.found?.shape?.takeIf { it.isNotEmpty() }?.let { worked = it }
                 val statement = opened.known ?: return learned(session, name, opened.found!!, answer)
                 val added = session.withRepo(statement.country) { r ->
                     statement.opening?.let { o -> statement.rows.minOfOrNull { it.date }?.let { r.opening(statement.account, it, o) } }
@@ -94,9 +99,9 @@ class Importer(private val context: Context) {
         val account = answer?.account ?: known?.second?.account ?: f.suggestedAccount
         val country = answer?.country ?: known?.first ?: f.country
         if (answer == null && known?.second?.auto != true)
-            return Result(name, null, f.rows.size, 0, null, learn = Learn(account, country, f.card, f.rows, f.key.isNotEmpty()))
+            return Result(name, null, f.rows.size, 0, null, learn = Learn(account, country, f.card, f.rows, f.known))
         return session.withRepo(country) { r ->
-            if (answer != null) r.saveLayout(f.key, account, answer.auto)
+            if (answer != null) r.saveLayout(f.key, account, answer.auto && f.known, f.shape)
             f.opening?.let { o -> r.opening(account, f.rows.minOf { it.date }, o) }
             val added = r.add(account, f.rows, "statement")
             Result(name, account, f.rows.size, added, null, country = country, importId = if (added > 0) r.lastImport() else null)

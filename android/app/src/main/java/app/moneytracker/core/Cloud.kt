@@ -19,13 +19,13 @@ enum class Provider(val label: String, val short: String, val address: String, /
 
 /**
  * Your choice on this phone. [bills]: may read a bill this phone could not. [questions]: may look things up to answer
- * you, and add or change budgets when you ask. The key goes only in a request's header.
+ * you, and add or change budgets when you ask. [layouts]: may see the hidden outline of a new kind of statement. The key goes only in a request's header.
  */
-data class CloudChoice(val provider: Provider, val key: String, val model: String = "", val bills: Boolean = false, val questions: Boolean = false) {
-    override fun toString() = "CloudChoice(${provider.code}, $model, bills=$bills, questions=$questions)" // never the key
+data class CloudChoice(val provider: Provider, val key: String, val model: String = "", val bills: Boolean = false, val questions: Boolean = false, val layouts: Boolean = false) {
+    override fun toString() = "CloudChoice(${provider.code}, $model, bills=$bills, questions=$questions, layouts=$layouts)" // never the key
 }
 
-/** The three services' ways of asking, as on the laptop (Models.java). Statements never come here: see [StatementGuard]. */
+/** The three services' ways of asking, as on the laptop (Models.java). Statements never come here, only the outline of one the app cannot make out ([Shape]): see [StatementGuard]. */
 class CloudModel(private val choice: CloudChoice, private val post: Post, private val waits: List<Long> = listOf(1500, 4000)) {
     class Call(val id: String, val name: String, val arguments: Map<*, *>)
 

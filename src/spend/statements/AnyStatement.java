@@ -26,8 +26,18 @@ public final class AnyStatement {
     /**
      * @param key     names this layout, or "" when it has no headings to know it by
      * @param opening the balance before the first row (what is owed on a card is negative), or null
+     * @param shape   the {@link Shape} it was read with, or "" when it needed none
      */
-    public record Found(String key, String bank, boolean card, Country country, List<Csv.Row> rows, Long opening, Long closing) {
+    public record Found(String key, String bank, boolean card, Country country, List<Csv.Row> rows, Long opening, Long closing, String shape) {
+        Found(String key, String bank, boolean card, Country country, List<Csv.Row> rows, Long opening, Long closing) {
+            this(key, bank, card, country, rows, opening, closing, "");
+        }
+
+        /** Whether the next one like it may be imported without asking: only when the statement says whose it is. */
+        public boolean known() {
+            return !key.isEmpty() && (shape.isEmpty() || !bank.isEmpty());
+        }
+
         public String suggestedAccount() {
             return bank.isEmpty() ? "" : bank + (card ? " credit card" : "");
         }

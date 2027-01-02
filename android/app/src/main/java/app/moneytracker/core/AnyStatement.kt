@@ -24,7 +24,9 @@ object AnyStatement {
      * first row (what is owed on a card is negative), or null.
      */
     data class Found(val key: String, val bank: String, val card: Boolean, val country: Country, val rows: List<Row>,
-                     val opening: Long?, val closing: Long?) {
+                     val opening: Long?, val closing: Long?, /** The [Shape] it was read with, or "". */ val shape: String = "") {
+        /** Whether the next one like it may be imported without asking: only when the statement says whose it is. */
+        val known: Boolean get() = key.isNotEmpty() && (shape.isEmpty() || bank.isNotEmpty())
         val suggestedAccount: String get() = if (bank.isEmpty()) "" else bank + if (card) " credit card" else ""
     }
 

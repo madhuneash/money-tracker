@@ -72,6 +72,14 @@ public final class Statements {
 
     /** @param typed opening and closing balance the person typed, for a statement that prints none; or null */
     public static Opened open(byte[] pdf, String password, long[] typed) throws IOException {
+        return open(pdf, password, typed, List.of(), null);
+    }
+
+    /**
+     * @param shapes kinds of statement worked out before, as {@link Shape#json()}
+     * @param helper the model chosen in Settings, asked about a hidden copy when nothing else can read the file; or null
+     */
+    public static Opened open(byte[] pdf, String password, long[] typed, List<String> shapes, Shape.Helper helper) throws IOException {
         IllegalArgumentException why;
         try {
             Read read = read(pdf, password);
@@ -82,12 +90,24 @@ public final class Statements {
         } catch (IllegalArgumentException e) {
             why = e;
         }
+        List<PdfWords.Row> page = PdfWords.read(pdf, password);
+        java.time.LocalDate today = java.time.LocalDate.now();
         try {
-            return new Opened(null, AnyStatement.read(PdfWords.read(pdf, password), typed, java.time.LocalDate.now()));
+            return new Opened(null, AnyStatement.read(page, typed, today));
         } catch (IllegalArgumentException e) {
+            String help = "";
+            try {
+                AnyStatement.Found found = Shape.read(page, typed, today, shapes, helper);
+                if (found != null) return new Opened(null, found);
+            } catch (AnyStatement.NeedsBalances better) {
+                throw better;
+            } catch (IllegalArgumentException off) {
+                help = " A model could not help with it either: " + off.getMessage();
+            }
             // A statement from a bank the app knows is better explained by that bank's own reader.
             if (why != null && !(e instanceof AnyStatement.NeedsBalances) && ownBank(PdfText.text(pdf, password))) throw why;
-            throw e;
+            if (help.isEmpty() || e instanceof AnyStatement.NeedsBalances) throw e;
+            throw new IllegalArgumentException(e.getMessage() + help);
         }
     }
 

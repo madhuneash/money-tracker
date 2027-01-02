@@ -739,7 +739,7 @@
   <h3>Privacy</h3>
   <label class="setting">Hide amounts <input type="checkbox" id="hideAmounts"></label>
   <h3>Reading and answers</h3>
-  <p class="hint">The app reads your bills itself. When a bill is unclear, a model can read it again, and its answer is checked against the bill's own sums. Statements are only ever read by the app: they are never given to a model.</p>
+  <p class="hint">The app reads your bills itself. When a bill is unclear, a model can read it again, and its answer is checked against the bill's own sums. Statements are only ever read by the app. For a bank it cannot make out, a model may be shown the outline: every letter as x and every digit as 9.</p>
   <div class="stack" id="modelBox">
     <label class="setting"><span>Model</span><select id="modelProvider"></select></label>
     <div id="cloudBox" class="stack" hidden>
@@ -748,6 +748,7 @@
       <label class="setting"><span>Which one</span><select id="modelName"></select></label>
       <label class="setting">Read bills the app finds unclear <input type="checkbox" id="modelBills"></label>
       <label class="setting">Answer questions from my payments <input type="checkbox" id="modelQuestions"></label>
+      <label class="setting">Work out new kinds of statement, from a copy with every letter and digit hidden <input type="checkbox" id="modelLayouts"></label>
     </div>
     <div class="row"><button id="modelSave" type="button" class="primary">Save</button></div>
     <p id="modelResult" class="hint" role="status"></p>

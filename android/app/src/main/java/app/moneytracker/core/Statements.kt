@@ -33,7 +33,8 @@ class Opened(val known: Statements.Read?, val found: AnyStatement.Found?) {
     companion object {
         /** [words]: the page with its positions, read only when it is needed. [typed]: balances you typed, or null. */
         fun open(text: String, withPaidIn: () -> String, words: () -> List<PdfWords.Row>, typed: Pair<Long, Long>? = null,
-                 today: LocalDate = LocalDate.now()): Opened {
+                 today: LocalDate = LocalDate.now(), /** Kinds worked out before. */ shapes: List<String> = emptyList(),
+                 /** The cloud model, when you let it: shown a hidden copy when nothing else can read the file. */ helper: ((String) -> Any?)? = null): Opened {
             var why: IllegalArgumentException? = null
             try {
                 val read = Statements.read(text, withPaidIn)
@@ -41,12 +42,22 @@ class Opened(val known: Statements.Read?, val found: AnyStatement.Found?) {
             } catch (e: IllegalArgumentException) {
                 why = e
             }
+            val page = words()
             try {
-                return Opened(null, AnyStatement.read(words(), typed, today))
+                return Opened(null, AnyStatement.read(page, typed, today))
             } catch (e: IllegalArgumentException) {
+                var help = ""
+                try {
+                    Shape.read(page, typed, today, shapes, helper)?.let { return Opened(null, it) }
+                } catch (better: AnyStatement.NeedsBalances) {
+                    throw better
+                } catch (off: IllegalArgumentException) {
+                    help = " A model could not help with it either: ${off.message}"
+                }
                 // A statement from a bank the app knows is better explained by that bank's own reader.
                 if (why != null && e !is AnyStatement.NeedsBalances && ownBank(text)) throw why
-                throw e
+                if (help.isEmpty() || e is AnyStatement.NeedsBalances) throw e
+                throw Unreadable(e.message + help)
             }
         }
 

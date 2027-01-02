@@ -102,7 +102,7 @@ public class ModelTest {
         t.eq(Models.Choice.LOCAL, m.choice(), "a key alone turns nothing on");
         t.eq("Choose a model.", refused(() -> m.choose(Map.of("provider", "openai", "model", "../x y"))), "odd model name");
         m.choose(Map.of("provider", "openai", "model", "big-one"));
-        t.eq(new Models.Choice(Models.Provider.OPENAI, "big-one", false, false), m.choice(), "each use is off until it is turned on");
+        t.eq(new Models.Choice(Models.Provider.OPENAI, "big-one", false, false, false), m.choice(), "each use is off until it is turned on");
         t.yes(!Json.write(m.view()).contains(KEY), "the key is never shown again");
         t.eq("Choose one of the listed models.", refused(() -> m.saveKey("elsewhere", KEY)), "only the three services");
         t.eq("Only this computer.", refused(() -> Models.sendTo(Map.of(Models.Provider.OPENAI, URI.create("https://evil.example/")))), "the address cannot be moved to another computer");

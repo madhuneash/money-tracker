@@ -223,11 +223,14 @@ public final class App {
             return Store.map("learn", true, "account", account, "country", shown.code, "card", f.card(), "read", rows.size(),
                     "from", rows.stream().map(Csv.Row::date).min(Comparator.naturalOrder()).orElseThrow().toString(),
                     "to", rows.stream().map(Csv.Row::date).max(Comparator.naturalOrder()).orElseThrow().toString(),
-                    "in", shown.money(in), "out", shown.money(out), "remember", !f.key().isEmpty(),
+                    "in", shown.money(in), "out", shown.money(out), "remember", f.known(), "shape", f.shape(),
                     "sample", rows.stream().limit(5).map(r -> Store.map("date", r.date().toString(),
                             "description", Store.mask(r.description()), "amount", (r.pence() < 0 ? "-" : "") + shown.money(Math.abs(r.pence())))).toList());
         }
-        if (confirmed) target.saveLayout(f.key(), account, !Boolean.FALSE.equals(answer.get("auto")));
+        if (confirmed) {
+            target.saveLayout(f.key(), account, f.known() && !Boolean.FALSE.equals(answer.get("auto")));
+            target.saveShape(f.key(), f.shape());
+        }
         if (f.opening() != null)
             target.opening(account, f.rows().stream().map(Csv.Row::date).min(Comparator.naturalOrder()).orElseThrow(), f.opening());
         int added = target.add(account, f.rows(), "statement", file);
@@ -328,8 +331,12 @@ public final class App {
             try {
                 String said = x.getRequestHeaders().getFirst("X-Layout");
                 Map<?, ?> answer = said == null ? Map.of() : object(URLDecoder.decode(said, StandardCharsets.UTF_8));
+                // Kinds worked out before, and the one the page was just shown, so the model is asked once.
+                List<String> shapes = new ArrayList<>();
+                if (answer.get("shape") instanceof String s && !s.isEmpty()) shapes.add(s);
+                for (Store each : stores.values()) shapes.addAll(each.shapes());
                 Statements.Opened opened = Statements.open(bytes, password, answer.get("opening") instanceof String o
-                        && answer.get("closing") instanceof String c ? new long[] {Csv.signed(o), Csv.signed(c)} : null);
+                        && answer.get("closing") instanceof String c ? new long[] {Csv.signed(o), Csv.signed(c)} : null, shapes, models::layout);
                 if (opened.found() != null) {
                     send(x, 200, "application/json", Json.write(learned(stores, opened.found(), answer, query.get("file"))));
                     return;

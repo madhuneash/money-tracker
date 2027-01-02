@@ -12,7 +12,7 @@ protects, how, and what it does **not** protect, so you can decide whether it is
    budgets but nothing else.
 2. **Local first.** No account and no server of ours. The dashboard answers only your own computer.
    Questions and unclear bills go to a model on your own computer. A cloud model is off until you add your
-   own key and turn each use on ([Cloud model](#cloud-model-optional)). Statements never go to any model.
+   own key and turn each use on ([Cloud model](#cloud-model-optional)). A statement itself never goes to any model.
 3. **Keep as little as possible.** Statements, photos and screenshots are read and thrown away. Only
    the payments and items taken from them are kept ([DATA-HANDLING.md](DATA-HANDLING.md)).
 4. **Few dependencies.** The laptop app uses two libraries (Apache PDFBox and sqlite-jdbc), downloaded
@@ -89,7 +89,7 @@ laptop and the phone are set up apart, with the same rules.
 
 | Protection | How |
 |---|---|
-| Statements stay with the app's own readers | The statement import has no way to a model. A bill's words are checked first (`StatementGuard`): sort codes, opening or closing balances, several account words, or rows of dated amounts keep it back, and so does a page with no readable words. A PDF that a statement reader recognises is kept back whatever it says. This is strict: an invoice laid out like a statement is kept back too, and you fill it in yourself |
+| Statements stay with the app's own readers | A statement is never given to a model. Where the app cannot make a layout out, the model on this computer, or a cloud model if you allow it that, is shown a copy with every letter an x and every digit a 9 (a few common banking words stay), and can only fill in a form (`Shape`); the statement's own sums still decide what is imported. A bill's words are checked first (`StatementGuard`): sort codes, opening or closing balances, several account words, or rows of dated amounts keep it back, and so does a page with no readable words. A PDF that a statement reader recognises is kept back whatever it says. This is strict: an invoice laid out like a statement is kept back too, and you fill it in yourself |
 | Everything is read-only | It reaches your money only through the app's MCP server: the `CLOUD` role in `AgentPolicy` on the laptop, `McpServer` inside the phone app. Both offer only tools that read. It cannot change a payment or a budget, or see a file. The app decides this, not the model |
 | Hidden words can't change anything | There is no tool that changes anything, so words in a payee's name or on a bill have nothing to use |
 | Only three addresses | They are fixed in the code, and redirects are not followed |

@@ -13,7 +13,7 @@ import java.time.YearMonth
 
 /**
  * The cloud model you may turn on for this phone, and the conversations on the Ask tab. They are kept in each country's
- * locked database; your choice and key stay sealed apart from it (Vault.keepSecret). Statements have no way here.
+ * locked database; your choice and key stay sealed apart from it (Vault.keepSecret). A statement has no way here, only the hidden outline of a new kind.
  */
 class Cloud(private val session: Session) {
     /** Null until a key is saved. */
@@ -44,13 +44,13 @@ class Cloud(private val session: Session) {
         val m = session.withKey { session.vault.secret(NAME, it) }?.let { runCatching { Json.parse(it) }.getOrNull() } as? Map<*, *>
         val provider = Provider.of(m?.get("provider"))
         choice = if (m == null || provider == null) null
-            else CloudChoice(provider, m["key"].toString(), m["model"].toString(), m["bills"] == true, m["questions"] == true)
+            else CloudChoice(provider, m["key"].toString(), m["model"].toString(), m["bills"] == true, m["questions"] == true, m["layouts"] == true)
     }
 
     fun close() { stop(); talk.clear(); chat = null; chats = emptyList(); choice = null }
 
     fun save(c: CloudChoice?) {
-        val text = c?.let { Json.write(mapOf("provider" to it.provider.code, "key" to it.key, "model" to it.model, "bills" to it.bills, "questions" to it.questions)) }
+        val text = c?.let { Json.write(mapOf("provider" to it.provider.code, "key" to it.key, "model" to it.model, "bills" to it.bills, "questions" to it.questions, "layouts" to it.layouts)) }
         session.withKey { session.vault.keepSecret(NAME, text, it) }
         choice = c
     }
@@ -160,6 +160,12 @@ class Cloud(private val session: Session) {
             trouble = e.message
             null
         }
+    }
+
+    /** Fills in [Shape.FORM] for a statement's hidden outline, when you have turned that on; null when not. Not on the main thread. */
+    fun layouts(): ((String) -> Any?)? {
+        val c = choice?.takeIf { it.layouts && it.model.isNotBlank() } ?: return null
+        return { page -> CloudModel(c, post).fill(Shape.SYSTEM, page, emptyList(), Shape.FORM).let { (filled, tokens) -> count("layouts", tokens); filled } }
     }
 
     // ------------------------------------------------------------ how much it was used: counts only

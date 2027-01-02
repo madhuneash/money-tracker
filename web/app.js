@@ -2165,7 +2165,7 @@ $('importStatements').onclick =async () => {
         if (r.learn) {
           mark(line, 'NEW KIND', file.name);
           const said = await askLayout(file, r);
-          if (said) { answer = { ...answer, ...said }; mark(line, 'READING', file.name); continue; }
+          if (said) { answer = { ...answer, ...said, shape: r.shape }; mark(line, 'READING', file.name); continue; }
           mark(line, 'SKIPPED', `${file.name}: skipped.`);
           break;
         }
@@ -2523,6 +2523,7 @@ async function showModels() {
   $('modelProvider').value = modelView.provider;
   $('modelBills').checked = modelView.bills;
   $('modelQuestions').checked = modelView.questions;
+  $('modelLayouts').checked = modelView.layouts;
   $('modelResult').textContent = '';
   const cloud = modelView.provider !== 'local';
   $('askedOf').textContent = cloud && modelView.questions
@@ -2533,7 +2534,7 @@ async function showModels() {
   $('modelUseTable').replaceChildren();
   row($('modelUseTable'), ['Model', 'For', 'Times', 'Failed', 'Seconds', 'Tokens']);
   for (const u of modelView.use)
-    row($('modelUseTable'), [u.model, u.kind === 'bill' ? 'Bills' : 'Questions', num(String(u.requests)), num(String(u.failed)), num((u.ms / 1000).toFixed(1)), num((u.in + u.out).toLocaleString())]);
+    row($('modelUseTable'), [u.model, { bill: 'Bills', statement: 'New statements' }[u.kind] || 'Questions', num(String(u.requests)), num(String(u.failed)), num((u.ms / 1000).toFixed(1)), num((u.in + u.out).toLocaleString())]);
   await showProvider();
 }
 async function showProvider() {
@@ -2546,6 +2547,7 @@ async function showProvider() {
   // A cloud model starts with nothing allowed: you tick what it may do.
   $('modelBills').checked = chosen && modelView.bills;
   $('modelQuestions').checked = chosen && modelView.questions;
+  $('modelLayouts').checked = chosen && modelView.layouts;
   $('modelName').replaceChildren(modelView.model && chosen ? new Option(modelView.model) : new Option(p.hasKey ? 'Loading…' : 'Save a key first', ''));
   if (!cloud || !p.hasKey) return;
   try { fillModels((await post('/api/models/list', { provider: p.code })).models); }
@@ -2577,7 +2579,7 @@ $('modelKeyForget').onclick = async () => {
 $('modelSave').onclick = async () => {
   const local = $('modelProvider').value === 'local';
   try {
-    await post('/api/models', { provider: $('modelProvider').value, model: $('modelName').value, bills: local || $('modelBills').checked, questions: local || $('modelQuestions').checked });
+    await post('/api/models', { provider: $('modelProvider').value, model: $('modelName').value, bills: local || $('modelBills').checked, questions: local || $('modelQuestions').checked, layouts: local || $('modelLayouts').checked });
     await showModels();
     $('modelResult').textContent = 'Saved.';
   } catch (e) { $('modelResult').textContent = e.message; }

@@ -47,10 +47,17 @@ bank the app works out the layout itself, on the laptop and on the phone:
    **Import the next ones like this without asking**, so you choose the account each time.
 3. If the statement prints no opening and closing balance, you are asked to type them, so the payments can be checked.
 
+If it still cannot make the statement out (a row number before the date, the month before the day, amounts such as
+`1 234,56`, or a bank's own words for its balances), the app asks a model: on the laptop the one on that computer, and on
+either Claude, OpenAI or Gemini if you turned on *Work out new statements* for it in Settings. The model is shown a copy with every letter an x and every digit a 9, and fills in a short form saying where things are.
+The app then reads the real statement with it, shows you the payments as above, and keeps the form, so the next statement
+like it needs no model, on either device once they have synced.
+
 It accepts a statement only when every balance follows from the one before and the payments lead from the opening to
 the closing balance, or add up to the printed totals. Letters, invoices, scans and altered statements are refused.
 **Undo** beside the result removes what the file added, and **Forget** under *Kinds of statement learned* removes what
-was remembered: the bank's web address, its column headings and your account name, nothing else. A sync shares what
+was remembered: the bank's web address, its column headings and your account name, and, where a model helped, how dates and
+amounts are written and the bank's words for its balances. Nothing else. A sync shares what
 was learned, so each kind of statement is asked about once, on whichever device sees it first.
 
 ### HSBC, Monzo, HDFC and City Union Bank

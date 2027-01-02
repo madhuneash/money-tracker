@@ -121,7 +121,9 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
   choose **Money tracker**. After you unlock, it works out what the file is and reads it as if you had picked it under
   Accounts: a statement's payments agree with its balances, and a bill's products add up to its total. When neither (or
   both) can be shown, it asks you. Photos are read as bills, and a CSV asks which account it is from. No copy is kept.
-- **Statements:** Accounts → import a statement PDF or bank CSV. It is read in memory and never saved.
+- **Statements:** Accounts → import a statement PDF or bank CSV. It is read in memory and never saved. If the app can't read that bank's
+  layout and you turned on *Work out new statements* in Settings, your cloud model is shown its outline, with every letter as
+  x and every digit as 9. What it works out is kept, so the next one needs no model.
   Any bank's PDF works: the first from a new bank is shown to you to be named, and after that it is known
   ([how it is checked](USING.md#statement-pdfs-any-bank)). **Undo** beside the result takes out what the file added,
   until the next sync with your laptop. **Forget** under *Kinds of statement learned* makes it ask again.
