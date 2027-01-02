@@ -28,7 +28,7 @@ function Found($file, $line, $what) { $findings.Add(("{0}:{1}  {2}" -f $file, $l
 
 # ---- files that should never be published at all
 $neverFiles = '\.(db|sqlite|bak|pdf|p12|pfx|pem|key|jks|keystore|apk|aab|heic)$|(^|/)(local\.properties|money-tracker\.properties|private-words\.txt)$|token|-key\.txt$'
-$imageOk    = '^android/app/src/main/res/|^android/icon/|^docs/images/' # docs/images: made by scripts\screenshots.ps1 from invented data
+$imageOk    = '^android/app/src/main/res/|^android/icon/|^docs/images/|^packaging/play-store/' # the last two: made from invented data
 foreach ($f in $files) {
     if ($f -match $neverFiles) { Found $f 0 'file type that holds private data or keys' }
     if ($f -match '\.csv$' -and $f -notmatch '^test/fixtures/') { Found $f 0 'CSV outside test/fixtures (bank exports are CSV)' }

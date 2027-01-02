@@ -89,6 +89,12 @@ object Money {
 /** Card and account numbers are never stored: runs of six or more digits are replaced. */
 fun mask(s: String): String = s.replace(Regex("\\d(?:[ -]?\\d){5,}"), "[number]").replace(Regex("\\s+"), " ").trim()
 
+/** A file's name without account numbers; a date such as 2026-10 or 2026-10-31 stays. */
+fun maskFile(name: String): String = name.replace(Regex("\\d(?:[ -]?\\d){5,}")) {
+    if (FILE_DATE.matches(it.value)) it.value else "[number]"
+}.replace(Regex("\\s+"), " ").trim()
+private val FILE_DATE = Regex("20\\d\\d[ -](0[1-9]|1[0-2])([ -](0[1-9]|[12]\\d|3[01]))?")
+
 fun sha(s: String, bytes: Int = 12): String =
     MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(bytes).joinToString("") { "%02x".format(it) }
 

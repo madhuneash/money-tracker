@@ -219,7 +219,8 @@ fun LockScreen(session: Session) {
         val entered = pin
         if (firstRun) {
             when {
-                entered.length < 6 -> scope.launch { wrong("Use at least 6 digits.") }
+                firstPin == null && app.moneytracker.core.Pins.problem(entered) != null ->
+                    scope.launch { wrong(app.moneytracker.core.Pins.problem(entered)!!) }
                 firstPin == null -> { firstPin = entered; pin = ""; message = "" }
                 firstPin != entered -> { firstPin = null; scope.launch { wrong("The PINs did not match. Start again.") } }
                 else -> scope.launch {

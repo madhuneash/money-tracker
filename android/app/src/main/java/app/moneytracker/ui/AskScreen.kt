@@ -57,6 +57,8 @@ fun AskScreen(cloud: Cloud, bottom: Dp, onLeave: () -> Unit, onSetUp: () -> Unit
     }
     var typed by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
+    var reporting by remember { mutableStateOf<Int?>(null) }
+    reporting?.let { n -> ReportSheet("${choice.provider.label}, ${choice.model}", onLeave, { reporting = null }) { cloud.report(n, it); reporting = null } }
     var past by remember { mutableStateOf(false) }
     if (past) PastChats(cloud) { past = false }
     val focus = LocalFocusManager.current
@@ -86,7 +88,7 @@ fun AskScreen(cloud: Cloud, bottom: Dp, onLeave: () -> Unit, onSetUp: () -> Unit
                     }
                 }
             }
-            itemsIndexed(cloud.talk) { _, s -> Bubble(s) }
+            itemsIndexed(cloud.talk) { n, s -> Bubble(s) { reporting = n } }
             // The answer's words as they come; its own figures' check mark follows once it is whole.
             if (cloud.asking) item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -165,7 +167,8 @@ private fun voiceTyping(context: Context): Intent? {
 
 /** What was said: yours to the right. The eye hides the amounts in it, as everywhere. */
 @Composable
-private fun Bubble(s: Said) {
+private fun Bubble(s: Said, onReport: (() -> Unit)? = null) {
+    if (s.reported.isNotEmpty()) { Text("You reported this answer, so it is hidden.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall); return }
     Box(Modifier.fillMaxWidth(), contentAlignment = if (s.mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(Modifier.widthIn(max = 520.dp).padding(start = if (s.mine) 40.dp else 0.dp, end = if (s.mine) 0.dp else 24.dp), shape = RoundedCornerShape(18.dp),
             color = if (s.mine) Palette.CardHigh else Palette.Surface, contentColor = Palette.Text) {
@@ -178,6 +181,7 @@ private fun Bubble(s: Said) {
                 Text(hidden(s.text), color = if (s.trouble) Palette.Red else Palette.Text)
                 if (s.looked.isNotEmpty()) Text("Looked at: " + Ask.looked(s.looked), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 if (s.took.isNotEmpty()) Text(s.took, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                if (!s.mine && !s.trouble && onReport != null) TextLink("Report this answer", onReport, color = Palette.Muted, icon = Icons.Rounded.OutlinedFlag)
             }
         }
     }

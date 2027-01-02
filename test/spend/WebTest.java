@@ -55,6 +55,7 @@ public class WebTest {
             orderDates(t, page, base, store);
             correctedBill(t, page, base, store);
             everySize(t, page, dir);
+            newcomer(t, page, dir);
         } catch (Exception e) {
             e.printStackTrace();
             t.eq("no exception", e.toString(), "suite ran to the end");
@@ -64,6 +65,48 @@ public class WebTest {
             server.stop(0);
         }
         System.exit(t.finish());
+    }
+
+    /** An empty app says where to begin, and shows nothing that only some people have. */
+    static void newcomer(TestKit t, Cdp page, Path dir) throws Exception {
+        Store store = new Store(dir.resolve("new.db"));
+        var server = App.start(store, 0);
+        try {
+            page.go("http://localhost:" + server.getAddress().getPort() + "/#/overview");
+            page.waitFor("!$('firstStep').hidden");
+            t.eq(true, page.eval("$('kpis').hidden"), "no row of zeros");
+            t.eq("", page.eval("$('account').value"), "no bank chosen for you");
+            t.eq("Current account,Credit card,Savings account", page.eval("[...$('accountNames').options].map(o => o.value).join()"), "plain names to choose from");
+            page.eval("$('firstImport').click()");
+            page.waitFor("location.hash === '#/import'");
+            store.opening("Northgate current", java.time.LocalDate.of(2026, 11, 1), 10000);
+            store.add("Northgate current", Csv.parse("02/11/2026,SALARY,2000.00\n03/11/2026,TO SAVINGS POT,-200.00\n04/11/2026,CREDIT CARD PAYMENT,-50.00\n", false), "statement", "northgate-2026-11.pdf");
+            store.saveBill(new java.util.HashMap<>(Store.map("shop", "Corner Cafe", "date", "2026-11-05", "total", 600L, "tender", "card", "items",
+                    List.of(Store.map("name", "Coffee", "quantity", 1, "pence", 600L)))));
+            page.go("http://localhost:" + server.getAddress().getPort() + "/?again#/overview");
+            page.waitFor("$('kpis').innerText.toLowerCase().includes('carried forward')");
+            t.eq(true, page.eval("$('firstStep').hidden"), "begun");
+            t.eq(false, page.eval("document.querySelector('main').innerText.includes('India')"), "nothing about India");
+            t.eq(true, page.eval("$('kpis').innerText.includes('£50.00 moved to an account or card with no statement here')"), "a repayment to a card not here is said");
+            t.eq("Northgate current", page.eval("$('accountNames').options[0].value"), "your own account first");
+            page.eval("location.hash = '#/goals'");
+            page.waitFor("document.body.innerText.includes('£2,044.00')"); // 100 + 2000 - 200 - 50 - 6, and 200 saved
+            page.eval("location.hash = '#/transactions'");
+            page.waitFor("$('transactions').innerText.includes('Corner Cafe')");
+            page.eval("[...[...$('transactions').rows].find(r => r.innerText.includes('Corner Cafe')).querySelectorAll('button')].find(b => b.textContent === 'Remove').click()");
+            page.waitFor("$('transactions').innerText.includes('Yes, remove')");
+            page.eval("[...$('transactions').querySelectorAll('button')].find(b => b.textContent === 'Yes, remove').click()");
+            page.waitFor("!$('transactions').innerText.includes('Corner Cafe')");
+            page.eval("$('gear').click(); $('backupMake').click()");
+            t.eq("Choose a password for the backup first.", page.eval("$('backupResult').textContent"), "a backup needs a password");
+            page.eval("$('backupPassword').value = 'short'; $('backupMake').click()");
+            page.waitFor("$('backupResult').textContent.includes('at least 10')");
+            page.eval("$('backupPassword').value = 'madeup password'; $('backupMake').click()");
+            page.waitFor("$('backupResult').textContent.startsWith('Saved to your downloads as money-tracker-laptop-')");
+            t.eq("[]", page.errors.toString(), "no page errors");
+        } finally {
+            server.stop(0);
+        }
     }
 
     /** Ordered on 31 August and paid on 2 September: listed in September with its order date, and pointed to from August. */
@@ -134,14 +177,14 @@ public class WebTest {
         page.go(base);
         page.waitFor("$('giftCards').querySelectorAll('details').length === 2");
         page.eval("$('usedBefore').value = '2025-12-01'; $('usedBefore').oninput()");
-        t.eq("1 card with £100.00 left on it.", page.eval("$('usedNote').textContent"), "says what it will close");
+        t.eq("1 card with £80.00 left on it.", page.eval("$('usedNote').textContent"), "says what it will close");
         page.eval("$('markUsed').click()");
         page.waitFor("$('giftCards').textContent.includes('1 used up')");
         t.eq(spent, (long) store.linesForPhone().size(), "no spending made up");
         t.eq("2025-11-30", store.giftCards().get(1).get("closed"), "bills until then can still go on it");
         page.eval("[...$('toast').querySelectorAll('button')].find(b => b.textContent === 'Undo').click()");
         page.waitFor("!$('giftCards').textContent.includes('1 used up')");
-        t.eq(10000L, store.giftCards().get(1).get("left"), "put back");
+        t.eq(8000L, store.giftCards().get(1).get("left"), "put back");
     }
 
     /** A fuller invented household: empty forms, messages, Undo, Esc and the groceries checks, then every page at three sizes. */

@@ -119,6 +119,35 @@ public final class Database {
             Files.copy(file, file.resolveSibling(file.getFileName() + suffix), StandardCopyOption.REPLACE_EXISTING);
     }
 
+    /** The whole database as it is now, in one piece, whatever else has it open. */
+    public byte[] snapshot() throws IOException {
+        Path copy = Files.createTempFile(file.getParent(), "backup", ".tmp");
+        try {
+            Files.delete(copy); // SQLite makes it
+            run("VACUUM INTO '" + copy.toString().replace("'", "''") + "'");
+            return Files.readAllBytes(copy);
+        } finally {
+            Files.deleteIfExists(copy);
+        }
+    }
+
+    /** Replaces everything in this database with what is in another file, in one step. */
+    void replaceFrom(Path other) {
+        try (Statement s = connection.createStatement()) {
+            s.executeUpdate("restore from '" + other.toString().replace("'", "''") + "'"); // the driver's own command
+        } catch (SQLException e) {
+            throw new IllegalStateException("The backup could not be put back.", e);
+        }
+    }
+
+    void close() {
+        try {
+            connection.close();
+        } catch (SQLException e) {
+            throw new IllegalStateException("The database could not be closed.", e);
+        }
+    }
+
     public interface Work<T> {
         public T run() throws IOException;
     }

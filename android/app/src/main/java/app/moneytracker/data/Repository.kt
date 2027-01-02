@@ -199,6 +199,9 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             .use { if (it.moveToFirst()) Triple(it.getString(0), it.getInt(1), it.getString(2)) else null }
 
     /** Notes that the gift card payment [gift] paid the rest of the bill on [payment]. */
+    /** Whether part of this bill was noted as paid by gift card. */
+    private fun partOf(payment: String): Boolean = order(payment)?.third.orEmpty().isNotEmpty()
+
     private fun putPart(payment: String, gift: String) {
         val before = order(payment)
         if (payment.isNotEmpty() && before?.third != gift) putOrder(payment, before?.first.orEmpty(), before?.second ?: 1, gift, now())
@@ -603,13 +606,14 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
         for (p in waiting) {
             val shop = (p[3] as String).lowercase(Locale.UK)
             val word = shop.split(Regex("[ '&-]")).first().takeIf { it.length > 2 } ?: shop
-            val found = db.rawQuery("""SELECT id, manual, abs(julianday(date) - julianday(?)) AS gap,
+            var found: List<List<Any>> = db.rawQuery("""SELECT id, manual, abs(julianday(date) - julianday(?)) AS gap,
                     EXISTS (SELECT 1 FROM items i WHERE i.transaction_id = t.id) AS listed
                 FROM transactions t WHERE account NOT IN (?, 'Gift card', 'Cash') AND pence = ?
                   AND julianday(date) - julianday(?) BETWEEN -1 AND 4 AND instr(replace(lower(description), 'amzn', 'amazon'), ?) > 0 ORDER BY listed, gap""",
                 arrayOf(p[1] as String, AWAITING, (p[2] as Long).toString(), p[1] as String, word)).use { c ->
                 buildList { while (c.moveToNext()) add(listOf(c.getString(0), c.getInt(1), c.getDouble(2), c.getInt(3))) }
             }
+            if (found.isEmpty()) found = bySum(p[0] as String, p[1] as String, p[2] as Long, word)
             if (found.isEmpty()) continue
             val best = found[0]
             if (found.size > 1 && found[1][2] == best[2] && found[1][3] == best[3]) continue // two fit: left waiting
@@ -626,6 +630,18 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
             swapped++
         }
         return swapped + joinWaiting().size + coverByGift().size
+    }
+
+    /** A waiting bill whose total was misread: its items add up to what the bank took from that shop in those days. */
+    private fun bySum(id: String, date: String, pence: Long, word: String): List<List<Any>> {
+        val sum = itemsOf(id).sumOf { it.pence }
+        if (sum <= 0 || sum == -pence || partOf(id)) return emptyList()
+        return db.rawQuery("""SELECT id, manual, abs(julianday(date) - julianday(?)) AS gap, 0 AS listed FROM transactions t
+            WHERE account NOT IN (?, 'Gift card', 'Cash') AND pence = ? AND julianday(date) - julianday(?) BETWEEN -1 AND 4
+              AND instr(replace(lower(description), 'amzn', 'amazon'), ?) > 0 AND NOT EXISTS (SELECT 1 FROM items i WHERE i.transaction_id = t.id) ORDER BY gap""",
+            arrayOf(date, AWAITING, (-sum).toString(), date, word)).use { c ->
+            buildList { while (c.moveToNext()) add(listOf<Any>(c.getString(0), c.getInt(1), c.getDouble(2), c.getInt(3))) }
+        }
     }
 
     /**
@@ -728,9 +744,21 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
                 (if (b.date == p[1]) "" else " It is listed on that date, marked as ordered on ${b.date}.") +
                 if (b.sum == b.total) "" else " Check the items: they add up to ${Money.format(b.sum)}, not ${Money.format(b.total)}.", p[0] as String)
         }
+        // One figure misread: the items add up to just what the bank took, so the total printed was read wrong.
+        if (b.sum != b.total && b.sum > b.gift && b.tender != "gift" && onlyPayment(b.sum - b.gift, b.date, word)) {
+            val r = match(b.copy(total = b.sum))
+            if (r.status == "saved") return r.copy(note = r.note + " Its total was read as ${Money.format(b.total)}, but its items and the bank both say ${Money.format(b.sum)}.")
+            if (r.status != "review") return r
+        }
         if (b.tender == "gift") return BillResult("review", "Paid with a gift card.")
         return BillResult("review", "No payment of ${Money.format(b.due)} at ${b.shop} yet. It is tried again after each import or sync.")
     }
+
+    /** Whether the bank took exactly this much at the shop in those days, once, for a payment with no bill yet. */
+    private fun onlyPayment(pence: Long, date: String, word: String): Boolean = db.rawQuery("""SELECT COUNT(*) FROM transactions t
+        WHERE pence = ? AND account NOT IN (?, 'Gift card') AND julianday(date) - julianday(?) BETWEEN -1 AND 4
+          AND instr(replace(lower(description), 'amzn', 'amazon'), ?) > 0 AND NOT EXISTS (SELECT 1 FROM items i WHERE i.transaction_id = t.id)""",
+        arrayOf((-pence).toString(), AWAITING, date, word)).use { it.moveToFirst() && it.getInt(0) == 1 }
 
     private fun keepBill(b: BillDraft, note: String): String {
         val id = sha("bill|${b.shop}|${b.date}|${b.total}|" + b.items.joinToString("|") { "${it.name}:${it.pence}" })
@@ -1336,7 +1364,7 @@ class Repository private constructor(private val db: SQLiteDatabase, val country
     fun renameGiftCard(cardId: String, label: String) = transaction {
         val name = mask(label).trim()
         GiftCards.nameProblem(name)?.let { throw IllegalArgumentException(it) }
-        if (giftCards().none { it.id == cardId }) throw IllegalArgumentException("That card is not known yet. Sync with your laptop.")
+        if (giftCards().none { it.id == cardId }) throw IllegalArgumentException("That card is not known yet.")
         queue(GiftAction("rename", card = cardId, label = name))
     }
 

@@ -12,10 +12,6 @@ import java.util.*;
  * on the same database as Store, under Store's lock.
  */
 public final class Extras {
-    private static final List<String> BANKS = List.of("HSBC Rewards credit card", "HSBC debit", "Monzo");
-    /** The accounts PerksAtWork is paid from. */
-    private static final List<String> CARD_PAYERS = List.of("HSBC Rewards credit card", "HSBC debit");
-
     private final Store store;
     private final Database db;
 
@@ -36,7 +32,10 @@ public final class Extras {
     /** The date up to which every account that pays for cards has been imported. */
     private String covered() {
         String earliest = null;
-        for (String account : CARD_PAYERS) {
+        // The accounts gift cards have been bought from before; until there is one, any may be.
+        List<String> payers = db.rows("SELECT DISTINCT account FROM spend_lines WHERE category = 'Gift cards' AND pence < 0 AND account <> 'Cash' "
+                + "AND lower(description) LIKE '%perks%at%wor%'").stream().map(r -> (String) r.get("account")).toList();
+        for (String account : payers.isEmpty() ? store.accountNames() : payers) {
             if (db.value("SELECT MAX(date) FROM spend_lines WHERE account = ?", account) instanceof String last
                     && (earliest == null || last.compareTo(earliest) < 0)) earliest = last;
         }
@@ -103,11 +102,12 @@ public final class Extras {
      */
     public List<Map<String, Object>> reminders(LocalDate today) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (String account : BANKS) {
+        for (String account : store.accountNames()) {
             if (!(db.value("SELECT MAX(date) FROM spend_lines WHERE account = ?", account) instanceof String last))
                 continue;
             LocalDate due = LocalDate.parse(last).plusMonths(1);
-            if (!today.isBefore(due))
+            // One not added to for half a year is probably closed.
+            if (!today.isBefore(due) && today.isBefore(LocalDate.parse(last).plusMonths(6)))
                 out.add(Store.map("kind", "statement", "text", "Upload the latest " + account
                         + " statement. The last one ends " + last + " and the next was due " + due + "."));
         }

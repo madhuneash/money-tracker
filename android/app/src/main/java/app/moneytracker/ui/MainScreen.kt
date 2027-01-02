@@ -226,14 +226,15 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                 }
                 password = null
                 done += r
-                mark(n, if (r.error != null) Staged(r.name, Staged.Status.FAILED, r.error ?: "")
+                mark(n, if (r.error?.startsWith("Skipped") == true) Staged(r.name, Staged.Status.SKIPPED, r.error ?: "")
+                    else if (r.error != null) Staged(r.name, Staged.Status.FAILED, r.error ?: "")
                     else Staged(r.name, Staged.Status.DONE, "${r.added} new"))
             }
             results = done
             session.reload()
             busy = false
             val added = results.sumOf { it.added }
-            val said = if (results.any { it.error != null }) "Some files could not be imported." else "Added $added new transactions."
+            val said = if (results.any { it.error?.startsWith("Skipped") == false }) "Some files could not be imported." else "Added $added new transactions."
             toast(said)
             Notices.post(Icons.Rounded.UploadFile, "Statement import finished", said + " " + results.joinToString(", ") { it.name })
         }
@@ -368,8 +369,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
         scope.launch { try { addShared(bills, statements, null) } finally { sorting = false } }
     }
     session.sharedToAsk.firstOrNull()?.takeIf { !busy && !sorting }?.let { sent ->
-        val accounts = (accountsFor(session.country) + session.entries.map { it.account }
-            .filter { it !in app.moneytracker.core.Ledger.NOT_BANK && it != app.moneytracker.core.Ledger.AWAITING }).distinct()
+        val accounts = accountsFor(session.country, session.entries)
         fun done() { session.sharedToAsk -= sent }
         ShareSheet(sent, accounts,
             onBill = { files -> done(); scope.launch { addShared(files, emptyList(), null) } },
@@ -481,6 +481,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
                     Tab.STATS -> StatsScreen(session.entries, session.budgets, session.categories,
                         onSetBudget = { c, p -> runCatching { session.repo?.setBudget(c, p); session.reload() }.onFailure { toast(it.message ?: "") } },
                         gifts = gifts, onOpen = { open = it }, openings = session.openings, parents = session.parents, shown = session.shown,
+                        onImport = { session.holdLock(); pickPdfs.launch(arrayOf("application/pdf")) },
                         unsorted = unsorted.sumOf { it.payments.size }, onSort = { sortingOut = true },
                         notice = {
                             TripsLine(session.trips, java.time.LocalDate.now()) { tripsAt = "" }
@@ -654,7 +655,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
             giftValue = remember(e) { session.repo?.takeIf { e.category == app.moneytracker.core.Categories.GIFT_CARDS }?.giftValue(e.id) },
             onGiftValue = { face ->
                 runCatching { session.repo!!.setGiftValue(e.id, face) }
-                    .onSuccess { session.reload(); open = null; toast("Saved. It reaches the laptop at the next sync.") }
+                    .onSuccess { session.reload(); open = null; toast("Saved.") }
                     .onFailure { toast(it.message ?: "Could not save.") }
             })
     }
@@ -680,7 +681,7 @@ fun MainScreen(session: Session, gifts: @Composable () -> Unit, laptop: @Composa
 
     AnimatedVisibility(adding, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         BackHandler { adding = false }
-        AddScreen(session.categories, accountsFor(session.country), onClose = { adding = false },
+        AddScreen(session.categories, accountsFor(session.country, session.entries), onClose = { adding = false },
             parents = session.parents, onNewCategory = newCategory,
             payees = remember(session.entries) { recentPayees(session.entries).map { it.first } },
             usual = remember(session.entries) { recentPayees(session.entries).toMap() }) { date, account, payee, pence, category, note ->

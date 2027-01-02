@@ -42,7 +42,7 @@ class SpeedOnDeviceTest {
         try {
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Choose a PIN").fetchSemanticsNodes().isNotEmpty() }
             repeat(2) {
-                for (d in "123456") compose.onAllNodesWithText(d.toString()).onFirst().performClick()
+                for (d in "135792") compose.onAllNodesWithText(d.toString()).onFirst().performClick()
                 if (it == 0) compose.onNodeWithText("Next").performClick()
                 compose.waitForIdle()
             }

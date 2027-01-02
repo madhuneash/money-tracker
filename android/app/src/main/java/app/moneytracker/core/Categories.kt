@@ -36,7 +36,7 @@ object Categories {
 
     val ALL = listOf(
         "Groceries", "Eating out", "Shopping", "Electronics & home", "Transport", "Bills",
-        "Subscriptions", "Health", "Entertainment", "Cash", "Fees & interest", INDIA, SAVINGS, GIFT_CARDS,
+        "Subscriptions", "Health", "Entertainment", "Travel", "Loans", "Cash", "Fees & interest", INDIA, SAVINGS, GIFT_CARDS,
         INCOME, TRANSFER, OTHER)
 
     private val BUILT_IN = linkedMapOf<String, Regex>()
@@ -58,10 +58,12 @@ object Categories {
         // Order matters: "amazon prime" and "uber eats" must win over "amazon" and "uber".
         rule(INDIA, "remitly|western union|taptap ?send|money2india|remit2india")
         rule(INCOME, "pwr thank you")
-        rule(GIFT_CARDS, "voucherstore|perks ?at ?wor")
+        rule(GIFT_CARDS, "voucherstore|perks ?at ?wor|gift ?cards?\\b|e-?gift|gift voucher")
+        rule(SAVINGS, "(to|from|into) (my |the )?([\\p{L}]+ )?savings\\b|savings (pot|a/?c|account|goal|vault|space)") // before transfers: "transfer to savings"
         rule(TRANSFER, "payment received|payment - thank you|credit card payment|hsbc card pymt|pot transfer|transfer (to|from)")
         rule("Fees & interest", "interest\\b|late fee|overdraft|non-sterling|annual fee")
         rule("Subscriptions", "netflix|spotify|disney ?\\+|disney plus|amazon prime|prime video|apple\\.com/bill|youtube|icloud|google one|audible|puregym|the gym")
+        rule("Travel", "booking\\.com|airbnb|expedia|hotels?\\.com|hotel\\b|hostel|premier inn|travelodge|hilton|marriott|easyjet|ryanair|british airways|jet2|wizz ?air|airlines?\\b|loveholidays|tui\\b|eurostar|eurotunnel") // before shops and food: "hotel restaurant"
         rule("Eating out", "uber ?\\*? ?eats|deliveroo|just ?eat|mcdonald|kfc\\b|greggs|costa|starbucks|pret\\b|nando|domino|pizza|restaurant|cafe\\b|subway\\b")
         rule("Groceries", "tesco|lidl|waitrose|iceland|sainsbury|asda|aldi|morrisons|co-?op\\b|m&s food|ocado")
         rule("Electronics & home", "argos|currys|ikea|b&q|screwfix|john lewis")
@@ -78,16 +80,20 @@ object Categories {
         rule("Insurance", "insurance|aviva|admiral|direct line")
         rule("Rent", "rent\\b|lettings?\\b")
         rule(BILLS, "mortgage")
+        rule("Loans", "student loan|loans?\\b|car finance")
         rule("Health", "boots\\b|superdrug|pharmacy|dentist|optician|specsavers")
         rule("Entertainment", "cinema|odeon|vue\\b|cineworld|steam\\b|playstation|xbox|ticketmaster")
         rule("Cash", "atm\\b|cash withdrawal|cashpoint")
 
         // The same as the laptop. Order matters here too: interest paid to you is income, charges are fees.
         india(INCOME, "salary|int\\.? ?pd|credit interest|interest credit|interest paid|cashback")
+        india(GIFT_CARDS, "gift ?cards?\\b|e-?gift|gift voucher")
+        india(SAVINGS, "(to|from|into) (my |the )?([\\p{L}]+ )?savings\\b|savings (pot|a/?c|account|goal|vault|space)")
         india(TRANSFER, "credit card payment|cc payment|card bill pay|self transfer|own account|sweep")
         india("Fees & interest", "charges?\\b|chrg|chgs|annual fee|late fee|penal|interest|gst\\b|sms alert")
         india("Subscriptions", "netflix|hotstar|jiocinema|jio cinema|spotify|prime video|amazon prime|youtube|zee5|sonyliv|google one|icloud")
         india("Eating out", "swiggy(?! ?instamart)|zomato|domino|mcdonald|kfc\\b|starbucks|cafe\\b|restaurant|bakery|pizza|eatfit")
+        india("Travel", "makemytrip|goibibo|cleartrip|yatra|oyo\\b|air ?india|indigo|booking\\.com|airbnb|airlines?\\b")
         india("Groceries", "bigbasket|big basket|blinkit|zepto|instamart|dmart|d mart|jiomart|reliance fresh|reliance smart|more retail|spencer|nilgiris|supermarket|kirana")
         india("Electronics & home", "croma|reliance digital|vijay sales|ikea|pepperfry|urban ?company")
         india("Shopping", "amazon|amzn|flipkart|myntra|ajio|meesho|nykaa|tata ?cliq|lifestyle|westside|trends")
@@ -99,7 +105,8 @@ object Categories {
         india("Water", "water tax|water bill")
         india("Insurance", "lic\\b|insurance|premium")
         india("Rent", "rent\\b")
-        india(BILLS, "property tax|maintenance|emi\\b|loan")
+        india(BILLS, "property tax|maintenance")
+        india("Loans", "emi\\b|loan")
         india("Health", "apollo|pharmeasy|1mg|medplus|netmeds|pharmacy|medical|hospital|clinic|diagnostic|lab\\b")
         india("Entertainment", "bookmyshow|pvr|inox|cinema|steam\\b|playstation")
         india("Cash", "atm\\b|atw-|nwd-|cash wdl|cash withdrawal|cwdr")
@@ -118,7 +125,9 @@ object Categories {
         val d = description.lowercase(Locale.UK)
         // Longest of your keywords wins, so a specific rule beats a general one.
         userRules.keys.filter { d.contains(it) }.maxByOrNull { it.length }?.let { return userRules.getValue(it) }
-        for ((category, pattern) in if (country == Country.INDIA) IN_INDIA else BUILT_IN) if (pattern.containsMatchIn(d)) return category
+        for ((category, pattern) in if (country == Country.INDIA) IN_INDIA else BUILT_IN)
+            // A loan paid out to you is not a payment taken off it.
+            if (pattern.containsMatchIn(d) && !(pence > 0 && category == "Loans")) return category
         return if (pence > 0) INCOME else OTHER
     }
 

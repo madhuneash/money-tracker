@@ -290,8 +290,28 @@ public final class App {
             send(x, 403, "text/plain", "Forbidden");
             return;
         }
-        byte[] bytes = x.getRequestBody().readNBytes(MAX_BODY + 1);
-        if (bytes.length > MAX_BODY) throw new IllegalArgumentException("File is too large.");
+        int most = path.equals("/api/restore") ? Backup.LARGEST : MAX_BODY;
+        byte[] bytes = x.getRequestBody().readNBytes(most + 1);
+        if (bytes.length > most) throw new IllegalArgumentException("File is too large.");
+        if (path.equals("/api/backup")) {
+            // Every country's data in one locked file. The password is used here and kept nowhere.
+            Map<String, byte[]> all = new LinkedHashMap<>();
+            String wrong = Backup.problem(text(object(new String(bytes, StandardCharsets.UTF_8)), "password"));
+            if (wrong != null) throw new IllegalArgumentException(wrong);
+            for (var e : stores.entrySet()) all.put(e.getKey().code, e.getValue().snapshot());
+            send(x, 200, "application/octet-stream", Backup.seal(all, text(object(new String(bytes, StandardCharsets.UTF_8)), "password")));
+            return;
+        }
+        if (path.equals("/api/restore")) {
+            String password = x.getRequestHeaders().getFirst("X-Backup-Password");
+            Map<String, byte[]> all = Backup.open(bytes, password == null ? "" : URLDecoder.decode(password, StandardCharsets.UTF_8));
+            for (var e : all.entrySet()) {
+                Store target = stores.get(Country.of(e.getKey()));
+                if (target != null) target.restore(e.getValue());
+            }
+            send(x, 200, "application/json", Json.write(Map.of("restored", all.size())));
+            return;
+        }
         if (path.equals("/api/statement")) {
             // Read in memory only. The bank decides the country, whichever one the page is showing. Only the
             // transactions are kept: the file, its password, and the name, address and account number printed
@@ -393,7 +413,7 @@ public final class App {
                 }
                 List<String> names = store.categories().stream().filter(c -> !c.equals(Store.GIFT_CARDS)).toList();
                 Query q = Query.fromReply(
-                        model.ask(Assistant.prompt(question, java.time.LocalDate.now(), names)), names);
+                        model.ask(Assistant.prompt(question, java.time.LocalDate.now(), names, store.accountNames())), names, store.accountNames());
                 Map<String, Object> answer = store.find(q);
                 answer.put("query", q.view());
                 result = answer;
@@ -538,6 +558,7 @@ public final class App {
                 result = Store.map("note", store.setShop(text(m, "id"), text(m, "shop")));
             }
             case "/api/bill/delete" -> store.dropBill(text(object(body), "id"));
+            case "/api/payment/remove" -> store.removeBillPayment(text(object(body), "id"));
             case "/api/product/undo" -> store.undoAutoName(text(object(body), "name"));
             case "/api/product/rename" -> {
                 Map<?, ?> m = object(body);
@@ -628,7 +649,10 @@ public final class App {
     }
 
     private static void send(HttpExchange x, int status, String type, String body) throws IOException {
-        byte[] b = body.getBytes(StandardCharsets.UTF_8);
+        send(x, status, type, body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void send(HttpExchange x, int status, String type, byte[] b) throws IOException {
         x.getResponseHeaders().set("Content-Type", type);
         x.getResponseHeaders().set("Cache-Control", "no-store");
         x.getResponseHeaders().set("X-Content-Type-Options", "nosniff");

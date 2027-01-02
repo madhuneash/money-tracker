@@ -48,6 +48,8 @@ fun StatsScreen(
     savingsStart: Long = 0, onSavingsStart: (Long) -> Unit = {},
     /** How many payments have no category yet, and what opens the page to file them. */
     unsorted: Int = 0, onSort: () -> Unit = {},
+    /** Chooses statements to import, offered while there is nothing here yet. */
+    onImport: () -> Unit = {},
     /** Something to say above the chart, such as that a backup is due. */
     notice: @Composable () -> Unit = {},
 ) {
@@ -111,7 +113,8 @@ fun StatsScreen(
         }
         Box(Modifier.weight(1f).swipeToStep(step).testTag("month swipe")) {
             when (tab) {
-                StatsTab.STATS -> Breakdown(head, foot, remember(shown, month) { Ledger.within(shown, ym.atDay(1), ym.atEndOfMonth()) }, ym, onOpen, available = brought + totals.income, parents = parents, unsorted = unsorted, onSort = onSort)
+                StatsTab.STATS -> Breakdown(head, foot, remember(shown, month) { Ledger.within(shown, ym.atDay(1), ym.atEndOfMonth()) }, ym, onOpen, available = brought + totals.income, parents = parents, unsorted = unsorted, onSort = onSort,
+                    onFirst = if (entries.isEmpty()) onImport else null)
                 StatsTab.BUDGET -> Budgets(head, foot, entries, ym, budgets, categories, onSetBudget, parents, shown, onOpen)
                 StatsTab.GIFTS, StatsTab.SAVINGS -> {}
             }
@@ -121,7 +124,7 @@ fun StatsScreen(
 
 @Composable
 private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit, inMonth: List<Entry>, month: YearMonth, onOpen: (Entry) -> Unit, available: Long = 0,
-                      parents: Map<String, String> = emptyMap(), unsorted: Int = 0, onSort: () -> Unit = {}) {
+                      parents: Map<String, String> = emptyMap(), unsorted: Int = 0, onSort: () -> Unit = {}, onFirst: (() -> Unit)? = null) {
     val shares = remember(inMonth, parents) { Ledger.byCategory(inMonth, parents) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     // Closed again when the month changes.
@@ -130,7 +133,10 @@ private fun Breakdown(head: @Composable () -> Unit, foot: @Composable () -> Unit
     LazyColumn(Modifier.testTag("spending list"), contentPadding = PaddingValues(bottom = 96.dp)) {
         item { head() }
         item {
-            if (shares.isEmpty()) Empty(Icons.Rounded.DonutLarge, "No spending this month", "Swipe sideways to see another month.")
+            if (onFirst != null) Empty(Icons.Rounded.UploadFile, "Start with a bank statement",
+                "Download a statement PDF from your bank's website or app, then import it here. Your spending, income and balance fill in by themselves.",
+                "Import your first statement", onFirst, short = "Import a statement")
+            else if (shares.isEmpty()) Empty(Icons.Rounded.DonutLarge, "No spending this month", "Swipe sideways to see another month.")
             else Ring(shares, total, month, available)
         }
         if (unsorted > 0) item {

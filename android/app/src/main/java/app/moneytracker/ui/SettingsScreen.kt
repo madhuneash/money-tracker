@@ -115,6 +115,18 @@ fun SettingsScreen(session: Session, laptop: @Composable () -> Unit, toast: (Str
                     else "Last backup ${last.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK))}") { backingUp = true }
             }
         }
+        item { Heading("ABOUT") }
+        item {
+            SectionCard {
+                Item(Icons.Rounded.PrivacyTip, "Privacy policy", "What stays on this phone and what you can choose to send") {
+                    session.holdLock()
+                    if (!openPage(activity, PRIVACY_POLICY)) toast("No browser could be opened. The policy is on the app's store page too.")
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Money tracker ${app.moneytracker.BuildConfig.VERSION_NAME}. It keeps records only: it cannot move money, and it gives no financial advice.",
+                    color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 
     if (changing) PinChangeDialog(onDismiss = { changing = false }) { pin ->
@@ -143,7 +155,8 @@ private fun Item(icon: ImageVector, title: String, hint: String, onClick: () -> 
 private fun PinChangeDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var a by remember { mutableStateOf("") }
     var b by remember { mutableStateOf("") }
-    val ok = a.length in 6..12 && a == b
+    val weak = if (a.length < 6) null else app.moneytracker.core.Pins.problem(a)
+    val ok = a.length in 6..12 && a == b && weak == null
     FormSheet(onDismissRequest = onDismiss, title = { Text("New PIN") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,7 +165,7 @@ private fun PinChangeDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
                 // Always there, so the boxes do not move when it has something to say.
-                Text(if (b.isNotEmpty() && a != b) "The PINs do not match." else "", minLines = 1, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
+                Text(weak ?: if (b.isNotEmpty() && a != b) "The PINs do not match." else "", minLines = 1, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { TextButton(onClick = { onSave(a) }, enabled = ok) { Text("Save") } },

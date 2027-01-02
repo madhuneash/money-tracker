@@ -173,7 +173,7 @@ public final class BillMatch {
             return Store.map("status", "saved", "free", true,
                     "note", "Free with rewards: nothing to pay, items recorded.");
         if (lines.isEmpty() || total <= 0)
-            return review("No total could be read.");
+            return review("No total could be read." + (total <= 0 && sum > 0 ? " The items add up to " + store.money(sum) + "." : ""));
         String word = shop.split("[ '&]")[0].length() > 2 ? shop.split("[ '&]")[0] : shop;
 
         // A bill saved before its discounts were kept gains them when it is uploaded again.
@@ -223,6 +223,15 @@ public final class BillMatch {
                 matched.put("payment", p.get("id"));
                 return matched;
             }
+            // One figure misread: the items add up to just what the bank took, so the total printed was read wrong.
+            if (!addsUp && sum > gift && onlyPayment(sum - gift, date, word)) {
+                Map<String, Object> right = new LinkedHashMap<>(bill);
+                right.put("total", sum);
+                Map<String, Object> result = match(right);
+                if ("saved".equals(result.get("status")))
+                    result.put("note", result.get("note") + " Its total was read as " + store.money(total) + ", but its items and the bank both say " + store.money(sum) + ".");
+                if (!"review".equals(result.get("status"))) return result;
+            }
             // A second copy of a bill already linked would count its items twice.
             if (db.number("SELECT COUNT(*) FROM spend_lines s WHERE s.pence = ? AND instr(" + Store.shopText("s.description") + ", ?) > 0 "
                     + "AND julianday(s.date) - julianday(?) BETWEEN -1 AND 4 "
@@ -239,6 +248,13 @@ public final class BillMatch {
                 Store.GIFT_ACCOUNT, LocalDate.parse(date).plusDays(4).toString()) == 0)
             return review("No payment matches yet. Upload it again after the next statement.");
         return giftCard(date, word, total, lines);
+    }
+
+    /** Whether the bank took exactly this much at the shop in those days, once, for a payment with no bill yet. */
+    private boolean onlyPayment(long pence, String date, String word) {
+        return db.number("SELECT COUNT(*) FROM spend_lines s WHERE s.pence = ? AND s.kind = 'spend' AND s.account NOT IN (?, ?) "
+                + "AND julianday(s.date) - julianday(?) BETWEEN -1 AND 4 AND instr(" + Store.shopText("s.description") + ", ?) > 0 "
+                + "AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = s.id)", -pence, Store.GIFT_ACCOUNT, Store.AWAITING, date, word) == 1;
     }
 
     private Map<String, Object> giftCard(String date, String word, long total, List<Receipts.Line> lines)

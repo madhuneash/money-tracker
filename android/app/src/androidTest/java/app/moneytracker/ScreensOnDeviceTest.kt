@@ -84,15 +84,17 @@ class ScreensOnDeviceTest {
         see("Choose a PIN")
         pin("123")
         see("Use at least 6 digits.")
-        pin("123456")
+        pin("135792")
         see("Enter it again")
         pin("654321")
         see("The PINs did not match")
         see("Choose a PIN")
-        pin("123456")
+        pin("135792")
         see("Enter it again")
-        pin("123456")
+        pin("135792")
         compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+
+        see("Import your first statement")
 
         // ---- a cash payment typed in, during a trip
         val session = (androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>() as MoneyTrackerApp).session
@@ -222,10 +224,10 @@ class ScreensOnDeviceTest {
         see(name(now.plusMonths(2)))
         swipe(2, back = true)
         see(name(now))
-        // ---- gift cards, in place of the old Ask tab: none until the laptop sends them
+        // ---- gift cards: none yet, and nothing about a laptop on a phone that has none
         compose.onAllNodesWithText("Gift cards").onFirst().performClick()
         see("No gift cards here yet")
-        see("Nothing waiting to sync")
+        compose.onAllNodesWithText("Nothing waiting to sync").fetchSemanticsNodes().let { assertTrue("no sync without a laptop", it.isEmpty()) }
         compose.onAllNodesWithText("Ask").fetchSemanticsNodes().let { assertTrue("no Ask tab", it.isEmpty()) }
         // Back to Spending, the first of the Stats tab's own tabs.
         tap("Spending")
@@ -272,7 +274,7 @@ class ScreensOnDeviceTest {
         see("Enter your PIN")
         pin("999999")
         see("Wrong PIN", 15_000)
-        pin("123456")
+        pin("135792")
         compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
         // ---- after an update the PIN's length is not known yet: it still opens on the last digit, with no OK
@@ -282,7 +284,7 @@ class ScreensOnDeviceTest {
         scenario!!.recreate()
         see("Enter your PIN")
         check(compose.onAllNodesWithText("OK").fetchSemanticsNodes().isEmpty()) { "an OK button is back" }
-        pin("123456")
+        pin("135792")
         compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
         // ---- Settings offers a backup, and no longer a way to erase everything

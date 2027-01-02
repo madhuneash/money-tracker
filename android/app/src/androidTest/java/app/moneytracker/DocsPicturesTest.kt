@@ -76,10 +76,10 @@ class DocsPicturesTest {
         try {
             see("Choose a PIN")
             shot("phone-pin")
-            for (d in "123456") tap(d.toString())
+            for (d in "135792") tap(d.toString())
             tap("Next")
             see("Enter it again")
-            for (d in "123456") tap(d.toString())
+            for (d in "135792") tap(d.toString())
             compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
 
             val repo = app.session.repo!!

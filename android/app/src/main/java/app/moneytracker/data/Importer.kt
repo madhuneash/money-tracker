@@ -12,6 +12,7 @@ import app.moneytracker.core.Opened
 import app.moneytracker.core.Row
 import app.moneytracker.core.Statements
 import app.moneytracker.core.Unreadable
+import app.moneytracker.core.maskFile
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -148,7 +149,7 @@ class Importer(private val context: Context) {
     }
 
     private fun displayName(uri: Uri): String = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }?.let(::maskFile) ?: "file"
 
     internal fun isPdf(b: ByteArray) = b.size > 4 && String(b, 0, minOf(b.size, 1024), Charsets.ISO_8859_1).contains("%PDF-")
 

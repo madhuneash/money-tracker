@@ -103,8 +103,12 @@ two- or four-digit years. Your bank's own headings can be added in the settings 
 - **Don't import a CSV and a PDF covering the same payments**, as they may be counted twice.
 - **Paying off a credit card** from your current account is a transfer, not spending. Check it shows
   as **Transfer**, or card spending is counted twice.
+  A repayment to a card with no statements here still leaves your account, and the **Carried forward** tile says how much.
 - **Undoing a wrong import:** stop the app and copy `data\spend.db.bak` over `data\spend.db` straight
-  away. The backup holds only the previous save.
+  away. That copy holds only the previous save.
+- **A backup of everything:** open the gear, then **Backup**. Choose a password and **Save a backup** puts one locked file in
+  your downloads. **Restore a backup** puts it back, here or on a new laptop, and keeps what was there before in a file
+  ending `.before-restore.bak`. Nobody can reset the password. The phone's backups are separate.
 - **Reminders:** the dashboard reminds you when an account's statement is due (a month after its last
   payment), and weekly about bills and gift cards.
 
@@ -294,11 +298,11 @@ asks you, and your answer is remembered. Set `lookup=off` in your settings to se
 
 ## 5. Gift cards
 
-Payments to gift card shops (built-in: VoucherStoreUK and PerksAtWork) go to the **Gift cards** page
+Payments to gift card shops (built-in: VoucherStoreUK and PerksAtWork), and those the bank itself calls a gift card, go to the **Gift cards** page
 instead of the transaction list and spending, because buying a card is not spending. When you record a purchase made with a
 card, its full value counts as spending on that day, and what you saved on the card is shown beside it. A
-card is assumed to have been bought at 20% off until you enter its real value (PerksAtWork cards are
-full price).
+card counts as worth what you paid until you enter its real value, which is often more. (Cards that an older version
+valued at 20% more keep that guess until you change it.)
 
 **Anyone else:** a payment to a person or an ordinary shop is never filed as a gift card by itself. Set that
 one payment's category to **Gift cards** under Transactions; other payments to the same payee stay as they
@@ -357,8 +361,9 @@ statement** and are saved by themselves when the payment is imported.
   a move between two of your own accounts, such as repaying a credit card, cancels out. A credit card counts
   as what you owe on it, never its limit. Cash, gift card and points accounts are left out.
   It matches your banks when every account's statements are imported from the earliest one.
-- **Goals & net worth:** figures you type in yourself. Nothing is read from your banks for them, and
-  they are never given to the language model.
+- **Goals & net worth:** net worth is the money in your accounts and your tracked savings, both from your statements, plus the
+  assets and less the debts you type in. What you type in is never given to the language model. If you type in savings, a
+  bank account or a credit card yourself, the ones worked out from statements are left out, so nothing counts twice.
 - **Insights → Review this month:** budgets exceeded, categories well above your last three months,
   fees, frequent payees, and regular payments that rose. The app works out every figure. The local
   model only adds suggestions, and any suggestion that contains a number is dropped. It is not
@@ -400,6 +405,12 @@ Open the gear, then **Reading and answers**. **On this computer** is the default
 model, choose the company, paste your own key, choose a model, and turn on what it may do: read unclear bills,
 answer questions, or both. It can look at payments and add or change a budget, nothing more. Read
 [what is sent](DATA-HANDLING.md#if-you-turn-on-a-cloud-model) first. The key is kept on this laptop; **Forget key** deletes it.
+
+### A bill counted twice, or its total misread
+
+If a bill's items add up to exactly what the bank took at that shop, but its printed total was read differently, the
+bill goes on the bank's payment and the page says so. A payment that only a bill made has a **Remove** link in Transactions,
+which takes it away with its items. The bank's own payments can't be removed.
 
 ### Bills the app can't read
 

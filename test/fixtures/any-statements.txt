@@ -137,3 +137,29 @@ Nov 3, 2026      COFFEE                     4.50                    5.50
                  HIGH STREET
                  EXAMPLETOWN
 Nov 9, 2026      GIFT                                   30.00      35.50
+== A bank with no web address, its years under the days
+northgate bank|date,description,paid out,paid in,balance | Northgate Bank | uk | 32000 to 20000 | 2026-10-05 TESCO STORES LEEDS -2000; 2026-10-08 CAFE MADEUP LISBON PRT -1000; 2026-10-09 RENT -9000
+Northgate Bank
+Current account statement                          Period 01 Oct 2026 to 31 Oct 2026
+Opening balance £320.00
+Closing balance £200.00
+Date      Description                Paid out   Paid in    Balance
+05 Oct    TESCO STORES                  20.00               300.00
+2026      LEEDS
+08 Oct    CAFE MADEUP                   10.00               290.00
+2026      LISBON PRT
+09 Oct    RENT                          90.00               200.00
+2026
+== The same, with the amounts on a line between the day and its year
+northgate bank|date,description,paid out,paid in,balance | Northgate Bank | uk | 32000 to 29000 | 2026-10-05 TESCO STORES LEEDS -2000; 2026-10-08 CAFE MADEUP LISBON PRT -1000
+Northgate Bank
+Current account statement                          Period 01 Oct 2026 to 31 Oct 2026
+Opening balance £320.00
+Closing balance £290.00
+Date      Description                Paid out   Paid in    Balance
+05 Oct    TESCO STORES
+                                         20.00               300.00
+2026      LEEDS
+08 Oct    CAFE MADEUP
+                                         10.00               290.00
+2026      LISBON PRT

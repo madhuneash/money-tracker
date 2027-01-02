@@ -31,6 +31,9 @@ private const val PORT = "laptop.port"
 private const val PIN = "laptop.pin"
 private const val TOKEN = "laptop.token"
 
+/** Whether this phone syncs with a laptop. */
+fun isPaired(session: Session): Boolean = session.main?.setting(TOKEN) != null
+
 /** The pairing details live inside the encrypted UK database, which is open whenever the app is. */
 private fun Session.link(): LaptopLink? {
     val r = main ?: return null

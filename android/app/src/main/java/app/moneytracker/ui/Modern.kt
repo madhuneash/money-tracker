@@ -283,7 +283,8 @@ fun Loading(rows: Int = 6) {
 
 /** A large icon in a tinted circle, one plain sentence, and a button for the next step when there is one. */
 @Composable
-fun EmptyState(icon: ImageVector, title: String, hint: String, action: String? = null, onAction: (() -> Unit)? = null) {
+fun EmptyState(icon: ImageVector, title: String, hint: String, action: String? = null, onAction: (() -> Unit)? = null,
+               /** Said instead where [action] does not fit on one line. */ short: String? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(88.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(40.dp))
@@ -294,7 +295,7 @@ fun EmptyState(icon: ImageVector, title: String, hint: String, action: String? =
         Text(hint, color = Palette.Muted, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
         if (action != null && onAction != null) {
             Spacer(Modifier.height(20.dp))
-            Button(onAction, shape = CircleShape) { Text(action) }
+            Button(onAction, shape = CircleShape) { ButtonText(action, *listOfNotNull(short).toTypedArray()) }
         }
     }
 }

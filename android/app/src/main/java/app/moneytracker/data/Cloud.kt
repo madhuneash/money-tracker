@@ -82,6 +82,13 @@ class Cloud(private val session: Session) {
         chats = session.repo?.chats().orEmpty()
     }
 
+    /** Takes an answer out of sight, and out of what the model is told next. */
+    fun report(at: Int, why: String) {
+        val s = talk.getOrNull(at)?.takeIf { !it.mine } ?: return
+        talk[at] = s.copy(reported = why)
+        keep()
+    }
+
     private fun keep() {
         val r = session.repo ?: return
         val id = chat ?: java.util.UUID.randomUUID().toString().also { chat = it }

@@ -33,11 +33,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val BILLS = "bills"
+private const val QUESTIONS = "questions"
+
 /** "Reading and answers" in Settings: your own key for a cloud model, and what it may do. Everything starts off. */
 @Composable
 fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    var agreeing by remember { mutableStateOf("") }
     var forgetting by remember { mutableStateOf(false) }
     val c = cloud.choice
     fun save(n: CloudChoice?) = runCatching { cloud.save(n) }.onFailure { toast("This phone could not keep that. Try again.") }.isSuccess
@@ -50,9 +54,9 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
             GhostButton({ adding = true }, Modifier.fillMaxWidth()) { ButtonText("Add an API key", "Add a key") }
         } else {
             NameAndLight(c.provider.label, c.model, true) { picking = true }
-            Choice(Icons.Rounded.ReceiptLong, "Read unclear bills", "Sends a picture of a bill this phone could not finish", c.bills) { save(c.copy(bills = it)) }
+            Choice(Icons.Rounded.ReceiptLong, "Read unclear bills", "Sends a picture of a bill this phone could not finish", c.bills) { if (it) agreeing = BILLS else save(c.copy(bills = false)) }
             Choice(Icons.Rounded.Android, "Answer questions", "Sends your question and what it looks up through the app's MCP server. It can only read, never change anything", c.questions) {
-                if (save(c.copy(questions = it)) && !it) cloud.stop()
+                if (it) agreeing = QUESTIONS else if (save(c.copy(questions = false))) cloud.stop()
             }
             val used = remember(c, cloud.talk.size) { cloud.used() }
             Text("This month: ${used.questions} ${if (used.questions == 1L) "question" else "questions"}, ${used.bills} ${if (used.bills == 1L) "bill" else "bills"}, " +
@@ -70,6 +74,13 @@ fun CloudCard(cloud: Cloud, toast: (String) -> Unit) {
     if (adding || picking) KeySheet(cloud, picking, onDismiss = { adding = false; picking = false }) { chosen ->
         if (save(chosen)) { toast(if (picking) "Model changed." else "Key saved. Now choose what it may do."); adding = false; picking = false }
     }
+    // Nothing goes to a service before you have read what does, and agreed.
+    if (agreeing.isNotEmpty() && c != null) FormSheet(onDismissRequest = { agreeing = "" }, title = { Text("Send to ${c.provider.label}?") },
+        text = { Text((if (agreeing == BILLS) "When this phone can't finish reading a bill, Money tracker sends a picture of it to ${c.provider.label} to read. Anything printed on the bill can be seen, such as your name or address."
+            else "When you ask a question, Money tracker sends it to ${c.provider.label}, with the last few messages of the chat and what it looks up to answer: dates, shops and people paid, amounts, accounts, bill items, budgets and trips.") +
+            " It uses your own key, and their terms decide how long they keep it. Statements are never sent. You can turn this off at any time.") },
+        confirmButton = { PopButton({ save(if (agreeing == BILLS) c.copy(bills = true) else c.copy(questions = true)); agreeing = "" }) { ButtonText("I agree") } },
+        dismissButton = { TextButton({ agreeing = "" }) { Text("Not now") } })
     if (forgetting) FormSheet(onDismissRequest = { forgetting = false }, title = { Text("Forget this key?") },
         text = { Text("Bills and questions stop going to ${c?.provider?.label}. The key still works elsewhere until you delete it on their website.") },
         confirmButton = { TextButton({ forgetting = false; if (save(null)) { cloud.stop(); toast("Key forgotten.") } }) { Text("Yes, forget it", color = Palette.Red) } },

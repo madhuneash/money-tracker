@@ -144,7 +144,7 @@ object AnyStatement {
         val outside = outside(rows, seen, start)
         val country = if (RUPEES.containsMatchIn(all)) Country.INDIA else Country.UK
         val site = site(outside)
-        val bank = bank(outside, site)
+        val bank = bank(outside, site).ifEmpty { named(rows, start) }
         val key = if (headings.isEmpty() || (site.isEmpty() && bank.isEmpty())) ""
             else site.ifEmpty { bank.lowercase(Locale.ROOT) } + "|" + headings + if (card) "|card" else ""
         val p = best.first()
@@ -183,11 +183,42 @@ object AnyStatement {
     private class Span(val from: Double, val to: Double, val count: Int)
 
     /** Finds each line's date and amounts, and groups the amounts that sit under each other into columns. */
+    private val YEAR_ALONE = Regex("20\\d\\d")
+
+    /** Adds an amount to the column it touches, or starts one. */
+    private fun widen(spans: MutableList<Span>, m: PdfWords.Amount) {
+        val (touching, apart) = spans.partition { it.from < m.end && it.to > m.x }
+        spans.clear()
+        spans += apart
+        spans += Span(minOf(m.x, touching.minOfOrNull { it.from } ?: m.x), maxOf(m.end, touching.maxOfOrNull { it.to } ?: m.end), 1 + touching.sumOf { it.count })
+    }
+
+    private val NAMED_BANK = Regex("(?m)^\\W*((?:[A-Z][\\p{L}&'-]+ ){1,3}(?:Bank|BANK|Building Society|BUILDING SOCIETY|Credit Union|CREDIT UNION))\\b")
+    private val NOT_ITS_NAME = Regex("(?i)(your|the|this|our|my|any|another|dear|to|from|with|by) .*")
+
+    /** A bank not in the list that prints no web address: a line above the payments that starts with its name. */
+    private fun named(rows: List<Line>, start: Int): String =
+        NAMED_BANK.findAll(rows.take(minOf(start, 15)).joinToString("\n") { it.text }).map { it.groupValues[1] }.firstOrNull { !NOT_ITS_NAME.matches(it) }?.let(::mask).orEmpty()
+
     private fun look(rows: List<Line>, start: Int, second: Boolean, end: LocalDate?, today: LocalDate): List<Seen> {
         val spans = mutableListOf<Span>()
         val first = mutableListOf<Seen>()
         var begun = false
+        var yearless = -1 // the last line that began with a date without its year
         for (row in rows.drop(start)) {
+            // A narrow date column prints the year under the day: "01 Oct", then "2026" in front of the next line.
+            val above = first.getOrNull(yearless)
+            val year = row.words.first()
+            if (above?.date != null && YEAR_ALONE.matches(year.text) && row.page == above.row.page && row.y - above.row.y < 30 &&
+                year.x < above.row.words[above.dateWords - 1].end) {
+                val printed = runCatching { above.date.withYear(year.text.toInt()) }.getOrNull()?.takeIf { !it.isAfter(today.plusDays(2)) }
+                first[yearless] = Seen(above.row, printed ?: above.date, above.dateWords, above.money, above.column, above.skip)
+                val more = row.words.drop(1).mapNotNull(PdfWords::money)
+                for (m in more) widen(spans, m)
+                first += Seen(row, null, 1, more, emptyList(), false)
+                yearless = -1
+                continue
+            }
             var d = dateAt(row.words, 0, end, today)
             if (second && d != null) dateAt(row.words, d.words, end, today)?.let { d = Dated(it.date, d!!.words + it.words, it.year) }
             val used = d?.words ?: 0
@@ -195,12 +226,9 @@ object AnyStatement {
             val skip = headings(row).isNotEmpty() || NOT_A_PAYMENT.matches(rest)
             begun = begun || (d != null && !skip)
             val money = if (skip || !begun) emptyList() else row.words.mapNotNull(PdfWords::money)
-            for (m in money) {
-                val (touching, apart) = spans.partition { it.from < m.end && it.to > m.x }
-                spans.clear()
-                spans += apart
-                spans += Span(minOf(m.x, touching.minOfOrNull { it.from } ?: m.x), maxOf(m.end, touching.maxOfOrNull { it.to } ?: m.end), 1 + touching.sumOf { it.count })
-            }
+            for (m in money) widen(spans, m)
+            // The amounts may stand on a line of their own between the day and its year.
+            d?.let { yearless = if (it.year) -1 else first.size }
             first += Seen(row, d?.date, used, money, emptyList(), skip)
         }
         // Amounts inside descriptions make columns too. The real ones are the fullest.

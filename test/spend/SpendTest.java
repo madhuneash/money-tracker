@@ -609,7 +609,7 @@ public final class SpendTest {
         eq("No suggestions: model off.", without.get("note"), "facts shown without the model");
         eq(false, ((List<?>) without.get("facts")).isEmpty(), "facts kept");
 
-        Store points = new Store(dir.resolve("points.db"));
+        Store points = older(dir.resolve("points.db"));
         points.add("HSBC debit", Csv.parse("""
                 01/05/2026,HSBC UK PWR Thank You,25.00
                 02/05/2026,VoucherStoreUK Hemel Hempste,-100.00
@@ -1077,7 +1077,7 @@ public final class SpendTest {
                 new Screenshot.Line(50, 5, "Gift Card"), new Screenshot.Line(50, 300, "5.00"))).get("tender"),
                 "paid by gift card");
 
-        Store auto = new Store(dir.resolve("auto.db"));
+        Store auto = older(dir.resolve("auto.db"));
         auto.add("HSBC debit", Csv.parse("07/06/2025,LIDL GB,-6.00\n30/06/2025,MADEUP,-1.00\n", false));
         auto.add("HSBC Rewards credit card", Csv.parse("01/06/2025,PERKS AT WORK,-25.00\n", false));
         java.util.function.BiFunction<String, String, Map<String, Object>> made3 = (shop, tender) -> Store.map(
@@ -1983,7 +1983,7 @@ public final class SpendTest {
                 "Savings is not spending");
 
         // Gift cards leave the bank when bought; what they (or withdrawn cash) pay for later does not leave it again.
-        Store cards = new Store(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+        Store cards = older(Files.createTempDirectory("spend-cards").resolve("spend.db"));
         cards.add("Monzo", Csv.parse("""
                 Transaction ID,Date,Name,Amount,Description
                 g1,01/10/2026,Employer,1000.00,SALARY
@@ -2059,7 +2059,7 @@ public final class SpendTest {
     private static void joinedGiftCards() throws Exception {
         java.util.function.Function<String, Store> made = labels -> {
             try {
-                Store s = new Store(Files.createTempDirectory("spend-exact").resolve("spend.db"));
+                Store s = older(Files.createTempDirectory("spend-exact").resolve("spend.db"));
                 s.add("HSBC debit", Csv.parse("01/09/2026,VOUCHERSTORE A,-20.00\n02/09/2026,VOUCHERSTORE B,-10.00\n03/09/2026,VOUCHERSTORE C,-10.00\n"
                         + "13/10/2026,AMZN MKTPLACE,-30.00\n", false));
                 String[] names = labels.split(",");
@@ -2156,7 +2156,7 @@ public final class SpendTest {
 
     static void paidBackCards() throws Exception {
         // A friend paid you back for a card: only its price is taken from what they sent.
-        Store friends = new Store(Files.createTempDirectory("spend-back").resolve("spend.db"));
+        Store friends = older(Files.createTempDirectory("spend-back").resolve("spend.db"));
         friends.add("Monzo", Csv.parse("Date,Description,Amount\n01/09/2026,VOUCHERSTORE,-80.00\n03/09/2026,VOUCHERSTORE,-80.00\n05/09/2026,VOUCHERSTORE,-80.00\n"
                 + "10/09/2026,MADEUP FRIEND,195.50\n12/09/2026,MADEUP COUSIN,80.00\n13/09/2026,MADEUP SHOP,-10.00\n", false));
         java.util.function.IntFunction<Map<String, Object>> bought = day -> friends.giftCards().stream().filter(c -> c.get("date").equals("2026-09-0" + day)).findFirst().orElseThrow();
@@ -2274,7 +2274,7 @@ public final class SpendTest {
         odd.saveBill(unread);
         eq(0, odd.giftParts().size(), "not a whole number of pounds: another purchase, left waiting");
         // Grocery cards and shopping cards apart: the shop named, else where it was used, else where it was bought.
-        Store kinds = new Store(Files.createTempDirectory("spend-cards").resolve("spend.db"));
+        Store kinds = older(Files.createTempDirectory("spend-cards").resolve("spend.db"));
         kinds.add("HSBC debit", Csv.parse("""
                 01/11/2026,PERKSATWORK,-10.00
                 02/11/2026,PERKSATWORK,-20.00
@@ -2569,16 +2569,94 @@ public final class SpendTest {
                 "two held rows, one of them offered again: room for one more of the three");
     }
 
+    /** A database from before a gift card's value was asked, which keeps the older guess for cards without one. */
+    private static Store older(Path file) throws java.io.IOException {
+        new Store(file);
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file); var insert = c.createStatement()) {
+            insert.executeUpdate("INSERT INTO done_once (name) VALUES ('gift-discount')");
+        } catch (java.sql.SQLException e) {
+            throw new java.io.IOException(e);
+        }
+        return new Store(file);
+    }
+
+    /** What somebody new to the app, with another bank, meets first. */
+    private static void newcomer(Path dir) throws Exception {
+        Store s = new Store(dir.resolve("newcomer.db"));
+        s.opening("Northgate current", LocalDate.of(2026, 10, 1), 32000);
+        s.add("Northgate current", List.of(new Csv.Row(LocalDate.of(2026, 11, 28), "SALARY EXAMPLE LTD", 215000, ""),
+                new Csv.Row(LocalDate.of(2026, 11, 30), "TO SAVINGS POT", -20000, ""), new Csv.Row(LocalDate.of(2026, 11, 29), "CREDIT CARD PAYMENT", -20000, ""),
+                new Csv.Row(LocalDate.of(2026, 11, 27), "AMAZON GIFT CARD", -5000, ""), new Csv.Row(LocalDate.of(2026, 12, 16), "TESCO STORES LEEDS", -3820, "")), "statement", "");
+        eq(202000L, s.broughtForward("2026-12"), "a repayment to a card with no statement left the account");
+        Map<String, Object> november = s.summary("2026-11"), worth = (Map<String, Object>) november.get("worth");
+        eq(-20000L, november.get("unpairedTransfers"), "and is said");
+        eq(20000L, worth.get("savings"), "tracked savings are in net worth");
+        eq(198180L, worth.get("accounts"), "and the money in the accounts");
+        s.setBalance("My bank", "asset", 99900);
+        eq("true 0", ((Map<?, ?>) s.summary("2026-11").get("worth")).get("accountsTyped") + " " + ((Map<?, ?>) s.summary("2026-11").get("worth")).get("accounts"), "a bank typed in is not counted twice");
+        s.removeBalance("My bank");
+        eq(List.of("Northgate current"), s.accountNames(), "its own account names");
+        var card = s.giftCards().getFirst();
+        eq("5000 true", card.get("face") + " " + card.get("assumed"), "nobody's discount is guessed");
+        eq(5000L, new Store(dir.resolve("newcomer.db")).giftCards().getFirst().get("face"), "nor the next time the app starts");
+        eq(false, Json.write(s.summary("2026-11").get("giftBack")).contains("SALARY"), "pay is not a friend's money");
+
+        // A till receipt with one figure of its total misread, before and after the bank's payment is known.
+        List<Map<String, Object>> items = List.of(Store.map("name", "Madeup milk", "quantity", 1, "pence", 820L), Store.map("name", "Madeup rice", "quantity", 1, "pence", 3000L));
+        var late = s.saveBill(new LinkedHashMap<>(Store.map("shop", "Tesco", "date", "2026-12-16", "total", 3829L, "tender", "card", "items", items)));
+        eq("saved", late.get("status"), "matched by what its items add up to");
+        eq(true, ((String) late.get("note")).contains("£38.20"), "and says so");
+        eq(0L, s.payments().toString().split("Awaiting statement", -1).length - 1L, "nothing counted twice");
+        s.saveBill(new LinkedHashMap<>(Store.map("shop", "Lidl", "date", "2026-12-20", "total", 3829L, "tender", "card", "items", items)));
+        s.add("Northgate current", List.of(new Csv.Row(LocalDate.of(2026, 12, 21), "LIDL GB LEEDS", -3820, "")), "statement", "");
+        eq(0L, s.payments().toString().split("Awaiting statement", -1).length - 1L, "a waiting bill finds its payment the same way");
+        s.saveBill(new LinkedHashMap<>(Store.map("shop", "Argos", "date", "2026-12-22", "total", 3820L, "tender", "card", "items", items)));
+        String waiting = (String) s.linesForPhone().stream().filter(l -> Store.AWAITING.equals(l.get("account"))).findFirst().orElseThrow().get("id");
+        s.removeBillPayment(waiting);
+        eq(0L, s.payments().toString().split("Awaiting statement", -1).length - 1L, "a payment from a bill can be removed");
+        String bank = (String) s.linesForPhone().getFirst().get("id");
+        try {
+            s.removeBillPayment(bank);
+            eq("refused", "removed", "the bank's own payments stay");
+        } catch (IllegalArgumentException expected) {
+            eq(true, expected.getMessage().contains("statement"), "the bank's own payments stay");
+        }
+        eq("northgate-2026-10.pdf card [number].pdf 20 26 10 [number]", Store.maskFile("northgate-2026-10.pdf") + " " + Store.maskFile("card 12345678.pdf") + " 20 26 10 "
+                + Store.maskFile("87654321"), "a month in a file's name stays, an account number does not");
+
+        // A backup of it all, and back again.
+        byte[] file = Backup.seal(Map.of("uk", s.snapshot()), "madeup password");
+        eq(false, new String(file, java.nio.charset.StandardCharsets.ISO_8859_1).contains("TESCO"), "locked");
+        for (String wrong : List.of("another password", "")) try {
+            Backup.open(file, wrong);
+            eq("refused", "opened", "a wrong password");
+        } catch (IllegalArgumentException expected) {
+            eq(true, expected.getMessage().contains("does not open"), "a wrong password");
+        }
+        for (String weak : List.of("short", "1234567890123", "aaaaaaaaaaaa")) eq(true, Backup.problem(weak) != null, "too weak: " + weak);
+        int before = s.linesForPhone().size();
+        s.add("Northgate current", List.of(new Csv.Row(LocalDate.of(2026, 12, 29), "MADEUP LATER", -100, "")), "statement", "");
+        s.restore(Backup.open(file, "madeup password").get("uk"));
+        eq(before, s.linesForPhone().size(), "as it was when backed up");
+        eq(true, Files.exists(dir.resolve("newcomer.db.before-restore.bak")), "what was there is kept");
+        try {
+            s.restore("not a database at all, only some words that go on for long enough to be looked at, and then a few more of them".getBytes());
+            eq("refused", "taken", "not a database");
+        } catch (IllegalArgumentException expected) {
+            eq(before, s.linesForPhone().size(), "nothing changed by a bad file");
+        }
+    }
+
     /** Brought forward starts from the money already in an account when its statements begin. */
     private static void openings(Path dir) throws Exception {
         Store s = new Store(dir.resolve("openings-in.db"), Country.INDIA);
         s.add("HDFC savings", HdfcStatement.parse(Files.readString(Path.of("test/fixtures/hdfc-statement.txt"))), "statement", "");
-        eq(4652150L, s.broughtForward("2026-12"), "no opening yet: only what came and went");
+        eq(3652150L, s.broughtForward("2026-12"), "no opening yet: only what came and went");
         s.opening("HDFC savings", LocalDate.of(2026, 11, 1), 100000);
         s.opening("HDFC savings", LocalDate.of(2026, 12, 1), 999999);
         eq(0L, s.broughtForward("2026-10"), "nothing before the first statement");
         eq(100000L, s.broughtForward("2026-11"), "the opening balance is brought into the first month");
-        eq(4752150L, s.broughtForward("2026-12"), "the closing balance, plus the transfer between own accounts left out");
+        eq(3752150L, s.broughtForward("2026-12"), "the closing balance: a transfer to an account not imported left this one all the same");
         s.mergeOpenings(List.of(Map.of("account", "HDFC savings", "date", "2026-09-01", "pence", 50000),
                 Map.of("account", "CUB savings", "date", "bad", "pence", 1), "odd"));
         eq(List.of(Map.of("account", "HDFC savings", "date", "2026-09-01", "pence", 50000L)),
@@ -2721,6 +2799,7 @@ public final class SpendTest {
         indiaStatements();
         statementRepeats(dir);
         openings(dir);
+        newcomer(dir);
 
         // An Indian bank export: account details first, a separator, Dr/Cr and two-digit years, a summary after.
         String export = """

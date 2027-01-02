@@ -1,0 +1,24 @@
+# What the built-in rules file a payment under. Both apps are held to these. All invented.
+# country | pence | wording | category
+uk|-20000|TO SAVINGS POT|Savings
+uk|20000|TRANSFER FROM SAVINGS|Savings
+uk|-5000|SAVINGS ACCOUNT REF MADEUP|Savings
+uk|-5000|AMAZON GIFT CARD|Gift cards
+uk|-5000|EXAMPLE SHOP EGIFT|Gift cards
+uk|-5000|VOUCHERSTORE|Gift cards
+uk|-5000|AMAZON MARKETPLACE|Shopping
+uk|-5000|MADEUP GIFTS LTD|Uncategorised
+uk|-5000|A PERSON|Uncategorised
+uk|-5000|TRANSFER TO A PERSON|Transfer
+uk|-9000|EASYJET MADEUP REF|Travel
+uk|-9000|BOOKING.COM AMSTERDAM|Travel
+uk|-9000|PREMIER INN LEEDS|Travel
+uk|-9000|SEASIDE HOTEL RESTAURANT|Travel
+uk|-3000|STUDENT LOAN REPAYMENT|Loans
+uk|-3000|MADEUP LOAN|Loans
+uk|300000|MADEUP LOAN|Income
+uk|-3000|MADEUP MORTGAGE|Bills
+in|-9000|UPI-MAKEMYTRIP|Travel
+in|-9000|EMI MADEUP|Loans
+in|-9000|UPI-HOTEL MADEUP|Uncategorised
+in|-9000|MADEUP GIFT VOUCHER|Gift cards

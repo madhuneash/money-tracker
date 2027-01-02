@@ -99,6 +99,8 @@ The security details are in [SECURITY.md](SECURITY.md#phone-app).
 - **Swiping a payment:** right shows a **Copy** button (to copy it to today); left shows **Delete** for one you added
   on the phone. Nothing happens until you tap the button and say yes, and both can be undone. Tap
   its icon to change its category. Swipe the heading, or use the arrows, for another day, week or month. The day view skips days without payments.
+- **Gift cards** work with or without a laptop: name a card, say what it is worth, mark it as used up, or choose which card paid.
+- **Choosing a PIN:** ones that are guessed first, such as 123456 or 121212, are refused.
 - **Brought forward** is the money in your bank accounts less what you owe on credit cards. Bank accounts count from 0,
   or from the opening balance their statement prints. A credit card's balance is what you owe: buying adds to it,
   and repaying it only moves money. Its credit limit is never counted. If you owed something before the first
@@ -202,7 +204,7 @@ own key for Claude, OpenAI or Gemini, works without a laptop, and is off until y
    The light beside the model is red until a key is added, then green.
 2. Drag the list to choose a model, or type part of its name. Reading bills needs one that can see pictures.
    For quick answers choose one of the company's quickest: names with Haiku, mini or Flash-Lite.
-3. Turn on what it may do. Both start off:
+3. Turn on what it may do. Both start off, and each tells you what is sent and asks you to agree:
    - **Read unclear bills:** a bill the phone can't finish goes to that model instead of the paired laptop. Its answer is
      checked in the same way, and waits for you when the sums don't work out.
    - **Answer questions:** it looks up what it needs and answers on **Ask**.
@@ -214,6 +216,8 @@ listens, so the app has no microphone permission, but Google may process what yo
 The answer appears as it is written, with what is being looked up. Under it is how long the first words took: most of a
 long wait is the model thinking about what to look up, so the app asks for the least thinking the model allows.
 The model's thinking, when the service shares it, is folded away behind **Show thinking** above the answer.
+**Report this answer** hides an answer and opens a short report for you to send. It holds your reason and the model's name,
+never your question, the answer or your money.
 While an answer is on its way, the send button is a stop button. Chats are saved in the app's locked database, the newest
 50 for each country: **New chat** starts another, and the clock icon opens or deletes earlier ones. They are in the
 encrypted backup file, but never in a laptop sync. In Settings, **Change model** needs no key again, and **Forget key**

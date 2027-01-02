@@ -46,6 +46,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     var returning by remember { mutableStateOf<GiftCard?>(null) }
     var showDone by remember { mutableStateOf(false) }
     val repo = session.repo
+    val paired = remember(version) { app.moneytracker.ui.laptop.isPaired(session) }
     val cards = remember(session.entries, version, repo) { runCatching { repo?.giftCards() }.getOrNull() ?: emptyList() }
     val waiting = remember(cards, session.entries) { GiftCards.unlinked(cards, session.entries) }
     val received = remember(cards, session.entries) { GiftBack.received(session.entries, cards) }
@@ -57,7 +58,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
     val queued = remember(version, repo, session.entries) { runCatching { repo?.giftActions()?.size }.getOrNull() ?: 0 }
 
     fun change(work: () -> Unit) {
-        status = runCatching { work(); session.reload(); version++; "Saved. It reaches the laptop at the next sync." }
+        status = runCatching { work(); session.reload(); version++; if (paired) "Saved. It reaches the laptop at the next sync." else "Saved." }
             .getOrElse { it.message ?: "That could not be changed." }
     }
 
@@ -79,7 +80,8 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                 if (cards.any { it.left > 0 }) TextLink("Mark old cards as used up", onClick = { closing = true })
             }
         }
-        item {
+        if (!paired && status.isNotEmpty()) item { Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        if (paired) item {
             SectionCard {
                 Text("Kept by your laptop and copied here at each sync. Names and links you set here are sent at the next sync.",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
@@ -138,7 +140,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
         }
         if (cards.isEmpty()) item {
             Empty(Icons.Rounded.CardGiftcard, "No gift cards here yet",
-                "Gift cards come from your laptop. Pair it in Settings, under Laptop, then sync.")
+                "A payment for a gift card shows here by itself when its name says so. For any other, open the payment and turn on \"This is a gift card\".")
         }
         val cardRow: @Composable (GiftCard) -> Unit = { c ->
             CardRow(c, onRename = { renaming = c }, onNotGift = { notGift = c }, onUnlink = { id -> change { repo?.unlinkGiftPayment(id) } },
@@ -290,7 +292,7 @@ fun GiftCardsPanel(session: Session, sync: suspend () -> String?) {
                 Column {
                     Text("${p.description} · ${p.date.format(DAY)} · ${Money.format(-p.pence)}", color = Palette.Muted,
                         style = MaterialTheme.typography.bodySmall)
-                    if (fit.isEmpty()) Text("No card bought by then has ${Money.format(-p.pence)} left. Sync to get new cards from the laptop.",
+                    if (fit.isEmpty()) Text("No card bought by then has ${Money.format(-p.pence)} left." + if (paired) " Sync to get new cards from the laptop." else "",
                         modifier = Modifier.padding(top = 8.dp))
                     for (c in fit) Row(Modifier.fillMaxWidth().clickable { chosen = c.id }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -325,7 +327,7 @@ private fun CardRow(c: GiftCard, onRename: () -> Unit, onNotGift: () -> Unit, on
                 Text(c.name, fontWeight = FontWeight.Medium)
                 Text("bought ${c.date.format(DAY)}", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 Text((if (c.paid == 0L) "points" else "paid ${Money.format(c.paid)}") +
-                    " · worth ${Money.format(c.face)}" + if (c.assumed) " (a guess)" else "",
+                    " · worth ${Money.format(c.face)}" + if (!c.assumed) "" else if (c.face == c.paid) ", tap Edit card if it is worth more" else " (a guess)",
                     color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                 c.back?.let { Text("${it.from} paid you back on ${it.date.format(DAY)}", style = MaterialTheme.typography.bodySmall) }
             }

@@ -128,6 +128,8 @@ public final class Store {
         // Shops you corrected, kept in step with the phone in the same way.
         db.run("CREATE TABLE IF NOT EXISTS payment_shops (transaction_id TEXT PRIMARY KEY, shop TEXT NOT NULL, changed TEXT NOT NULL)");
         db.run("CREATE TABLE IF NOT EXISTS done_once (name TEXT PRIMARY KEY)");
+        // Bills' payments you removed, so a phone that still has one does not bring it back.
+        db.run("CREATE TABLE IF NOT EXISTS removed_payments (transaction_id TEXT PRIMARY KEY)");
         Purchases.createTables(db);
         Extras.createTables(db);
         Trips.createTables(db);
@@ -146,6 +148,7 @@ public final class Store {
             if (country == Country.UK) mergeIndiaNames();
             splitBills();
             returnPerksToGiftCards();
+            keepGiftGuess();
             refresh();
             matchRefunds();
             return;
@@ -165,6 +168,7 @@ public final class Store {
             return null;
         });
         splitBills();
+        keepGiftGuess();
     }
 
     // ---------------------------------------------------------------- imports
@@ -332,7 +336,7 @@ public final class Store {
     }
 
     private long newImport(String kind, Long accountId, String file) {
-        String name = mask(file == null ? "" : file);
+        String name = maskFile(file == null ? "" : file);
         db.run("INSERT INTO imports (kind, account_id, file, imported_at, row_count) VALUES (?, ?, ?, ?, 0)",
                 kind, accountId, name, LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).toString());
         return db.number("SELECT last_insert_rowid()");
@@ -694,7 +698,51 @@ public final class Store {
     public static final String SAVINGS = "Savings";
     public static final String GIFT_ACCOUNT = "Gift card";
     /** Assumed until you enter a card's real value: bought at 20% off. */
+    /** All of this country's data, for a backup. */
+    public synchronized byte[] snapshot() throws IOException {
+        return db.snapshot();
+    }
+
+    /**
+     * Puts back a backup in place of everything here. It is opened first, which checks it and brings one from an
+     * older version up to date, and what is here now is kept beside it.
+     */
+    public synchronized void restore(byte[] saved) throws IOException {
+        if (saved.length < 100 || !new String(saved, 0, 15, java.nio.charset.StandardCharsets.US_ASCII).equals("SQLite format 3"))
+            throw new IllegalArgumentException("That backup holds no data this app can read.");
+        Path folder = java.nio.file.Files.createTempDirectory("money-tracker-restore"), copy = folder.resolve("restore.db");
+        try {
+            java.nio.file.Files.write(copy, saved);
+            Store check = new Store(copy, country);
+            check.summary("");
+            check.db.close();
+            db.backup(".before-restore.bak");
+            db.replaceFrom(copy);
+        } catch (IllegalStateException e) {
+            throw new IllegalArgumentException("That backup could not be read, so nothing was changed.");
+        } finally {
+            try (var files = java.nio.file.Files.list(folder)) {
+                for (Path f : files.toList()) java.nio.file.Files.deleteIfExists(f);
+            }
+            java.nio.file.Files.deleteIfExists(folder);
+        }
+    }
+
     private static final double USUAL_DISCOUNT = 0.20;
+
+    /**
+     * Cards from before this was asked keep the value they were given: a fifth more than their price. For
+     * anyone else a card is worth what it cost until its value is said, as nobody's discount is known.
+     */
+    private void keepGiftGuess() throws IOException {
+        if (db.number("SELECT COUNT(*) FROM done_once WHERE name = 'gift-values-asked'") > 0) return;
+        db.transaction(() -> {
+            if (db.number("SELECT COUNT(*) FROM transactions t JOIN categories c ON c.id = t.category_id WHERE c.name = ?", GIFT_CARDS) > 0)
+                db.run("INSERT OR IGNORE INTO done_once (name) VALUES ('gift-discount')");
+            db.run("INSERT INTO done_once (name) VALUES ('gift-values-asked')");
+            return null;
+        });
+    }
 
     /*
      * Buying a card is money moved into a balance, not spending. What you buy with it counts as
@@ -930,7 +978,7 @@ public final class Store {
                 + "AND category NOT IN (?, ?, ?) AND lower(account) NOT LIKE '%credit card%' AND account NOT IN (?, ?) ORDER BY date, id",
                 GIFT_CARDS, SAVINGS, SENT_TO_INDIA, GIFT_ACCOUNT, POINTS_ACCOUNT)) {
             long free = (Long) r.remove("counted") - taken.getOrDefault((String) r.get("id"), 0L);
-            if (free <= 0 || not.contains((String) r.get("id"))) continue;
+            if (free <= 0 || not.contains((String) r.get("id")) || GiftBack.isPay((String) r.get("description"))) continue;
             r.put("free", free);
             in.add(r);
         }
@@ -972,6 +1020,7 @@ public final class Store {
                 + "FROM spend_lines s LEFT JOIN gift_cards g ON g.transaction_id = s.id "
                 + "WHERE s.category = ? AND (s.pence < 0 OR s.account = ?) ORDER BY s.date DESC, s.id",
                 GIFT_CARDS, POINTS_ACCOUNT);
+        boolean discounted = db.number("SELECT COUNT(*) FROM done_once WHERE name = 'gift-discount'") > 0;
         Map<Object, Map<String, Object>> backs = new HashMap<>();
         for (var b : db.rows("SELECT r.card_id AS card, s.id, s.date, s.description, s.pence FROM gift_returns r "
                 + "JOIN spend_lines s ON s.id = r.transaction_id WHERE r.card_id <> ''")) backs.put(b.remove("card"), b);
@@ -981,7 +1030,7 @@ public final class Store {
             boolean perks = isPerks((String) card.get("description"));
             boolean assumed = !perks && card.get("face") == null;
             long face = card.get("face") != null ? (Long) card.get("face")
-                    : perks ? paid : Math.round(paid / (1 - USUAL_DISCOUNT));
+                    : perks || !discounted ? paid : Math.round(paid / (1 - USUAL_DISCOUNT));
             card.put("perks", perks);
             card.put("points", paid == 0);
             // "unlink": a payment from a bill or the phone, which undoing sends back to waiting for a card.
@@ -1794,6 +1843,7 @@ public final class Store {
                     + "WHERE a.name NOT IN (?, ?, ?, 'Cash') AND t.pence = ? "
                     + "AND julianday(t.date) - julianday(?) BETWEEN -1 AND 4 AND instr(" + shopText("t.description") + ", ?) > 0 "
                     + "ORDER BY listed, gap", p.get("date"), AWAITING, GIFT_ACCOUNT, POINTS_ACCOUNT, p.get("pence"), p.get("date"), word);
+            if (found.isEmpty()) found = bySum(p, word);
             if (found.isEmpty()) continue;
             var best = found.getFirst();
             if (found.size() > 1 && found.get(1).get("gap").equals(best.get("gap")) && found.get(1).get("listed").equals(best.get("listed")))
@@ -1811,6 +1861,18 @@ public final class Store {
         }
         joinWaiting();
         coverByGift();
+    }
+
+    /** A waiting bill whose total was misread: its items add up to what the bank took from that shop in those days. */
+    private List<Map<String, Object>> bySum(Map<String, Object> waiting, String word) {
+        long sum = billOf((String) waiting.get("id")).stream().mapToLong(Receipts.Line::pence).sum();
+        if (sum <= 0 || sum == -(Long) waiting.get("pence") || db.number("SELECT COUNT(*) FROM bill_orders WHERE transaction_id = ? AND part <> ''", waiting.get("id")) > 0)
+            return List.of();
+        return db.rows("SELECT t.id, t.categorised_by, abs(julianday(t.date) - julianday(?)) AS gap, 0 AS listed "
+                + "FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE a.name NOT IN (?, ?, ?, 'Cash') AND t.pence = ? "
+                + "AND julianday(t.date) - julianday(?) BETWEEN -1 AND 4 AND instr(" + shopText("t.description") + ", ?) > 0 "
+                + "AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.transaction_id = t.id) ORDER BY gap",
+                waiting.get("date"), AWAITING, GIFT_ACCOUNT, POINTS_ACCOUNT, -sum, waiting.get("date"), word);
     }
 
     /**
@@ -2268,6 +2330,10 @@ public final class Store {
                 "total", db.number(total, month), "previousTotal", db.number(total, previous),
                 "income", db.number("SELECT SUM(counted) FROM spend_lines WHERE kind = 'income' AND month = ?", month),
                 "saved", -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND month = ?", SAVINGS, month),
+                // Transfers whose other side is not here, such as repayments to a card with no statements.
+                "unpairedTransfers", db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND month = ? AND account NOT IN (?, 'Cash')",
+                        Categories.TRANSFER, month, GIFT_ACCOUNT),
+                "worth", worth(), "accountNames", accountNames(),
                 "broughtForward", broughtForward(month), "carriedForward", carriedForward(month),
                 "giftCardsBought", -db.number("SELECT SUM(pence) FROM spend_lines WHERE category = ? AND month = ?", GIFT_CARDS, month),
                 "categories", categoryTotals(month, previous),
@@ -2521,13 +2587,15 @@ public final class Store {
                     keys.add(key(account, date, pence));
                     offered.add(id);
                 }
-            Set<String> repeats = repeats(bankRows(null), keys, offered);
+            Set<String> repeats = repeats(bankRows(null), keys, offered), gone = new HashSet<>();
+            for (var r : db.rows("SELECT transaction_id AS id FROM removed_payments")) gone.add((String) r.get("id"));
             for (Object o : transactions) {
                 if (!(o instanceof Map<?, ?> t) || !(t.get("id") instanceof String id) || !SYNC_ID.matcher(id).matches()
                         || !(t.get("date") instanceof String date) || !(t.get("pence") instanceof Long pence)
                         || !(t.get("description") instanceof String description) || !(t.get("account") instanceof String account)
                         || !(t.get("category") instanceof String category))
                     throw new IllegalArgumentException("A payment from the phone could not be read.");
+                if (gone.contains(id)) continue; // removed here
                 LocalDate.parse(date);
                 if (account.isBlank() || account.length() > 40 || description.length() > 300 || Math.abs(pence) > 100_000_000_00L)
                     throw new IllegalArgumentException("A payment from the phone could not be read.");
@@ -2653,8 +2721,9 @@ public final class Store {
     }
 
     /**
-     * What was left over from every month before [month]: income less UK spending, money sent to India,
-     * money moved into savings and gift cards bought. A salary paid on the 28th is still there to spend
+     * What was left over from every month before [month]: everything that reached the accounts less everything
+     * that left them. A move between two of your accounts cancels out; a repayment to a card whose statement is
+     * not here does not, as what it paid for is not counted either. A salary paid on the 28th is still there to spend
      * next month. It follows the bank's money, as on the phone: what a gift card or withdrawn cash later
      * pays for is spending, but that money left the bank when the card was bought or the cash taken out.
      * It starts from the first imported month, plus the opening balance of each account whose statements
@@ -2669,10 +2738,44 @@ public final class Store {
         return inBank(YearMonth.parse(month).plusMonths(1).toString(), month);
     }
 
+    /**
+     * What net worth counts without anything typed in: the money in the accounts imported (less what is owed on
+     * cards) and the savings tracked. Savings, or bank accounts and cards, typed in take the place of the ones worked out.
+     */
+    private Map<String, Object> worth() {
+        boolean typed = db.number("SELECT COUNT(*) FROM balances WHERE kind = 'asset' AND name LIKE '%saving%'") > 0;
+        boolean banks = db.rows("SELECT name FROM balances").stream().map(r -> ((String) r.get("name")).toLowerCase(Locale.UK))
+                .anyMatch(n -> n.matches(".*\\b(current account|bank|credit card)\\b.*") || accountNames().stream().anyMatch(a -> a.equalsIgnoreCase(n)));
+        return map("accountsTyped", banks, "accounts", banks ? 0L : carriedForward(YearMonth.now().toString()), "savings", typed ? 0L : savingsPot().get("held"), "savingsTyped", typed);
+    }
+
+    /** The accounts with statements or files here, for lists to choose from. */
+    public synchronized List<String> accountNames() {
+        return statementRange().stream().map(r -> (String) r.get("account")).toList();
+    }
+
+    /** Takes away a payment that only a bill made, such as one read twice. A bank's own payment always stays. */
+    public synchronized void removeBillPayment(String id) throws IOException {
+        change(() -> {
+            if (db.number("SELECT COUNT(*) FROM spend_lines WHERE id = ? AND account IN (?, 'Cash')", id, AWAITING) == 0)
+                throw new IllegalArgumentException("Only a payment added from a bill can be removed. This one is on a statement.");
+            // What a gift card paid of the same bill goes with it.
+            Object part = db.value("SELECT part FROM bill_orders WHERE transaction_id = ? AND part <> ''", id);
+            for (Object each : part == null ? List.of(id) : List.of(id, part)) {
+                db.run("INSERT OR IGNORE INTO removed_payments (transaction_id) VALUES (?)", each);
+                for (String t : List.of("gift_uses", "payment_dates", "payment_shops", "bill_orders", "trip_payments", "receipts"))
+                    db.run("DELETE FROM " + t + " WHERE transaction_id = ?", each);
+                db.run("DELETE FROM refund_choices WHERE refund_id = ? OR payment_id = ?", each, each);
+                db.run("DELETE FROM transactions WHERE id = ?", each);
+            }
+            refresh();
+            return null;
+        });
+    }
+
     private long inBank(String before, String openedBy) {
-        return db.number("SELECT SUM(pence) FROM spend_lines WHERE month < ? AND account NOT IN (?, 'Cash') "
-                + "AND (kind IN ('income', 'spend') OR category IN (?, ?, ?))",
-                before, GIFT_ACCOUNT, SENT_TO_INDIA, SAVINGS, GIFT_CARDS)
+        return db.number("SELECT SUM(pence) FROM spend_lines WHERE month < ? AND account NOT IN (?, 'Cash')",
+                before, GIFT_ACCOUNT)
                 + db.number("SELECT SUM(pence) FROM openings WHERE substr(date, 1, 7) <= ? AND " + OPENING_COUNTS, openedBy);
     }
 
@@ -3231,6 +3334,14 @@ public final class Store {
     /** Card and account numbers are never stored. */
     public static String mask(String s) {
         return s.replaceAll("\\d(?:[ -]?\\d){5,}", "[number]").replaceAll("\\s+", " ").trim();
+    }
+
+    private static final Pattern NUMBER = Pattern.compile("\\d(?:[ -]?\\d){5,}");
+
+    /** A file's name without account numbers; a date such as 2026-10 or 2026-10-31 stays. */
+    public static String maskFile(String name) {
+        return NUMBER.matcher(name).replaceAll(m -> m.group().matches("20\\d\\d[ -](0[1-9]|1[0-2])([ -](0[1-9]|[12]\\d|3[01]))?") ? m.group() : "[number]")
+                .replaceAll("\\s+", " ").trim();
     }
 
     public static Map<String, Object> map(Object... pairs) {

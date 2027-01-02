@@ -25,7 +25,7 @@ class AnyStatementTest {
     }
 
     @Test fun samplesReadAsOnTheLaptop() {
-        assertEquals(14, samples.size)
+        assertEquals(16, samples.size)
         for ((name, expected, page) in samples) assertEquals(name, expected, answer(page))
     }
 

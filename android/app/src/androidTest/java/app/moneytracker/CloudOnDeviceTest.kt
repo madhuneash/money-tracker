@@ -140,7 +140,12 @@ class CloudOnDeviceTest {
             assertEquals(key, session.cloud.choice!!.key)
             ui { session.cloud.save(session.cloud.choice!!.copy(model = "claude-last")) }
             session.cloud.choice!!.let { assertTrue("both start off", it.model == "claude-last" && !it.bills && !it.questions) }
-            compose.onNodeWithContentDescription("Answer questions").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Answer questions").performScrollTo().performClick(); see("Send to Anthropic (Claude)?")
+            assertFalse("not before you agree", session.cloud.choice!!.questions)
+            compose.onNodeWithText("Not now").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitForIdle(); Thread.sleep(500)
+            assertFalse(session.cloud.choice!!.questions)
+            compose.onNodeWithContentDescription("Answer questions").performClick(); see("I agree")
+            compose.onNodeWithText("I agree").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.waitUntil(5_000) { session.cloud.choice!!.questions }
             assertFalse(session.cloud.choice!!.bills)
             compose.onNodeWithContentDescription("Back").performClick()
@@ -161,6 +166,23 @@ class CloudOnDeviceTest {
             assertTrue("that tool is not available" in sent.last())
             assertEquals(before, session.entries)
             assertTrue(sent.none { key in it })
+            // An answer is reported: gone from the screen and from what the model is told next; the report holds nothing of yours.
+            var report: android.content.Intent? = null
+            val outside = object : android.app.Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? =
+                    if (intent.action !in listOf(android.content.Intent.ACTION_VIEW, android.content.Intent.ACTION_SENDTO)) null
+                    else android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, null).also { report = intent }
+            }
+            tools.addMonitor(outside)
+            compose.onNodeWithTag("ask list").performScrollToNode(hasText("I can't delete payments."))
+            compose.onAllNodesWithText("Report this answer").onLast().performScrollTo().performClick(); see("Offensive or harmful"); Thread.sleep(500)
+            compose.onNodeWithText("Offensive or harmful").performClick()
+            compose.onNodeWithText("Report").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); see("You reported this answer")
+            compose.waitUntil(5_000) { report != null }
+            tools.removeMonitor(outside)
+            val told = android.net.Uri.decode(report!!.dataString)
+            assertTrue(told, "Offensive or harmful" in told && "claude-last" in told && "delete" !in told && "Tesco" !in told && key !in told)
+            compose.onAllNodesWithText("I can't delete payments.").assertCountEquals(0)
             // Spoken instead of typed, with a stand-in for Google's screen: the words wait in the box until sent.
             val voice = object : android.app.Instrumentation.ActivityMonitor() {
                 override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? =
@@ -174,7 +196,7 @@ class CloudOnDeviceTest {
             assertEquals("nothing is sent by speaking", asked, sent.size)
             replies += words("£45.50 on groceries.")
             compose.onNodeWithContentDescription("Send").performClick(); see("£45.50 on groceries.")
-            assertTrue("how much on groceries" in sent.last())
+            assertTrue("how much on groceries" in sent.last() && "I can't delete payments." !in sent.last())
             // The eye hides the amounts here too, and the conversation is kept, but only behind the lock.
             compose.onNodeWithContentDescription("Hide amounts").performClick()
             compose.onNodeWithTag("ask list").performScrollToNode(hasText("You spent " + Money.DOTS + "."))

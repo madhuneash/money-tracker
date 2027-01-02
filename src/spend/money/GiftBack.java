@@ -24,6 +24,15 @@ public final class GiftBack {
     /** Several small cards add up to almost any amount, so only dearer ones are suggested together. */
     static final long TOGETHER = 5000;
     static final int MOST_TOGETHER = 5;
+    /** A friend may send the price with other shared costs, up to this much more, or three times the price. */
+    static final long OTHER_COSTS = 15000;
+    private static final java.util.regex.Pattern PAY = java.util.regex.Pattern.compile(
+            "(?i)\\b(salary|payroll|wages?|pension|hmrc|dividend|interest)\\b");
+
+    /** Your pay and the like, which no friend sent. */
+    public static boolean isPay(String description) {
+        return PAY.matcher(description).find();
+    }
 
     /**
      * Card to payment, where the amount is exactly the card's price, or that of two to five cards of one price.
@@ -49,9 +58,10 @@ public final class GiftBack {
         return found;
     }
 
-    /** What could have paid for this card: at least its price, received since. The closest amount first. */
+    /** What could have paid for this card: at least its price and not far beyond it, received since. The closest amount first. */
     public static List<In> options(Card card, List<In> received) {
-        return received.stream().filter(p -> card.paid() > 0 && p.free() >= card.paid() && within(card, p, CHOOSE_DAYS))
+        return received.stream().filter(p -> card.paid() > 0 && p.free() >= card.paid()
+                        && p.free() <= Math.max(3 * card.paid(), card.paid() + OTHER_COSTS) && within(card, p, CHOOSE_DAYS))
                 .sorted(Comparator.comparingLong(In::free).thenComparing(In::date).thenComparing(In::id)).toList();
     }
 

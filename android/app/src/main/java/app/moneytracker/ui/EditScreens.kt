@@ -123,7 +123,12 @@ fun AddScreen(categories: List<String>, accounts: List<String>, onClose: () -> U
                 Suggestions(payee, remember(payee, payees) { suggest(payee, payees) }) { pickPayee(it) }
             }
             Field("Notes") { Plain(note, { note = it.take(200) }, "Optional", modifier = Modifier.focusRequester(notesFocus)) }
-            if (error.isNotEmpty()) Text(error, color = Palette.Red, modifier = Modifier.padding(vertical = 6.dp))
+        }
+        // Under the form, not in it, so it is seen however far the form is scrolled.
+        if (error.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(18.dp), tint = Palette.Red)
+            Spacer(Modifier.width(8.dp))
+            Text(error, color = Palette.Red, style = MaterialTheme.typography.bodyMedium)
         }
     }
     val keys: @Composable (Modifier) -> Unit = { place ->

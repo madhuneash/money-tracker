@@ -165,7 +165,7 @@ public final class AnyStatement {
 
         String outside = outside(rows, seen, start);
         Country country = Pattern.compile("(?i)₹|\\bINR\\b|\\bIFSC\\b|\\bRs\\.").matcher(all).find() ? Country.INDIA : Country.UK;
-        String site = site(outside), bank = bank(outside, site);
+        String site = site(outside), known = bank(outside, site), bank = known.isEmpty() ? named(rows, start) : known;
         String key = headings.isEmpty() || (site.isEmpty() && bank.isEmpty()) ? ""
                 : (site.isEmpty() ? bank.toLowerCase(Locale.ROOT) : site) + "|" + headings + (card ? "|card" : "");
         Proof p = best.getFirst();
@@ -206,9 +206,32 @@ public final class AnyStatement {
         List<double[]> spans = new ArrayList<>(); // from, to, how many
         List<Seen> first = new ArrayList<>();
         boolean begun = false;
+        int yearless = -1; // the last line that began with a date without its year
         for (int i = start; i < rows.size(); i++) {
             Row row = rows.get(i);
-            Dated d = dateAt(row.words(), 0, end, today), next = second && d != null ? dateAt(row.words(), d.words(), end, today) : null;
+            Dated d = dateAt(row.words(), 0, end, today);
+            // A narrow date column prints the year under the day: "01 Oct", then "2026" in front of the next line.
+            Seen above = yearless < 0 ? null : first.get(yearless);
+            if (d == null && above != null && row.words().getFirst().text().matches("20\\d\\d")
+                    && row.page() == above.row().page() && row.y() - above.row().y() < 30
+                    && row.words().getFirst().x() < above.row().words().get(above.dateWords() - 1).end()) {
+                LocalDate right = above.date();
+                try {
+                    LocalDate printed = right.withYear(Integer.parseInt(row.words().getFirst().text()));
+                    if (!printed.isAfter(today.plusDays(2))) right = printed;
+                } catch (DateTimeException notADate) {
+                    // the year worked out stays
+                }
+                first.set(yearless, new Seen(above.row(), right, above.dateWords(), above.money(), above.column(), above.skip()));
+                List<Money> more = row.words().stream().skip(1).map(PdfWords::money).filter(Objects::nonNull).toList();
+                for (Money m : more) add(spans, m);
+                first.add(new Seen(row, null, 1, more, List.of(), false));
+                yearless = -1;
+                continue;
+            }
+            // The amounts may stand on a line of their own between the day and its year.
+            if (d != null) yearless = d.year() ? -1 : first.size();
+            Dated next = second && d != null ? dateAt(row.words(), d.words(), end, today) : null;
             if (next != null) d = new Dated(next.date(), d.words() + next.words(), next.year());
             String rest = String.join(" ", row.words().subList(d == null ? 0 : d.words(), row.words().size()).stream().map(Word::text).toList());
             boolean skip = !headings(row).isEmpty() || NOT_A_PAYMENT.matcher(rest).matches();
@@ -564,5 +587,15 @@ public final class AnyStatement {
         for (String bank : BANKS)
             if (site.replace("-", "").contains(bank.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", ""))) return bank;
         return Store.mask(Character.toUpperCase(site.charAt(0)) + site.substring(1));
+    }
+
+    private static final Pattern NAMED_BANK = Pattern.compile("(?m)^\\W*((?:[A-Z][\\p{L}&'-]+ ){1,3}(?:Bank|BANK|Building Society|BUILDING SOCIETY|Credit Union|CREDIT UNION))\\b");
+
+    /** A bank not in the list that prints no web address: a line above the payments that starts with its name. */
+    private static String named(List<Row> rows, int start) {
+        Matcher m = NAMED_BANK.matcher(String.join("\n", rows.stream().limit(Math.min(start, 15)).map(Row::text).toList()));
+        while (m.find())
+            if (!m.group(1).matches("(?i)(your|the|this|our|my|any|another|dear|to|from|with|by) .*")) return Store.mask(m.group(1));
+        return "";
     }
 }

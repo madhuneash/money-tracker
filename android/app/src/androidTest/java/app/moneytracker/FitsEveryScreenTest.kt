@@ -157,10 +157,11 @@ class FitsEveryScreenTest {
             compose.onAllNodesWithText("3").onLast().performScrollTo().performClick()
             compose.onNodeWithContentDescription("Clear the PIN").performScrollTo().performClick()
             repeat(2) { round ->
-                for (d in "123456789012") compose.onAllNodesWithText(d.toString()).onLast().performScrollTo().performClick()
+                for (d in "135792468013") compose.onAllNodesWithText(d.toString()).onLast().performScrollTo().performClick()
                 if (round == 0) { at("long pin"); compose.onNodeWithText("Next").performScrollTo().performClick(); see("Enter it again") }
             }
             compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("Add a payment").fetchSemanticsNodes().isNotEmpty() }
+            see("Start with a bank statement"); at("first statement")
             val repo = app.session.repo!!
             val m = LocalDate.now().withDayOfMonth(1)
             repo.add("Monzo", Csv.parse("Date,Description,Amount\n$m,ACME LTD SALARY,12850.00\n$m,RENT LANDLORD SO,-1950.00\n$m,NETFLIX.COM,-10.99\n$m,COUNCIL TAX,-154.00\n$m,TO SAVINGS ACCOUNT,-10500.00\n$m,A FRIEND WITH A RATHER LONG NAME,40.00"), "statement")
@@ -255,7 +256,8 @@ class FitsEveryScreenTest {
             press("Add a payment"); see("Take bill photo"); Thread.sleep(400); at("add choice")
             compose.onNodeWithText("Type it in").performScrollTo().performClick(); see("Amount debited"); at("add")
             for (k in "1234567.89") compose.onAllNodesWithText(k.toString()).onLast().performClick()
-            at("add typed"); back()
+            at("add typed")
+            compose.onNodeWithText("Save").performClick(); see("Choose a category."); at("add no category"); back()
             press("Accounts"); at("accounts")
             compose.onNodeWithTag("accounts list").swipeTo("HSBC Rewards credit card")
             compose.onAllNodesWithText("HSBC Rewards credit card").onFirst().performScrollTo().performClick(); compose.waitForIdle()
@@ -273,6 +275,7 @@ class FitsEveryScreenTest {
             compose.onNodeWithTag("ask box").getBoundsInRoot().let { b -> if ((b.bottom - b.top).value < 44) problems += "${s.name} ask typing: the box is squashed to ${b.bottom - b.top}" }
             press("Send"); see("You spent"); Thread.sleep(700); at("ask answered")
             assertTrue("thinking starts folded away", !has("They want this month")); tap("Show thinking"); see("They want this month"); Thread.sleep(300); at("ask thinking"); tap("Hide thinking")
+            compose.onNodeWithTag("ask list").performScrollToNode(hasText("You spent", substring = true)); compose.onAllNodesWithText("Report this answer").onLast().performScrollTo().performSemanticsAction(SemanticsActions.OnClick); see("Offensive or harmful"); Thread.sleep(500); at("ask report"); compose.onAllNodesWithText("Cancel").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Offensive or harmful") }
             press("Past chats"); see("Close"); Thread.sleep(500); at("past chats"); tap("Close"); compose.waitUntil(5_000) { !has("Close") }
             press("Settings"); at("settings")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Statements are never sent", substring = true)); compose.waitForIdle(); at("cloud settings")
@@ -282,10 +285,13 @@ class FitsEveryScreenTest {
             assertTrue("the list was dragged", compose.onNodeWithTag("model list", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() > 0)
             if (s.name in listOf("small", "narrow", "large", "tablet")) compose.onNodeWithText("Save").assertIsDisplayed()
             compose.onAllNodesWithText("Cancel").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("Choose a model") }
+            for (use in listOf("Answer questions", "Answer questions")) compose.onNodeWithContentDescription(use).performScrollTo().performSemanticsAction(SemanticsActions.OnClick).also { compose.waitForIdle() }
+            see("I agree"); Thread.sleep(500); at("cloud agree"); compose.onAllNodesWithText("Not now").onLast().performSemanticsAction(SemanticsActions.OnClick); compose.waitUntil(5_000) { !has("I agree") }
             link("Forget key"); see("Forget this key?"); Thread.sleep(400); at("cloud forget")
             compose.onAllNodesWithText("Yes, forget it").onLast().performSemanticsAction(SemanticsActions.OnClick); see("No key yet"); at("cloud off")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(0)
             repeat(3) { compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() }; compose.waitForIdle(); at("settings ${it + 2}") }
+            compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Privacy policy")); at("about")
             compose.onNodeWithText("Back up everything").performScrollTo().performClick(); see("Backup password"); Thread.sleep(500); at("backup")
         } catch (t: Throwable) {
             at("stopped here")

@@ -93,15 +93,17 @@ object GiftCards {
 
     /**
      * Cards bought by payments here that the laptop has not sent yet. It may know one by another statement's id, so
-     * one of the same day and price is taken as the same card. Their worth is guessed as the laptop does.
+     * one of the same day and price is taken as the same card. Their worth is guessed as the laptop does, going by
+     * what it sent: it only guesses for somebody whose cards it guessed before. Otherwise a card is worth its price.
      */
     private fun here(synced: List<GiftCard>, entries: List<Entry>): List<GiftCard> {
         val ids = synced.map { it.id }.toSet()
         val bought = entries.filter { it.category == Categories.GIFT_CARDS && it.pence < 0 }
         val others = synced.filter { c -> bought.none { it.id == c.id } }.map { it.date to it.paid }.toMutableList()
+        val guesses = synced.any { it.assumed && it.face > it.paid }
         return bought.filter { it.id !in ids && !others.remove(it.date to -it.pence) }.map {
             val full = PERKS.containsMatchIn(it.description.lowercase()) // sold at face value
-            GiftCard(it.id, it.date, it.description, -it.pence, if (full) -it.pence else Math.round(-it.pence / 0.8), "", !full, emptyList())
+            GiftCard(it.id, it.date, it.description, -it.pence, if (full || !guesses) -it.pence else Math.round(-it.pence / 0.8), "", !full, emptyList())
         }
     }
 
@@ -219,7 +221,7 @@ object GiftCards {
 
     /** Checks a link before it is queued; returns why not, or null when it can be made. */
     fun linkProblem(cards: List<GiftCard>, payment: Entry, cardId: String): String? {
-        val card = cards.firstOrNull { it.id == cardId } ?: return "That card is not known yet. Sync with your laptop."
+        val card = cards.firstOrNull { it.id == cardId } ?: return "That card is not known yet."
         if (payment.account != ACCOUNT) return "Only payments made by gift card can be linked to a card."
         if (cards.any { c -> c.uses.any { it.paymentId == payment.id } }) return "That payment is already linked to a card."
         if (payment.date.isBefore(card.date)) return "That payment is before the card was bought."

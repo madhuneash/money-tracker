@@ -36,9 +36,11 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-/** Account names offered for each country; any other name can come from a statement or the laptop. */
-fun accountsFor(country: Country): List<String> =
-    if (country == Country.INDIA) listOf("HDFC savings", "CUB savings") else listOf("HSBC Rewards credit card", "HSBC debit", "Monzo")
+/** Your own accounts, or plain names to choose from while there are none. */
+fun accountsFor(country: Country, entries: List<Entry>): List<String> =
+    entries.map { it.account }.distinct().filter { it !in Ledger.NOT_BANK && it != Ledger.AWAITING }.ifEmpty {
+        if (country == Country.INDIA) listOf("Savings account", "Credit card") else listOf("Current account", "Credit card")
+    }
 private val D = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
 private val MONTH_NAME = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.UK)
 private val SHORT_MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.UK)
@@ -159,7 +161,7 @@ fun AccountsScreen(
             }
         }
     }
-    val accounts = (accountsFor(Money.country) + entries.map { it.account }).distinct()
+    val accounts = entries.map { it.account }.distinct()
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
     // What is being read, and what came of it, stays at the top wherever the import was started from.
     val news = busy || queue.isNotEmpty() || results.isNotEmpty() || bills.isNotEmpty()
@@ -186,6 +188,10 @@ fun AccountsScreen(
         item { PendingBills(pending, onOpenBill) }
         item { importCard() }
         item { SectionHead("Your accounts") }
+        if (accounts.isEmpty()) item {
+            Text("Each account appears here once you import its first statement.", color = Palette.Muted, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        }
         items(accounts) { a ->
             val mine = entries.filter { it.account == a }
             val last = mine.filter { !it.typedIn }.maxOfOrNull { it.date }
@@ -301,7 +307,7 @@ fun AccountsScreen(
     if (csvFor) FormSheet(onDismissRequest = { csvFor = false }, title = { Text("Which account is this CSV from?") },
         text = {
             Column {
-                for (a in accountsFor(Money.country)) Text(a, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                for (a in accountsFor(Money.country, entries)) Text(a, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .clickable { csvFor = false; onPickCsv(a) }.padding(vertical = 12.dp, horizontal = 8.dp))
             }
         }, confirmButton = {}, dismissButton = { TextButton(onClick = { csvFor = false }) { Text("Cancel") } })

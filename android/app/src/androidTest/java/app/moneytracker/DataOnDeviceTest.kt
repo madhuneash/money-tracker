@@ -51,6 +51,32 @@ class DataOnDeviceTest {
     """.trimIndent()
 
     /** Read by the laptop's model but not proved: only you can add it, however often it is tried again. */
+    /** One figure of a till receipt's total misread: its items and the bank agree, so it is the same payment. */
+    @Test fun aMisreadTotalIsNotASecondPayment() {
+        val r = open()
+        val items = listOf(BillItem("Madeup milk", 1, 820), BillItem("Madeup rice", 1, 3000))
+        r.add("Northgate current", listOf(Row(LocalDate.of(2026, 12, 16), "TESCO STORES LEEDS", -3820)), "statement")
+        val done = r.saveBill(BillDraft("Tesco", "2026-12-16", 3829, "card", items))
+        assertEquals("saved", done.status)
+        assertTrue(done.note, "£38.20" in done.note)
+        // The bill first, its statement later.
+        r.saveBill(BillDraft("Lidl", "2026-12-20", 3829, "card", items))
+        assertEquals(1, r.entries().count { it.account == Repository.AWAITING })
+        r.add("Northgate current", listOf(Row(LocalDate.of(2026, 12, 21), "LIDL GB LEEDS", -3820)), "statement")
+        r.retryBills()
+        assertEquals(listOf(-3820L, -3820L), r.entries().map { it.pence })
+    }
+
+    /** A gift card can be named, valued and used up with no laptop at all. */
+    @Test fun giftCardsWithoutALaptop() {
+        val r = open()
+        r.add("Northgate current", listOf(Row(LocalDate.of(2026, 11, 27), "AMAZON GIFT CARD", -5000)), "statement")
+        val card = r.giftCards().single()
+        assertEquals("nobody's discount is guessed", "5000 true", "${card.face} ${card.assumed}")
+        r.setGiftValue(card.id, 6000); r.renameGiftCard(card.id, "Amazon card")
+        assertEquals("6000 Amazon card", r.giftCards().single().let { "${it.face} ${it.name}" })
+    }
+
     @Test fun anUnprovedReadingWaits() {
         val r = open()
         val bill = BillDraft("Hill Shop", "2026-11-05", 3050, "card", listOf(BillItem("Copper kettle", 1, 3050)), readBy = "the laptop's model", unsure = "the payments do not add up to the total")
@@ -831,7 +857,7 @@ class DataOnDeviceTest {
         assertEquals("a gift card shop is still filed by itself", "Gift cards", of("VOUCHERSTORE").category)
         // Listed with the gift cards, with its date and before any sync; not among the payments.
         assertEquals(setOf("ALEX EXAMPLE train", "ALEX EXAMPLE dinner"), GiftCards.join(r.entries(), r.giftParts()).map { it.description }.toSet())
-        assertEquals(listOf("2026-11-04" to 1000L, "2026-11-01" to 5000L), r.giftCards().map { it.date.toString() to it.face })
+        assertEquals("worth their price until said", listOf("2026-11-04" to 800L, "2026-11-01" to 4000L), r.giftCards().map { it.date.toString() to it.face })
         // Moving the rest somewhere else leaves the marked one alone.
         r.setCategory(of("train").id, "Transport", similar = true)
         assertEquals(listOf("Gift cards", "Transport", "Transport"), listOf("card", "train", "dinner").map { of(it).category })

@@ -361,6 +361,11 @@
       <!-- ============ Overview ============ -->
       <div class="panel" data-panel="overview">
         <p class="month-title" id="monthTitle">Month</p>
+        <section id="firstStep" hidden>
+          <h2>Start with a bank statement</h2>
+          <p>Download a statement PDF from your bank's website or app, then import it here. Your spending, income and balance fill in by themselves. It is read on this laptop and never uploaded.</p>
+          <div class="row"><button id="firstImport" class="pop">Import your first statement</button><button id="firstRestore">Restore a backup</button></div>
+        </section>
         <div class="kpis" id="kpis"></div>
 
         <section>
@@ -488,7 +493,7 @@
 
         <section id="unmatchedSection" hidden>
           <h2>Bills not yet matched to a payment</h2>
-          <p class="hint">Their items are already counted. They are tried again when you import a statement.</p>
+          <p class="hint">Not counted in your spending yet. They are tried again when you import a statement, or you can check and add them here.</p>
           <div id="unmatched"></div>
         </section>
 
@@ -676,7 +681,7 @@
           <section>
             <h2>Bank CSV</h2>
             <div class="stack">
-              <input id="account" list="accountNames" aria-label="Account" placeholder="Account name" value="HSBC Rewards credit card">
+              <input id="account" list="accountNames" aria-label="Account" placeholder="Account name">
               <datalist id="accountNames"></datalist>
               <div><input type="file" id="file" accept=".csv,.tsv,.txt,text/csv" aria-label="CSV file"></div>
               <p class="hint">Most banks' CSV downloads work, including Indian banks' (Narration, Withdrawal and Deposit columns). Goes into the country showing above.</p>
@@ -748,6 +753,12 @@
     <p id="modelResult" class="hint" role="status"></p>
     <details id="modelUse" hidden><summary>Use this month</summary><div class="scroll"><table id="modelUseTable"></table></div></details>
   </div>
+  <h3>Backup</h3>
+  <p class="hint">One file with everything here, locked with a password you choose. Keep it on a USB stick or in your own cloud drive. The password cannot be reset.</p>
+  <form id="backupForm" class="row" novalidate><input id="backupPassword" type="password" autocomplete="new-password" maxlength="100" aria-label="Backup password" placeholder="Backup password" style="flex:1 1 180px">
+    <button id="backupMake" class="primary">Save a backup</button><button type="button" id="backupOpen">Restore a backup</button></form>
+  <input type="file" id="backupFile" hidden aria-label="Backup file">
+  <p id="backupResult" class="hint" role="status"></p>
   <h3>Keys</h3>
   <div class="setting"><span>Go anywhere</span><kbd>Ctrl K</kbd></div>
   <div class="setting"><span>Pick a run of payments</span><kbd>Shift + click</kbd></div>
@@ -776,7 +787,7 @@
       <input id="layoutAccount" list="accountNames" maxlength="40" autocomplete="off" aria-label="Account name" placeholder="Account name, such as Starling current">
       <select id="layoutCountry" aria-label="Country"><option value="uk">UK · £</option><option value="in">India · ₹</option></select>
       <label id="layoutAutoRow"><input type="checkbox" id="layoutAuto" checked style="width:auto"> Import the next ones like this without asking</label>
-      <p class="hint">Turn this off if you have two accounts with this bank, so you are asked which one each time.</p>
+      <p class="hint" id="layoutAutoHint">Turn this off if you have two accounts with this bank, so you are asked which one each time.</p>
     </div>
     <div class="row"><button value="ok" class="primary" id="layoutOk">Import</button><button value="cancel" formnovalidate>Skip this file</button></div>
   </form>
@@ -785,8 +796,8 @@
 <script>
 const $ = id => document.getElementById(id);
 // Each country is its own set of data, in its own currency. Chosen at the top; remembered in this browser.
-const COUNTRIES = { uk: { locale: 'en-GB', currency: 'GBP', symbol: '£', accounts: ['HSBC Rewards credit card', 'HSBC debit', 'Monzo'] },
-  in: { locale: 'en-IN', currency: 'INR', symbol: '₹', accounts: ['HDFC savings', 'CUB savings'] } };
+const COUNTRIES = { uk: { locale: 'en-GB', currency: 'GBP', symbol: '£', accounts: ['Current account', 'Credit card', 'Savings account'] },
+  in: { locale: 'en-IN', currency: 'INR', symbol: '₹', accounts: ['Savings account', 'Credit card'] } };
 let country = 'uk';
 try { if (COUNTRIES[localStorage.getItem('country')]) country = localStorage.getItem('country'); } catch { }
 const sym = () => COUNTRIES[country].symbol;
@@ -859,6 +870,8 @@ function askLayout(file, found, wrong) {
     $('layoutAccount').value = found.account;
     $('layoutCountry').value = found.country;
     $('layoutAutoRow').hidden = !found.remember;
+    $('layoutAutoHint').textContent = found.remember ? 'Turn this off if you have two accounts with this bank, so you are asked which one each time.'
+      : 'This statement does not print the name of its bank, so you will be asked each time.';
   } else $('layoutOpening').value = $('layoutClosing').value = '';
   $('layoutAccount').required = !balances;
   $('layoutOpening').required = $('layoutClosing').required = balances;
@@ -886,8 +899,8 @@ async function showLayouts() {
 function showCountry() {
   $('country').value = country;
   document.querySelectorAll('input[placeholder]').forEach(i => i.placeholder = i.placeholder.replace(/^[£₹]/, sym()));
-  $('accountNames').replaceChildren(...COUNTRIES[country].accounts.map(a => { const o = el('option'); o.value = a; return o; }));
-  if (!COUNTRIES[country].accounts.includes($('account').value)) $('account').value = COUNTRIES[country].accounts[0];
+  const own = latest?.accountNames || [];
+  $('accountNames').replaceChildren(...new Set([...own, ...COUNTRIES[country].accounts].map(a => a)).values().map(a => { const o = el('option'); o.value = a; return o; }));
 }
 const post = (url, body) => call(url, { method: 'POST', body: JSON.stringify(body) });
 // Messages appear at the bottom of the screen, wherever you are on the page.
@@ -1024,10 +1037,10 @@ function unusualPayments(u) {
 function taxYears(years) {
   const t = $('taxYears');
   t.replaceChildren();
-  const uk = country === 'uk';
-  header(t, ['Tax year', 'Income', 'Spending', 'Into savings', ...(uk ? ['Sent to India'] : []), 'Imported']);
+  const sent = years.some(y => y.india);
+  header(t, ['Tax year', 'Income', 'Spending', 'Into savings', ...(sent ? ['Sent to India'] : []), 'Imported']);
   for (const y of years)
-    row(t, [y.year, num(money(y.income)), num(money(y.spent)), num(money(y.saved)), ...(uk ? [num(money(y.india))] : []),
+    row(t, [y.year, num(money(y.income)), num(money(y.spent)), num(money(y.saved)), ...(sent ? [num(money(y.india))] : []),
       num(y.first + ' to ' + y.last)]);
   if (!years.length) row(t, ['Nothing imported yet.']);
 }
@@ -1117,17 +1130,23 @@ function renderTop(d) {
     timing = d.refundTiming ? (d.refundTiming < 0 ? ' − ' : ' + ') + money(Math.abs(d.refundTiming)) + ' refunded in another month' : '';
   // Money sent to India is a UK idea: the India data has no such line.
   const uk = country === 'uk';
+  // Most people send nothing there, so it only takes a place once somebody has.
+  const abroad = uk && d.overview.some(m => m.india);
+  $('firstStep').hidden = d.months.length > 0;
+  $('kpis').hidden = !d.months.length;
+  const unpaired = d.unpairedTransfers ? (d.unpairedTransfers < 0 ? ' − ' : ' + ') + money(Math.abs(d.unpairedTransfers))
+    + (d.unpairedTransfers < 0 ? ' moved to an account or card with no statement here' : ' from an account with no statement here') : '';
   $('kpis').replaceChildren(...[
     kpi('↪', 'Brought forward', money(d.broughtForward), uk ? 'left from earlier months'
       : 'opening balances + what was left from earlier months', 'var(--blue)'),
     kpi('💰', 'Total income', money(d.income), change(d.income, d.previousIncome), 'var(--green)'),
-    kpi('🧾', uk ? 'UK expenses' : 'Expenses', money(d.total), change(d.total, d.previousTotal), 'var(--red)'),
-    uk && kpi('✈', 'Sent to India', money(india), 'not part of UK expenses', 'var(--amber)'),
+    kpi('🧾', abroad ? 'UK expenses' : 'Expenses', money(d.total), change(d.total, d.previousTotal), 'var(--red)'),
+    abroad && kpi('✈', 'Sent to India', money(india), 'not part of UK expenses', 'var(--amber)'),
     kpi('🐷', d.saved < 0 ? 'Taken from savings' : 'Moved to savings', money(Math.abs(d.saved)), money(d.savingsPot.held) + ' in savings now', 'var(--savings)'),
-    kpi('↩', 'Carried forward', money(carried), (uk ? 'brought forward + income − expenses − India − savings'
-      : 'brought forward + income − expenses − savings') + gifts + timing, carried < 0 ? 'var(--red)' : 'var(--green)'),
+    kpi('↩', 'Carried forward', money(carried), (abroad ? 'brought forward + income − expenses − India − savings'
+      : 'brought forward + income − expenses − savings') + gifts + timing + unpaired, carried < 0 ? 'var(--red)' : 'var(--green)'),
     kpi('🏦', 'Left this month', money(net), 'last month ' + money(before), 'var(--blue)'),
-    kpi('％', 'Savings rate', rate === null ? '–' : rate.toFixed(1) + '%', uk ? 'after expenses and India' : 'after expenses', 'var(--amber)')
+    kpi('％', 'Savings rate', rate === null ? '–' : rate.toFixed(1) + '%', abroad ? 'after expenses and India' : 'after expenses', 'var(--amber)')
   ].filter(Boolean));
 
   const income = $('income');
@@ -1188,9 +1207,11 @@ function renderWorth(d) {
   const sum = kind => d.balances.filter(b => b.kind === kind).reduce((total, b) => total + b.pence, 0);
   const assets = sum('asset'), debts = sum('liability');
   $('worth').replaceChildren(
-    kpi('▲', 'Assets', money(assets), 'what you own', 'var(--green)'),
-    kpi('▼', 'Debts', money(debts), 'what you owe', 'var(--red)'),
-    kpi('＝', 'Net worth', money(assets - debts), d.balances.length ? 'assets less debts' : 'add balances below', 'var(--blue)'));
+    kpi('🏦', 'In your accounts', money(d.worth.accounts), d.worth.accountsTyped ? 'counted below, as you typed them in' : 'from your statements, less what you owe on cards', 'var(--blue)'),
+    kpi('🐷', 'Savings', money(d.worth.savings), d.worth.savingsTyped ? 'counted with your assets, as you typed it in' : 'moved there, from your statements', 'var(--savings)'),
+    kpi('▲', 'Assets', money(assets), 'typed in below', 'var(--green)'),
+    kpi('▼', 'Debts', money(debts), 'typed in below', 'var(--red)'),
+    kpi('＝', 'Net worth', money(d.worth.accounts + d.worth.savings + assets - debts), 'accounts, savings and assets, less debts', 'var(--blue)'));
   $('balances').replaceChildren();
   for (const b of d.balances) {
     const what = el('div', b.name);
@@ -1538,7 +1559,7 @@ function renderStores(list) {
       num(money(s.left)), num(money(s.saved), 'good')]);
   const waiting = list.filter(c => !named(c)).length;
   if (!stores.size) row(table, ['No cards saved yet. Upload your screenshots above.']);
-  if (waiting) row(table, [{ text: waiting + ' payments not yet matched to a card.', cls: 'muted' }]);
+  if (waiting) row(table, [{ text: (waiting === 1 ? '1 payment' : waiting + ' payments') + ' not yet matched to a card.', cls: 'muted' }]);
 }
 
 // A purchase history lists several cards; each is shown with the payment it was matched to.
@@ -1699,7 +1720,7 @@ function renderGifts(d) {
     box.style.marginTop = '10px';
     box.open = c.left > 0 && d.giftCards.length <= 3;
     box.append(el('summary', `${c.label || c.description} · bought ${c.date} · ${c.back ? 'a friend paid you back ' + money(c.paid) : c.closed ? 'used up, ' + money(c.face) : money(c.left) + ' left of ' + money(c.face)}`
-      + (c.assumed ? ' (value is a guess)' : '')));
+      + (c.assumed ? c.face === c.paid ? ' (say what it is worth if you paid less than its value)' : ' (value is a guess)' : '')));
 
     const details = el('div', undefined, 'row');
     const face = field('number', 'Value on card ' + sym(), (c.face / 100).toFixed(2)), label = field('text', 'Name, e.g. Argos card', c.label),
@@ -1845,8 +1866,8 @@ function renderHistory(d) {
   const uk = country === 'uk', expense = uk ? 'UK expense' : 'expense';
   $('historyTotals').replaceChildren(...[
     kpi('💰', 'Total income', money(income), months.length + ' months', 'var(--green)'),
-    kpi('🧾', 'Total ' + expense, money(total), uk ? 'without money sent to India' : 'all accounts', 'var(--red)'),
-    uk && kpi('✈', 'Total sent to India', money(india), 'category "Sent to India"', 'var(--amber)'),
+    kpi('🧾', 'Total ' + expense, money(total), uk && india ? 'without money sent to India' : 'all accounts', 'var(--red)'),
+    uk && india !== 0 && kpi('✈', 'Total sent to India', money(india), 'category "Sent to India"', 'var(--amber)'),
     kpi('🐷', 'Current savings', money(d.savingsPot.held), (d.savingsPot.start ? 'already had ' + money(d.savingsPot.start) + ', ' : '') + 'put in ' + money(d.savingsPot.putIn) + ', taken out ' + money(d.savingsPot.takenOut), 'var(--savings)'),
     kpi('🏦', 'Left over so far', money(s.total), savingsNote, 'var(--blue)')].filter(Boolean));
   $('historyTotals').lastChild.title = `Income ${money(s.income)} − ${expense} ${money(s.spent)}` + (uk ? ` − sent to India ${money(s.india)}` : '')
@@ -1912,15 +1933,23 @@ function showBill(bill, out) {
     quantity.step = '1';
     quantity.min = '1';
     const entry = { name, quantity, price, saved: item.saved || 0 };
-    price.oninput = total;
+    price.oninput = () => { suggest(); total(); };
     drop.setAttribute('aria-label', 'Remove item');
-    drop.onclick = () => { lines.splice(lines.indexOf(entry), 1); line.remove(); total(); };
+    drop.onclick = () => { lines.splice(lines.indexOf(entry), 1); line.remove(); suggest(); total(); };
     line.append(name, quantity, price, drop);
     list.append(line);
     lines.push(entry);
   };
-  paid.oninput = total;
+  // With no total read, what the items come to is the likeliest, until something is typed.
+  let guessed = !bill.total;
+  const suggest = () => {
+    if (!guessed) return;
+    const listed = lines.reduce((all, l) => all + Math.round(Number(l.price.value) * 100), 0);
+    paid.value = listed > 0 ? (listed / 100).toFixed(2) : '';
+  };
+  paid.oninput = () => { guessed = false; total(); };
   bill.items.forEach(addLine);
+  suggest();
   if (!bill.items.length) addLine();
   total();
 
@@ -1960,7 +1989,7 @@ function showBill(bill, out) {
   buttons.append(more, add);
   if (bill.payments.length) buttons.append(pick, keep);
   out.replaceChildren(
-    el('p', `Read ${bill.items.length} items${bill.shop ? ' from ' + bill.shop : ''}${bill.date ? ', dated ' + bill.date : ', no date found'}. Check every line before saving.`, 'muted'),
+    el('p', `Read ${bill.items.length === 1 ? '1 item' : bill.items.length + ' items'}${bill.shop ? ' from ' + bill.shop : ''}${bill.date ? ', dated ' + bill.date : ', no date found'}. Check every line before saving.`, 'muted'),
     about, list, sum, buttons, problem);
   out.append(el('p', bill.payments.length ? 'Already in your payments? Choose it and save to it. Otherwise add the bill.'
     : 'The bank\'s payment is not here yet. Add the bill now; it is matched when the statement is imported.', 'muted'));
@@ -2000,11 +2029,14 @@ $('readBill').onclick = async () => {
         const box = el('details'), editor = el('div');
         box.append(el('summary', 'Check: ' + title + ' — ' + bill.note), editor);
         check.append(box);
+        checking.add(bill.id);
+        box.open = files.length === 1;
         showBill(bill, editor);
       } else done.append(el('li', title + ' — ' + bill.note + (bill.readBy ? ' Read by ' + bill.readBy + '.' : ''), bill.status === 'saved' ? 'good' : 'muted'));
       }
     } catch (e) { done.append(el('li', file.name + ': ' + (e.message || 'could not be opened'), 'over')); }
   }
+  if (!check.children.length) checking.clear();
   progress.textContent = `Read ${read} ${read === 1 ? 'bill' : 'bills'}. ${check.children.length} to check.`;
   $('bill').value = '';
   $('readBill').disabled = false;
@@ -2020,6 +2052,7 @@ $('readText').onclick = async () => {
     const title = [bill.shop, bill.date, bill.total ? money(bill.total) : ''].filter(Boolean).join(' · ');
     if (bill.status === 'review') {
       const editor = el('div');
+      checking.add(bill.id);
       out.replaceChildren(el('p', 'Check: ' + title + ' — ' + bill.note, 'over'), editor);
       showBill(bill, editor);
     } else out.replaceChildren(el('p', title + ' — ' + bill.note, bill.status === 'saved' ? 'good' : 'muted'));
@@ -2316,7 +2349,11 @@ function renderProducts(d) {
   }
 }
 
+/** Bills open to be checked just above, which need no second place in the list. */
+const checking = new Set();
 function renderUnmatched(bills) {
+  if (!$('billResult').hasChildNodes()) checking.clear();
+  bills = bills.filter(b => !checking.has(b.id));
   $('unmatchedSection').hidden = !bills.length;
   $('unmatched').replaceChildren(...bills.map(bill => {
     const box = el('details'), editor = el('div');
@@ -2426,6 +2463,19 @@ function billLinks(t) {
       openInline(box, line, () => closeLinks(box, t));
       yes.focus();
     });
+  // Only a bill made this payment, so it can be taken away again, such as one read twice.
+  if (t.pence < 0 && (t.account === 'Awaiting statement' || t.account === 'Cash' && t.listed))
+    link('Remove', () => {
+      const line = el('div', undefined, 'row'), yes = el('button', 'Yes, remove'), no = el('button', 'Cancel');
+      yes.onclick = async () => {
+        yes.disabled = true;
+        try { await post('/api/payment/remove', { id: t.id }); await load(); toast('Removed, with its items.'); } catch (e) { yes.disabled = false; fail(e); }
+      };
+      no.onclick = () => inline?.close();
+      line.append(el('span', 'Remove this payment of ' + rest + ' and its items?'), yes, no);
+      openInline(box, line, () => closeLinks(box, t));
+      yes.focus();
+    });
   // Stays on the row, so it can be put back long after the message has gone.
   if (t.account === 'Gift card') link(t.gift ? 'The ' + rest + ' was not a gift card' : 'Not paid by gift card', () => notGift(t.id, 'card'));
   return box;
@@ -2500,10 +2550,10 @@ async function load(month = $('month').value) {
 
   // The accounts this country's data has, in the order they first appear.
   const accounts = [...new Set(d.overview.flatMap(m => Object.keys(m.accounts)))];
-  const overview = $('overview');
+  const overview = $('overview'), sentAny = d.overview.some(m => m.india);
   overview.replaceChildren();
   const head = el('tr');
-  for (const h of ['Month', country === 'uk' ? 'UK expense' : 'Expense', ...accounts, 'Credits', ...(country === 'uk' ? ['Sent to India'] : []), 'Transfers left out'])
+  for (const h of ['Month', country === 'uk' ? 'UK expense' : 'Expense', ...accounts, 'Credits', ...(sentAny ? ['Sent to India'] : []), 'Transfers left out'])
     head.append(el('th', h, h === 'Month' ? '' : 'num'));
   overview.append(head);
   for (const m of d.overview) {
@@ -2513,7 +2563,7 @@ async function load(month = $('month').value) {
     };
     row(overview, [pick, num(money(m.spent)),
       ...accounts.map(a => num(a in m.accounts ? money(m.accounts[a]) : '–', 'muted')),
-      num(money(m.income)), ...(country === 'uk' ? [num(money(m.india))] : []), num(money(m.moved), 'muted')]);
+      num(money(m.income)), ...(sentAny ? [num(money(m.india))] : []), num(money(m.moved), 'muted')]);
   }
   $('monthTitle').textContent = new Date(d.month + '-01T12:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   renderHistory(d);
@@ -2689,6 +2739,7 @@ async function load(month = $('month').value) {
   keepChoice($('txnCategory'), 'All categories', [...new Set(d.transactions.map(t => t.category))].sort());
   keepChoice($('txnAccount'), 'All accounts', [...new Set(d.transactions.map(t => t.account))].sort());
   latest = d;
+  showCountry();
   everything = fetching = null;
   renderTransactions();
 
@@ -3220,6 +3271,45 @@ document.querySelectorAll('#look button').forEach(b => b.onclick = () => {
   remember('theme', b.dataset.look);
   showLook();
 });
+$('firstImport').onclick = () => { showTab('import'); scrollTo(0, 0); $('statements').focus(); };
+$('firstRestore').onclick = () => { $('gear').click(); $('backupPassword').focus(); $('backupResult').textContent = 'Type the backup\'s password, then choose Restore a backup.'; };
+$('backupForm').onsubmit = async e => {
+  e.preventDefault();
+  const say = (text, bad) => { $('backupResult').textContent = text; $('backupResult').className = bad ? 'over' : 'hint'; };
+  if (!$('backupPassword').value) { $('backupPassword').focus(); return say('Choose a password for the backup first.', true); }
+  $('backupMake').disabled = true;
+  say('Making the backup…');
+  try {
+    const r = await fetch('/api/backup?country=' + country, { method: 'POST', body: JSON.stringify({ password: $('backupPassword').value }), headers: { 'X-Spend': '1' } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The backup could not be made.');
+    const a = el('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = 'money-tracker-laptop-' + iso(new Date()) + '.mtbackup';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    $('backupPassword').value = '';
+    say('Saved to your downloads as ' + a.download + '.');
+  } catch (error) { say(error.message, true); }
+  $('backupMake').disabled = false;
+};
+$('backupOpen').onclick = () => {
+  if ($('backupPassword').value) return $('backupFile').click();
+  $('backupPassword').focus();
+  $('backupResult').textContent = 'Type the backup\'s password first.';
+  $('backupResult').className = 'over';
+};
+$('backupFile').onchange = async () => {
+  const file = $('backupFile').files[0];
+  if (!file || !confirm('Replace everything on this laptop with what is in ' + file.name + '? What is here now is kept in a file beside your data.')) { $('backupFile').value = ''; return; }
+  try {
+    await call('/api/restore', { method: 'POST', body: file, headers: { 'X-Backup-Password': encodeURIComponent($('backupPassword').value) } });
+    $('backupResult').textContent = 'Restored.';
+    $('backupResult').className = 'hint';
+    $('backupPassword').value = '';
+    await load('');
+  } catch (e) { $('backupResult').textContent = e.message; $('backupResult').className = 'over'; }
+  $('backupFile').value = '';
+};
 $('gear').onclick = () => { showLook(); showModels().catch(fail); $('settings').showModal(); };
 
 // ---- which model reads unclear bills and answers questions

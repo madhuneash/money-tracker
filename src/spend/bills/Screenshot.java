@@ -188,9 +188,19 @@ public final class Screenshot {
         List<Line> lines = new ArrayList<>();
         for (String row : output.split("\\R")) {
             String[] part = row.split("\t", 3);
-            if (part.length == 3 && !part[0].equals("W")) lines.add(new Line(Integer.parseInt(part[0]), Integer.parseInt(part[1]), part[2]));
+            if (part.length == 3 && !part[0].equals("W")) lines.add(new Line(Integer.parseInt(part[0]), Integer.parseInt(part[1]), zeros(part[2])));
         }
         return lines;
+    }
+
+    private static final java.util.regex.Pattern PRICE_ZEROS = java.util.regex.Pattern.compile("(?<=\\d[.,])[\\dOo\u00d8\u00f8e]{2}(?=\\s*[A-D*]?$)"),
+            DATE_ZEROS = java.util.regex.Pattern.compile("\\b\\d{1,2}[/.-]\\d{1,2}[/.-][\\dOo\u00d8\u00f8e]{2,4}(?!\\w)");
+
+    /** A zero with a line through it is read as a letter, as in "6.\u00d8e" for 6.00 and "31/12/2e26". */
+    static String zeros(String text) {
+        for (var p : List.of(PRICE_ZEROS, DATE_ZEROS))
+            text = p.matcher(text).replaceAll(m -> m.group().replaceAll("[Oo\u00d8\u00f8e]", "0"));
+        return text;
     }
 
     /** Fills the gaps in one reading from the other. Cards pair up by date, in the order listed. */

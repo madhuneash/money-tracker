@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,11 +97,14 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
                 else { beforeCalendar = period.mode; period = Period(Mode.CALENDAR, period.anchor) }
             }) { Icon(Icons.Rounded.CalendarMonth, "Calendar", tint = if (open) Palette.Accent else LocalContentColor.current) }
         }
+        val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        // A tap on Search is a wish to type: the box takes the keyboard straight away.
+        LaunchedEffect(searching) { if (searching) { androidx.compose.runtime.withFrameNanos { }; runCatching { searchFocus.requestFocus() } } }
         AnimatedVisibility(searching) {
             // Filters as you type; the list below follows straight away.
             InputField(query, { query = it }, singleLine = true, placeholder = { Text("Search all payments") },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = androidx.compose.foundation.shape.CircleShape,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(searchFocus))
         }
         // The header swipes between periods; the rows below swipe on their own.
         if (everywhere) Text(if (matching.size == 1) "1 payment found, in all dates" else "${matching.size} payments found, in all dates", color = Palette.Muted,
@@ -132,8 +136,8 @@ fun TransactionsScreen(entries: List<Entry>, onOpen: (Entry) -> Unit, onImport: 
             val list = Ledger.within(matching, p.from, p.to).filter { it.id !in Ui.hidden }
             when {
                 entries.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                    Empty(Icons.Rounded.UploadFile, "No transactions yet", "Import a statement PDF from HSBC or Monzo, or add a payment with +.",
-                        "Import a statement", onImport)
+                    Empty(Icons.Rounded.UploadFile, "No transactions yet", "Import a statement PDF from your bank, or add a payment with +.",
+                        "Import a statement", onImport, short = "Import")
                 }
                 // A stretch opens its month on the calendar, where each day can be opened.
                 p.mode == Mode.YEAR -> YearList(matching, p.anchor.year) { from, _ -> direction = 0; period = Period(Mode.CALENDAR, from) }

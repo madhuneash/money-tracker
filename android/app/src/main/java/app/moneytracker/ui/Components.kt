@@ -195,8 +195,8 @@ fun amountColour(e: Entry) = when {
 }
 
 @Composable
-fun Empty(icon: ImageVector, title: String, hint: String, action: String? = null, onAction: (() -> Unit)? = null) =
-    EmptyState(icon, title, hint, action, onAction)
+fun Empty(icon: ImageVector, title: String, hint: String, action: String? = null, onAction: (() -> Unit)? = null, short: String? = null) =
+    EmptyState(icon, title, hint, action, onAction, short)
 
 /** Sideways swipes step the period, like the arrows. */
 /**

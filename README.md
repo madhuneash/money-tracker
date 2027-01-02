@@ -24,7 +24,7 @@ your own machine. Nothing goes to the cloud unless you turn on a cloud model wit
 | **Trips** | What a holiday cost, by hotel, flights, food and so on, with its own budget and foreign amounts |
 | **Savings and budgets** | Savings tracked on their own; budgets for one month or repeating |
 | **Ask** | Questions in plain words, on the laptop or the phone's **Ask** tab, answered as you watch |
-| **Moving phones** | One encrypted backup file, saved wherever you like, such as Google Drive |
+| **Backups** | One encrypted file from the phone or the laptop, saved wherever you like, such as Google Drive, and put back on a new one |
 
 ### Asking with a cloud model
 
@@ -156,6 +156,8 @@ before every push.
 ### 11. [Making a release](docs/RELEASING.md)
 `scripts\release.ps1` builds the Windows installer, a zip that runs without installing, and the APK, with SHA-256
 fingerprints, ready to attach to a GitHub release.
+
+To put the phone app on Google Play, see [Publishing on Google Play](docs/PLAY-STORE.md). [Privacy policy](docs/PRIVACY.md).
 
 ### 12. [A tour in pictures](docs/SCREENSHOTS.md)
 Every dashboard page and the main phone screens, all from invented data. `scripts\screenshots.ps1` takes them again.

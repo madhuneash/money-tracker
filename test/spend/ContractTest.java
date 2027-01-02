@@ -54,6 +54,7 @@ public class ContractTest {
         for (int i = 0; i < Math.min(indiaWanted.size(), india.size()); i++)
             t.eq(indiaWanted.get(i), india.get(i), "India row " + (i + 1));
         trips(t);
+        categories(t);
         giftBack(t);
         refunds(t);
         // A curled bill photo, as read: prices up to half a row above or below their names.
@@ -67,6 +68,15 @@ public class ContractTest {
         for (int i = 0; i < Math.min(expected.size(), actual.size()); i++)
             t.eq(expected.get(i), actual.get(i), "row " + (i + 1));
         System.exit(t.finish());
+    }
+
+    /** The built-in categories. The phone's copy is CategoryRulesTest. */
+    static void categories(TestKit t) throws Exception {
+        for (String line : Files.readAllLines(Path.of("test/fixtures/categories.txt"))) {
+            if (line.startsWith("#")) continue;
+            String[] f = line.split("\\|");
+            t.eq(f[3], spend.money.Categories.categorise(spend.money.Country.of(f[0]), f[2], Long.parseLong(f[1]), java.util.Map.of()), line);
+        }
     }
 
     /** Which money received paid for a gift card. The phone's copy is GiftBackTest. */

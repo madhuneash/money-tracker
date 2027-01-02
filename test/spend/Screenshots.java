@@ -160,9 +160,9 @@ public class Screenshots {
         store.setBudget("Eating out", 12000);
         store.setBudget("Shopping", 10000);
         store.setBudget("Transport", 8000);
-        store.setBalance("Savings account", "asset", 640000);
-        store.setBalance("Current account", "asset", 182000);
-        store.setBalance("Credit card", "liability", 41000);
+        store.setBalance("Car", "asset", 640000);
+        store.setBalance("Premium bonds", "asset", 182000);
+        store.setBalance("Car loan", "liability", 41000);
         store.setGoal("Emergency fund", 600000, 420000, "2027-06-30");
         store.setGoal("Summer holiday", 180000, 65000, "2027-07-31");
     }

@@ -12,8 +12,14 @@ android {
         applicationId = "app.moneytracker"
         minSdk = 28 // Android 9: BiometricPrompt and hardware-backed keys
         targetSdk = 37
-        versionCode = 35
-        versionName = "1.9.3"
+        versionCode = 37
+        versionName = "1.10.0"
+        // This project's page on GitHub, for the privacy policy and reports: wherever this copy of it was cloned from.
+        val origin = rootDir.resolve("../.git/config").takeIf { it.isFile }?.readText()?.let { Regex("github\\.com[:/]([\\w.-]+/[\\w.-]+?)(?:\\.git)?\\s").find(it)?.groupValues?.get(1) }
+        buildConfigField("String", "PROJECT", "\"${origin?.let { "https://github.com/$it" }.orEmpty()}\"")
+        // Where "Report this answer" writes to. Set supportEmail=... in your own gradle.properties (in .gradle in your home
+        // folder), never here. Without it, a report opens this project's page for problems on GitHub.
+        buildConfigField("String", "SUPPORT_EMAIL", "\"${(findProperty("supportEmail") as String?).orEmpty().trim().takeIf { Regex("[\\w.+-]+@[\\w.-]+").matches(it) }.orEmpty()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -64,7 +64,8 @@ fun LearnSheet(file: String, found: Importer.Learn, onAnswer: (Importer.Answer?)
                     }
                     Spacer(Modifier.width(12.dp))
                     Switch(auto, { auto = it })
-                }
+                } else Text("This statement does not print the name of its bank, so you will be asked each time.", color = Palette.Muted,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
             }
         },
         confirmButton = { PopButton(onClick = { onAnswer(Importer.Answer(account.trim(), country, auto && found.remember)) }, enabled = account.isNotBlank()) { Text("Import") } },

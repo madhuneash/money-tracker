@@ -242,7 +242,7 @@ class GestureTest {
 
     @Test fun emptyStateButtonLeadsOn() {
         var tapped = false
-        rule.setContent { MoneyTheme { EmptyState(Icons.Rounded.Inbox, "No transactions yet", "Import a statement.", "Import a statement") { tapped = true } } }
+        rule.setContent { MoneyTheme { EmptyState(Icons.Rounded.Inbox, "No transactions yet", "Import a statement.", "Import a statement", onAction = { tapped = true }) } }
         rule.onNodeWithText("No transactions yet").assertIsDisplayed()
         rule.onAllNodes(hasText("Import a statement") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().let { assertEquals(1, it.size) }
         rule.onNode(hasText("Import a statement") and androidx.compose.ui.test.hasClickAction()).performClick()
