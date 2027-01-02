@@ -13,14 +13,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Keeps the small credential files in the data folder safe at rest on Windows:
  *
  * <ul>
- *   <li><b>Folder lockdown.</b> Once, the data folder and everything in it is restricted to the current
+ *   <li><b>Folder lockdown.</b> Once, the app's own data folder and everything in it is restricted to the current
  *       Windows user, removing SYSTEM, Administrators and any other account. The user is granted full access
- *       first, so this can never lock them out.</li>
+ *       in the same step, so this can never lock them out. A folder the user chose with the {@code data} setting
+ *       may hold other things (it could be Documents), so there only the app's own files are restricted.</li>
  *   <li><b>Encrypted credentials.</b> The cloud model keys and the personal-agent token are wrapped with
  *       Windows DPAPI (CurrentUser), so a copy of the folder is useless on another machine or account. A
  *       wrapped value is {@code DPAPI1:} followed by base64. Encryption is verified before a file is
@@ -38,6 +40,9 @@ public final class Secrets {
     /** The credential files the data folder may hold, relative to it. */
     private static final List<String> CREDENTIALS = List.of(
             "cloud-anthropic-key.txt", "cloud-openai-key.txt", "cloud-gemini-key.txt", "personal-agent-token.txt");
+    /** What the app itself writes beside a database, wherever that is. */
+    private static final Pattern OWN_FILE = Pattern.compile(
+            "spend(-in)?\\.db(\\.bak|\\.before-restore\\.bak)?|cloud-[a-z]+-key\\.txt|personal-agent-token\\.txt|phone-link\\.(p12|secret)|phone-tokens\\.txt");
     /** Revealed values, keyed by path, valid while the file's modification time is unchanged. */
     private static final Map<Path, Object[]> cache = new ConcurrentHashMap<>();
 
@@ -53,9 +58,15 @@ public final class Secrets {
      * call more than once and on every start; does the lockdown only once (a marker file), and never throws.
      */
     public static void harden(Path dataDir) {
+        harden(dataDir, Settings.home().resolve("data"));
+    }
+
+    /** [own]: the one folder that is the app's alone, and so may be locked as a whole. */
+    static void harden(Path dataDir, Path own) {
         if (dataDir == null) return;
         try {
-            lockFolder(dataDir);
+            if (dataDir.toAbsolutePath().normalize().equals(own.toAbsolutePath().normalize())) lockFolder(dataDir);
+            else lockFiles(dataDir);
             for (String name : CREDENTIALS) migrate(dataDir.resolve(name));
         } catch (Exception e) {
             System.out.println("Could not fully secure the data folder: " + e.getMessage());
@@ -76,6 +87,18 @@ public final class Secrets {
         // access to every file. (A brand-new folder has nothing here yet; new files inherit the rule by themselves.)
         icacls(dir.toString() + "\\*", "/reset", "/T", "/C", "/Q");
         if (dirLocked) Files.writeString(marker, "The data folder is restricted to your Windows account.\n");
+    }
+
+    /** In a folder that is not the app's alone: its own files only, never the folder or anything else in it. */
+    private static void lockFiles(Path dir) throws IOException, InterruptedException {
+        if (!WINDOWS || !Files.isDirectory(dir)) return;
+        List<Path> files;
+        try (var all = Files.list(dir)) {
+            files = all.filter(f -> OWN_FILE.matcher(f.getFileName().toString()).matches() && Files.isRegularFile(f)).toList();
+        }
+        String sid = files.isEmpty() ? null : currentUserSid();
+        if (sid == null) return;
+        for (Path f : files) icacls(f.toString(), "/inheritance:r", "/grant:r", "*" + sid + ":F", "/C", "/Q");
     }
 
     /** The current user's SID, or null. */

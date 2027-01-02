@@ -210,9 +210,28 @@ public class SecurityTest {
         Path plain = dir.resolve("personal-agent-token.txt");
         Files.writeString(plain, "t".repeat(40), StandardCharsets.UTF_8); // as the owner first writes it, in plain text
         t.eq("t".repeat(40), Secrets.readSecret(plain), "a plain-text credential still reads (backward compatible)");
+        Path other = Files.createDirectories(dir.resolve("My photos")).resolve("note.txt");
+        Files.writeString(other, "not the app's");
+        Files.writeString(dir.resolve("spend.db"), "made up");
+        String before = rules(other), folder = rules(dir);
         Secrets.harden(dir); // wraps any plain-text credential in place; the value must not change
         t.eq("t".repeat(40), Secrets.readSecret(plain), "still readable after hardening");
         t.eq(null, Secrets.readSecret(dir.resolve("not-there.txt")), "a missing credential is simply absent");
+
+        // ---- a folder the user chose may hold other things: only the app's own files are locked there
+        if (!before.isEmpty()) { // Windows
+            t.eq(before, rules(other), "someone else's file beside the database keeps its permissions");
+            t.eq(folder, rules(dir), "and so does the folder");
+            t.yes(!Files.exists(dir.resolve(".locked-down")), "nothing marks it as the app's own folder");
+            t.eq(1, rules(dir.resolve("spend.db")).split("\n").length, "the database is for this account only");
+            t.eq("made up", Files.readString(dir.resolve("spend.db")), "which can still read it");
+            Path own = Files.createDirectories(dir.resolve("data"));
+            Files.writeString(own.resolve("spend.db"), "made up");
+            Secrets.harden(own, own);
+            t.eq(1, rules(own).split("\n").length, "the app's own folder is for this account only");
+            t.eq("made up", Files.readString(own.resolve("spend.db")), "what was in it can still be read");
+            t.eq(1, rules(Files.writeString(own.resolve("new.txt"), "x")).split("\n").length, "and a new file there is the same");
+        }
 
         System.exit(t.finish());
     }
@@ -236,6 +255,14 @@ public class SecurityTest {
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         if (!auth.isEmpty()) b.header("Authorization", auth);
         return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** Who may use a file or folder, one account on each line, or "" when this is not Windows. */
+    static String rules(Path file) throws Exception {
+        if (!System.getProperty("os.name").startsWith("Windows")) return "";
+        Process p = new ProcessBuilder("icacls", file.toString()).start();
+        String out = new String(p.getInputStream().readAllBytes());
+        return out.replace(file.toString(), "").lines().map(String::strip).filter(l -> l.contains(":(")).collect(java.util.stream.Collectors.joining("\n"));
     }
 
     static <T> List<T> concat(List<T> a, List<T> b) {

@@ -29,7 +29,7 @@ protects, how, and what it does **not** protect, so you can decide whether it is
 | Stalled clients can't block the app | Request and response time limits |
 | The language model stays local | Only model addresses on this computer are accepted. The model gets your question and category names, never your payments |
 | Card and account numbers aren't stored | Long digit runs are masked on import |
-| The data folder is yours alone | On first run it is restricted to your Windows account (SYSTEM, Administrators and other users removed); you are granted full access first, so it can't lock you out |
+| The data folder is yours alone | On first run the app's own `data` folder is restricted to your Windows account (SYSTEM, Administrators and other users removed). If you keep the database somewhere else with the `data` setting, only the app's own files there are restricted, and nothing else in that folder is touched |
 | Keys and tokens are encrypted at rest | The cloud model keys and the personal-agent token are wrapped with Windows DPAPI, tied to your account, so a copy of the folder is useless on another machine or account |
 
 ### What is not protected on the laptop
